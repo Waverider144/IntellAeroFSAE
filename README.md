@@ -57,8 +57,7 @@ fsae-aero solve presets/fsae_screen.yaml --diff off --json
 ```
 
 The default preset is `fsae_screen.yaml` (p=1, 12 steps). The baseline uses
-p=2 and 24 steps. The FSI optimization preset uses p=2 and 36 steps with
-the same forward-only default. `prep` constructs and checks the mesh in
+p=2 and 24 steps. `prep` constructs and checks the mesh in
 memory and returns counts and the minimum Jacobian. `solve` does the same
 preparation, then advances with RK3(2)4. Output includes convergence status.
 The CLI returns exit code 2 with structured errors on invalid input.
@@ -88,7 +87,7 @@ The CLI returns exit code 2 with structured errors on invalid input.
 * The AD switch dispatches directly to forward evaluation when disabled,
   under `torch.no_grad()`, or with `compute_grad=False`. An explicit
   `--diff adjoint` overrides YAML. Python callers can supply an adjoint
-  callback. The CLI reports `not_yet_implemented` for the coupled adjoint.
+  callback. Use `opt` for the coupled design workflow.
 
 ## Gate 2 embedded front wing
 
@@ -136,6 +135,59 @@ establishing mesh-independent ground-effect loads.
   initial flow and stopping tolerance. Both exclude initial setup. All
   geometry rebuilds and warm starts between sweeps are timed.
 
+## Gate 3 steady design demos
+
+```sh
+fsae-aero opt presets/fsae_fsi_opt_2d.yaml --diff adjoint --max-wall-sec 300 --output build/section --json
+fsae-aero opt presets/fsae_fsi_opt.yaml --diff adjoint --max-wall-sec 900 --output build/wing --json
+fsae-aero opt --diff off --json
+```
+
+The default optimization case is the 3D wing. Both presets default to a
+single forward evaluation. With AD enabled, SLSQP minimizes signed CL A
+at 30 m/s. Set `optimization.method` to `L-BFGS-B` for the augmented
+Lagrangian driver. The CLI reports optimizer termination separately from
+feasibility and re-evaluates the best feasible iterate. The optional output
+directory receives Markdown, an SVG pressure projection and a VTU with
+deformed triangles, Cp and displacement.
+
+* The 2D problem solves one interior x-z layer of an extruded three-element
+  CST section. The section force scales with span and the interface uses
+  a constant spanwise displacement mode. Controls are the upper and lower
+  CST weights, incidence and height of each element. Horizontal positions
+  and trailing-edge thicknesses stay fixed.
+* The 3D problem generates a millimetre front-wing STL with duplicates,
+  inconsistent winding and a collapsed triangle, reads it through ingest
+  and sets 27 mm initial clearance. A symmetric Bernstein cage adjusts
+  height at three chordwise stations. Both demos vary one common SIMP
+  density, with a cubic stiffness law and fixed transfer weights.
+* The pad is 150 mm square at the outboard trailing corner. Limits are
+  10 mm pad motion, 8 mm aerodynamic droop, 5 mm remaining clearance,
+  42–48% front balance and a stress safety factor of two. Balance includes
+  a fixed rear downforce area at the rear axle (`optimization.rear_area`
+  in m²). These small grids and effective isotropic solids are regression
+  examples. The stress allowable is illustrative. Real design decisions
+  require mesh refinement and independent material and load validation.
+
+The optimizer uses an f64 steady Newton solve. On a T4, CUDA handles
+Delta-SRD, off-wall samples, local clipping derivatives and structural
+solves. Host code handles the octree, integrated AC face fluxes, sparse
+LU, its transpose and ordered accumulation. Sparse factorization targets
+small design problems. The discrete derivative holds connectivity,
+exchange donors and active branches fixed. It can jump when a vertex
+crosses a grid plane, the donor changes or competing extrema switch.
+The linearization covers the wing farfield, moving floor, mixing length
+and equilibrium wall laws. It excludes wheel rotation, porous zones,
+pressure-gradient corrections and fourth-difference filtering.
+
+Python callers can use `workflows.optimization.problem` to obtain the
+model, design and bounds. With AD active, `model(x)` returns values and
+gradient dictionaries. Use `model(x, compute_grad=False)` for values only.
+`model.as_torch_module()` returns a scalar objective. The upstream bridge
+receives host design values and uses DLPack for the CUDA gradient.
+The off-path test times dispatch around the same forward call and checks
+Python allocation peaks and that no reverse work runs.
+
 ## Remote verification
 
 The launcher takes the runtime root understood by
@@ -155,7 +207,7 @@ rm "$work/gate.py"
 rmdir "$work"
 ```
 
-The job verifies its archive digest, builds the probe and eight extension
+The job verifies its archive digest, builds the probe and ten extension
 kernels for sm_75, records register counts and requires zero stack, spills
 and CUDA local memory. Weighted SRD and Delta-SRD use the same gather
 kernel in each precision. Both entry points are checked independently
@@ -183,4 +235,9 @@ runs the complete tests, Gate 0 CUDA check, CUDA structural solves,
 hybrid cut-cell solves, a two-speed map and report checks. Save the JSON
 after `GATE2_RESULT=` in `benchmarks/scorecards/gate2_t4.json`.
 The launcher defaults to Gate 1 and also accepts `--gate gate0`.
-The `opt` CLI is reserved for Gate 3.
+
+For Gate 3 pass `--gate gate3` and use a fresh `fsae-gate3-t4-` session.
+The full suite runs both CLI demos, the central differences and the Torch
+backward test on the CUDA backend. The JSON after `GATE3_RESULT=` supplies
+`benchmarks/scorecards/gate3_t4.json`. Use `--gate all` for the combined
+gate run.

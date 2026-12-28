@@ -74,7 +74,9 @@ if __name__ == "__main__":
         "runtime", type=Path, help="root accepted by collect_runtime_bundle"
     )
     parser.add_argument("output", type=Path)
-    parser.add_argument("--gate", choices=("gate0", "gate1", "gate2"), default="gate1")
+    parser.add_argument(
+        "--gate", choices=("gate0", "gate1", "gate2", "gate3", "all"), default="gate1"
+    )
     args = parser.parse_args()
     if args.output.resolve().is_relative_to(Path.cwd().resolve()):
         parser.error("Keep private jobs outside the repository")

@@ -119,6 +119,9 @@ class CoupledFSISolver:
         if previous is not None:
             _warm_start(self.fluid, previous)
 
+    def solve_flow(self, remaining):
+        return self.fluid.solve(compute_grad=False, max_wall_sec=remaining)
+
     def surface_cp(self):
         """Area-average the final cut pressures on the parent triangles."""
         m = self.fluid.mesh
@@ -157,10 +160,12 @@ class CoupledFSISolver:
             remaining = (
                 None if max_wall_sec is None else max_wall_sec - (before - start)
             )
-            flow = self.fluid.solve(compute_grad=False, max_wall_sec=remaining)
+            flow = self.solve_flow(remaining)
             fluid_s += perf_counter() - before
             mesh = self.fluid.mesh
-            force = self.fluid.forces(self.fluid.state)
+            force = self.fluid.forces(self.fluid.state) * getattr(
+                self, "span_scale", 1.0
+            )
             row = dict(
                 steps=flow["steps"],
                 residual=flow["residual"],

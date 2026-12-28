@@ -27,7 +27,7 @@ class ZeroOverheadADSwitch:
             return forward()
         if adjoint is None:
             raise NotImplementedError(
-                "The coupled wing adjoint is scheduled for Gate 3"
+                "Pass an adjoint callback or use opt with a composite design"
             )
         return adjoint(forward)
 

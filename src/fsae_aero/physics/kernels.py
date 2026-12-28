@@ -7,6 +7,7 @@ from ..compat import extension
 
 def evaluate(kind, rows, rho, mu, *, mode=0, cuda=False, precision="f64"):
     name, width, outputs = {
+        "geom": ("fsae_cutcell_geom_vjp", 18, 9),
         "sink": ("fsae_darcy_forchheimer_sink", 9, 3),
         "wall": ("fsae_wall_law_ac_fr_rhs", 4, 4),
         "offwall": ("fsae_offwall_wall_model", 8, 4),
@@ -160,3 +161,10 @@ def _ac_faces(faces, metrics, state, c, nu, dissipation, fourth=False):
         work.ctypes.data if fourth else None,
     )
     return rhs
+
+
+def fsae_cutcell_geom_vjp(surface, mesh, *, cuda=False, precision="f64", **seeds):
+    """Return per-triangle corner cotangents for a fixed Cartesian root."""
+    from ..geometry.sensitivity import CutCellVJP
+
+    return CutCellVJP(surface, mesh, cuda=cuda, precision=precision)(**seeds)

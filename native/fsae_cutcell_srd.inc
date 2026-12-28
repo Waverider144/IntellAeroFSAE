@@ -68,3 +68,41 @@ POINT double wall_stress(int mode, double rho, double mu, double speed,
 DEFINE_CUT(double, 64)
 DEFINE_CUT(float, 32)
 #undef DEFINE_CUT
+
+/* Reverse fan moments in cell coordinates, or one cut edge. The host
+   reduces coincident vertices in polygon order. No atomics or tape here.
+   Fan vector = (c-a) cross (b-a)/2. Inputs [a,b,c,Vbar,xbar,x2bar].
+   Edge in cyclic coordinates with clipping axis first, [b-a,t,xbar].
+   Plane intersection Jacobian projects parallel to the incident edge. */
+#define GEOM(T, S)                                                             \
+  POINT void geom##S(int edge, double rho, double mu, const T *x, T *out) {    \
+    (void)rho;                                                                 \
+    (void)mu;                                                                  \
+    if (edge) {                                                                \
+      double t = x[3],                                                         \
+             p = -((double)x[1] * x[5] + (double)x[2] * x[6]) / x[0];          \
+      out[0] = (1 - t) * p;                                                    \
+      out[3] = t * p;                                                          \
+      out[1] = (1 - t) * x[5];                                                 \
+      out[4] = t * x[5];                                                       \
+      out[2] = (1 - t) * x[6];                                                 \
+      out[5] = t * x[6];                                                       \
+      out[6] = out[7] = out[8] = 0;                                            \
+      return;                                                                  \
+    }                                                                          \
+    for (int i = 0; i < 3; i++) {                                              \
+      int j = (i + 1) % 3, k = (i + 2) % 3;                                    \
+      double db = .5 * ((double)x[9 + j] * (x[6 + k] - (double)x[k]) -         \
+                        (double)x[9 + k] * (x[6 + j] - (double)x[j]));         \
+      double dc = .5 * ((x[3 + j] - (double)x[j]) * x[9 + k] -                 \
+                        (x[3 + k] - (double)x[k]) * x[9 + j]);                 \
+      double a = x[i], b = x[3 + i], c = x[6 + i], q = x[15 + i] / 6.,         \
+             r = x[12 + i] / 3. + q * (a + b + c);                             \
+      out[i] = r + q * a - db - dc;                                            \
+      out[3 + i] = r + q * b + db;                                             \
+      out[6 + i] = r + q * c + dc;                                             \
+    }                                                                          \
+  }
+GEOM(double, 64)
+GEOM(float, 32)
+#undef GEOM

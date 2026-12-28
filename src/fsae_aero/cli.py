@@ -44,7 +44,7 @@ def case_config(path, diff):
             "radiator",
             "differentiation",
         ),
-        ("fsi",),
+        ("fsi", "optimization"),
     )
     if "fsi" in cfg:
         opts = cfg["fsi"]
@@ -96,6 +96,21 @@ def case_config(path, diff):
                 "sigma_allow",
             ),
         )
+    if "optimization" in cfg:
+        opt = cfg["optimization"]
+        fields(opt, ("demo", "method", "maxiter", "rear_area"))
+        if opt["demo"] not in ("2d", "3d") or opt["method"] not in (
+            "SLSQP",
+            "L-BFGS-B",
+        ):
+            raise ValueError("invalid optimization demo or method")
+        positive(opt["rear_area"], "rear_area")
+        positive(opt["maxiter"], "maxiter", True)
+        if (
+            not {"span"} <= cfg.get("fsi", {}).get("structure", {}).keys()
+            or "level" not in cfg["fsi"]
+        ):
+            raise ValueError("optimization requires fsi.level and structure.span")
     if not isinstance(cfg["name"], str) or not cfg["name"]:
         raise ValueError("Invalid case name")
     fields(cfg["mesh"], ("p", "level"), ("n_cells", "dofs"))
@@ -128,15 +143,16 @@ def execute(args):
     from .budget import BudgetManager, BASE_CELLS, positive
 
     command = args.command
-    if command == "opt":
-        raise NotImplementedError(f"{command} is scheduled for Gates 2–3")
     if args.max_wall_sec is not None:
         positive(args.max_wall_sec, "max_wall_sec")
     manager = BudgetManager(args.profile, ram_budget_mib=args.ram_budget_mib)
     if command == "doctor":
         info = compat.linkage()
         return dict(compat=info, budget=manager.policy)
-    cfg = case_config(args.case, args.diff)
+    path = args.case or (
+        "presets/fsae_fsi_opt.yaml" if command == "opt" else "presets/fsae_screen.yaml"
+    )
+    cfg = case_config(path, args.diff)
     mesh = cfg["mesh"]
     if mesh.get("n_cells", BASE_CELLS) < BASE_CELLS:
         raise ValueError("n_cells cannot be below the section grid size")
@@ -150,7 +166,10 @@ def execute(args):
         cfg.setdefault("fsi", dict(enabled=False))
         # Upper bound even when a surface update changes the leaf count.
         mesh = dict(
-            mesh, n_cells=max(mesh.get("n_cells", 0), 8 ** cfg["fsi"].get("level", 5))
+            mesh,
+            n_cells=max(
+                BASE_CELLS, mesh.get("n_cells", 0), 8 ** cfg["fsi"].get("level", 5)
+            ),
         )
         limits.update(dimension=3)
     plan = manager.plan(**mesh, **limits, auto_downgrade=args.auto_downgrade)
@@ -174,6 +193,21 @@ def execute(args):
             raise RuntimeError("Cannot determine physical GPU capacity")
         actual_plan["downgraded"] |= plan["downgraded"]
         result["budget"] = plan = actual_plan
+    if command == "opt":
+        from .workflows.optimization import optimize
+
+        if "optimization" not in cfg:
+            raise ValueError("opt requires an optimization preset")
+        result.update(
+            optimize(
+                cfg,
+                plan,
+                args.backend,
+                output=args.output,
+                max_wall_sec=args.max_wall_sec,
+            )
+        )
+        return result
     if embedded:
         from .workflows.wing import run_wing
 
@@ -210,7 +244,7 @@ def main(argv=None):
     parser.add_argument(
         "command", choices="doctor check prep solve aeromap opt report".split()
     )
-    parser.add_argument("case", nargs="?", default="presets/fsae_screen.yaml")
+    parser.add_argument("case", nargs="?")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--diff", choices=("off", "adjoint"))
     parser.add_argument("--max-wall-sec", type=float)

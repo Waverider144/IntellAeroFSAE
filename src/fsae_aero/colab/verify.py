@@ -26,13 +26,13 @@ def ptxas_stats(log):
     # Both weighted and delta SRD launch the same two-pass gather kernels.
     expected = {
         f"{op}{bits}_kernel"
-        for op in ("sink", "wall", "offwall", "gather")
+        for op in ("sink", "wall", "offwall", "gather", "geom")
         for bits in (32, 64)
     }
     stats = {}
     for block in log.split("Function properties for ")[1:]:
         symbol = block.splitlines()[0]
-        name = re.search(r"(?:sink|offwall|wall|gather)(?:32|64)_kernel", symbol)
+        name = re.search(r"(?:sink|offwall|wall|gather|geom)(?:32|64)_kernel", symbol)
         if not name:
             continue  # Internal device functions have no launch statistics.
         numbers = re.search(
@@ -160,6 +160,34 @@ def parity():
             error = float(np.max(abs(cpu - gpu)))
             errors[f"{name}_{precision}"] = error
             assert error <= tol, errors
+        from ..geometry import ingest, cutcell_builder
+
+        t = rng.uniform(0.11, 0.86, (4, 3))
+        surface = ingest.from_triangles(t[[[1, 2, 3], [0, 2, 1], [0, 2, 3], [0, 1, 3]]])
+        mesh = cutcell_builder.build(surface, level=3, origin=(0, 0, 0), length=1.0)
+        seeds = {
+            k: rng.normal(size=getattr(mesh, k).shape)
+            for k in (
+                "alpha",
+                "beta",
+                "n_wall",
+                "A_wall",
+                "facet_center",
+                "facet_area",
+                "facet_normal",
+            )
+        }
+
+        def geometry(cuda):
+            return kernels.fsae_cutcell_geom_vjp(
+                surface, mesh, precision=precision, cuda=cuda, **seeds
+            )
+
+        cpu, gpu = geometry(False), geometry(True)
+        assert np.array_equal(gpu, geometry(True))
+        error = float(np.max(abs(cpu - gpu)))
+        errors[f"cutcell_geom_vjp_{precision}"] = error
+        assert error <= tol, errors
     return errors
 
 
@@ -332,7 +360,9 @@ def verify_gate2():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--gate", choices=("gate0", "gate1", "gate2"), default="gate1")
+    parser.add_argument(
+        "--gate", choices=("gate0", "gate1", "gate2", "gate3", "all"), default="gate1"
+    )
     gate = parser.parse_args().gate
     gpu = run("nvidia-smi", "--query-gpu=name", "--format=csv,noheader")
     assert "T4" in gpu
@@ -357,6 +387,10 @@ def main():
         "pyproject.toml",
         "CMakeLists.txt",
     )
+    if gate in ("gate3", "all"):
+        results = Path("gate3_results").resolve()
+        results.mkdir()
+        os.environ.update(FSAE_GATE3_RESULTS=str(results), FSAE_GATE3_BACKEND="cuda")
     tests = run(sys.executable, "-m", "pytest", "-q", "tests")
     result = json.loads(
         run(
@@ -385,7 +419,7 @@ def main():
         solve=data,
         elapsed_ms=result["elapsed_ms"],
     )
-    if gate == "gate1":
+    if gate in ("gate1", "all"):
         from ..workflows.fastback import fastback
 
         car, wheels = fastback()
@@ -397,9 +431,25 @@ def main():
             tier1_300k_timing_s=screen["total_s"],
             vram_budget_mib=screen["vram_budget_mib"],
         )
-    elif gate == "gate2":
+    if gate in ("gate2", "all"):
         assert "skipped" not in tests.splitlines()[-1], tests
         card.update(verify_gate2())
+    if gate in ("gate3", "all"):
+        assert "skipped" not in tests.splitlines()[-1], tests
+        card["gate3"] = {
+            key: json.loads((results / (key + ".json")).read_text())
+            for key in (
+                "gradient_2d",
+                "gradient_3d",
+                "demo_2d",
+                "demo_3d",
+                "torch",
+                "off",
+            )
+        }
+        card["gate3"][
+            "backend"
+        ] = "CPU AC faces and sparse LU, CUDA wall law, Delta-SRD, geometry VJP and FEM"
     print(gate.upper() + "_RESULT=" + json.dumps(card, allow_nan=False), flush=True)
 
 

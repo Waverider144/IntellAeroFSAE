@@ -16,6 +16,8 @@ void fsae_ac_faces(int nf, double c, double nu, double dissipation,
  * Output = [traction on fluid(3), y+]. Mode bit 0 selects Reichardt,
  * bit 1 enables the pressure gradient term. */
 #define DECLARE_SRD(S, T)                                                      \
+  int fsae_cutcell_geom_vjp##S(int n, int edge, double reserved1,              \
+                               double reserved2, const T *rows, T *out);       \
   int fsae_weighted_srd_step##S(int n, int width, int nnz, const int *graph,   \
                                 const double *weights, const T *values,        \
                                 T *out);                                       \

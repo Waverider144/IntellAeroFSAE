@@ -36,7 +36,9 @@ GPU(fsae_darcy_forchheimer_sink_cuda_f32, float, sink32, 9, 3)
 GPU(fsae_wall_law_ac_fr_rhs_cuda, double, wall64, 4, 4)
 GPU(fsae_wall_law_ac_fr_rhs_cuda_f32, float, wall32, 4, 4)
 
+GPU(fsae_cutcell_geom_vjp_cuda, double, geom64, 18, 9)
 GPU(fsae_offwall_wall_model_cuda, double, offwall64, 8, 4)
+GPU(fsae_cutcell_geom_vjp_cuda_f32, float, geom32, 18, 9)
 GPU(fsae_offwall_wall_model_cuda_f32, float, offwall32, 8, 4)
 
 extern "C" int fsae_local_bytes(void) {
@@ -48,6 +50,8 @@ extern "C" int fsae_local_bytes(void) {
   if (cudaFuncGetAttributes(&attr, k))                                         \
     return -1;                                                                 \
   total += attr.localSizeBytes;
+  CHECK(geom64_kernel)
+  CHECK(geom32_kernel)
   CHECK(sink64_kernel)
   CHECK(sink32_kernel)
   CHECK(wall64_kernel)

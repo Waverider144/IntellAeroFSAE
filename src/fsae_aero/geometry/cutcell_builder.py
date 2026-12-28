@@ -50,7 +50,7 @@ def inside(points, t):
     return result
 
 
-def _clip(vertices, ids, anchor, source, axis, half, normal):
+def _clip(vertices, ids, anchor, source, axis, half, normal, tape=None):
     """Batched Sutherland-Hodgman split of convex, variable-length polygons."""
     start = np.r_[0, np.flatnonzero(np.diff(ids)) + 1]
     prev = np.arange(len(ids)) - 1
@@ -64,6 +64,8 @@ def _clip(vertices, ids, anchor, source, axis, half, normal):
     x = p + (vertices[k] - p) * (d[prev[k]] / (d[prev[k]] - d[k]))[:, None]
     x[:, axis] = anchor[ids[k], axis] + half
     parts = []
+    if tape is not None:
+        parents = []
     for side in (-1, 1):
         take = d * side >= 0
         take[flat[ids]] = (normal[source, axis] * side > 0)[ids[flat[ids]]]
@@ -73,15 +75,32 @@ def _clip(vertices, ids, anchor, source, axis, half, normal):
         v[end[k] - 1 - take[k]] = x
         count = np.diff(np.r_[0, end[prev[start]]])
         keep = count >= 3
+        if tape is not None:
+            parent = np.empty(end[-1], int)
+            parent[end[take] - 1] = np.flatnonzero(take)
+            parent[end[k] - 1 - take[k]] = len(vertices) + np.arange(len(k))
+            parents.append(parent[np.repeat(keep, count)])
         a = anchor[keep].copy()
         if side == 1:
             a[:, axis] += half
         parts.append((v[np.repeat(keep, count)], count[keep], a, source[keep]))
+    if tape is not None:
+        tape.append(
+            (
+                np.concatenate(parents),
+                len(vertices),
+                axis,
+                prev[k],
+                k,
+                vertices[k] - p,
+                d[prev[k]] / (d[prev[k]] - d[k]),
+            )
+        )
     v, count, a, s = (np.concatenate(q) for q in zip(*parts))
     return v, np.repeat(np.arange(len(count)), count), a, s
 
 
-def _facets(t, level):
+def _facets(t, level, tape=None):
     normal = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
     source = np.arange(len(t))
     ids = np.repeat(source, 3)
@@ -90,7 +109,7 @@ def _facets(t, level):
     for l in range(level):
         for axis in range(3):
             v, ids, anchor, source = _clip(
-                v, ids, anchor, source, axis, 1 << (level - l - 1), normal
+                v, ids, anchor, source, axis, 1 << (level - l - 1), normal, tape
             )
     # Fan triangles. Moments in local cell coordinates avoid large cancellations.
     start = np.r_[0, np.flatnonzero(np.diff(ids)) + 1]
@@ -102,6 +121,14 @@ def _facets(t, level):
     keep = area > 1.0e-16
     center = (a + b + c) / 3
     square = (a * a + b * b + c * c + a * b + b * c + c * a) / 6
+    if tape is not None:
+        tape.append(
+            (
+                np.column_stack((start[f], j - 1, j))[keep],
+                len(v),
+                np.column_stack((a, b, c))[keep],
+            )
+        )
     return (
         anchor[f[keep]],
         source[f[keep]],
