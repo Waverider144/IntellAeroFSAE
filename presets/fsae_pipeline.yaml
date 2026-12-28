@@ -1,0 +1,25 @@
+name: fsae_pipeline
+mesh: {p: 1, level: 0}
+steps: 18
+speed: 30.0
+ground_speed: 30.0
+rho: 1.225
+mu: 0.000018
+wheelbase: 1.6
+radiator: {D: 20000, F: 1.8}
+wheel_omega: 0.0
+wall_law: spalding
+differentiation: {enabled: false, mode: none}
+
+fsi:
+  enabled: true
+  level: 3
+  clearance: 0.027
+  incidence_deg: 0
+  support_radius: 0.32
+  max_outer: 15
+  relaxation: 1.0
+  fluid_tol: 1.0e-12
+  displacement_tol: 2.0e-12
+  structure: {span: 0.55, chord: 0.34, thickness: 0.042, nx: 3, ny: 5, nz: 1, E0: 12500000.0}
+optimization: {demo: 3d, rear_area: 0.123, maxiter: 12, method: SLSQP}

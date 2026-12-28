@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IntellAero-FSAE Studio</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%233b82f6'/></svg>" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body class="theme-dark">
+  <!-- Top Command Ribbon -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-mark">IA</span>
+        <span class="brand-name">IntellAero-FSAE Studio</span>
+      </div>
+      <label class="case-picker-wrap" title="Switch between Pure CFD, FSI-AD Optimization Showcases, and Live Pipeline">
+        <select id="caseSelector" name="caseSelector" class="select-control"></select>
+      </label>
+    </div>
+
+    <nav id="pipelineStepper" class="stepper" aria-label="7-Stage Engineering Pipeline"></nav>
+
+    <div class="topbar-right">
+      <button id="btnRunStage" class="btn btn-secondary" title="Execute active pipeline stage">Run Stage</button>
+      <button id="btnRunAll" class="btn btn-primary" title="Execute full 7-stage pipeline">Run All</button>
+      <button id="btnReset" class="btn btn-ghost" title="Reset live pipeline">Reset</button>
+      <div class="divider-v"></div>
+      <div class="btn-group" role="group" aria-label="Viewport Layout">
+        <button class="btn btn-icon active" data-layout="1x1" title="Single Scene View">1×1</button>
+        <button class="btn btn-icon" data-layout="1x2" title="Side-by-Side 3D + Plot">1×2</button>
+        <button class="btn btn-icon" data-layout="2x2" title="Quad Split Workspace">2×2</button>
+      </div>
+      <button id="btnTheme" class="btn btn-ghost" title="Toggle Dark Slate / Precision Light">Theme</button>
+    </div>
+  </header>
+
+  <!-- 4-Region Dockable Split Layout -->
+  <main class="workspace">
+    <!-- Left Column: Simulation Tree + Properties Inspector -->
+    <aside class="left-pane">
+      <section class="panel tree-panel">
+        <div class="panel-header">
+          <span class="panel-title">SIMULATION TREE</span>
+          <div class="panel-actions">
+            <input id="treeFilter" name="treeFilter" type="search" class="tree-filter" placeholder="Filter nodes..." />
+          </div>
+        </div>
+        <div id="simTree" class="tree-body"></div>
+      </section>
+
+      <section class="panel inspector-panel">
+        <div class="panel-header">
+          <span id="inspectorTitle" class="panel-title">PROPERTIES INSPECTOR</span>
+          <span id="inspectorBadge" class="badge badge-idle">idle</span>
+        </div>
+        <div id="inspectorBody" class="inspector-body"></div>
+      </section>
+    </aside>
+
+    <!-- Right Column: Graphics/Plot Viewport + Output Console -->
+    <section class="right-pane">
+      <section id="viewportGrid" class="viewport-grid layout-1x2">
+        <!-- Tile A: Interactive 3D Scene -->
+        <article class="panel tile" id="tileScene">
+          <div class="panel-header">
+            <span class="panel-title">3D SCENE</span>
+            <div class="scene-toolbar">
+              <select id="fieldSelector" name="fieldSelector" class="select-control select-sm"></select>
+              <button class="btn btn-xs" data-cam="iso">Iso</button>
+              <button class="btn btn-xs" data-cam="x">+X</button>
+              <button class="btn btn-xs" data-cam="y">+Y</button>
+              <button class="btn btn-xs" data-cam="z">+Z</button>
+              <button id="btnWireframe" class="btn btn-xs">Wire</button>
+            </div>
+          </div>
+          <div class="scene-stage">
+            <canvas id="sceneCanvas"></canvas>
+            <div class="scene-hud">
+              <div id="hudTitle" class="hud-title">3D Surface</div>
+              <div id="hudMeta" class="hud-meta tabular-nums">Drag to orbit · Scroll to zoom</div>
+            </div>
+            <div class="colorbar-wrap">
+              <div id="cbTitle" class="cb-title">Cp</div>
+              <div class="cb-bar-row">
+                <div id="cbBar" class="cb-bar"></div>
+                <div class="cb-ticks tabular-nums">
+                  <span id="cbMax">1.00</span>
+                  <span id="cbMid">0.00</span>
+                  <span id="cbMin">-1.00</span>
+                </div>
+              </div>
+            </div>
+            <canvas id="triadCanvas" class="triad-canvas" width="76" height="76"></canvas>
+          </div>
+        </article>
+
+        <!-- Tile B: 2D Plot -->
+        <article class="panel tile" id="tilePlot">
+          <div class="panel-header">
+            <span id="plotTitle" class="panel-title">2D PLOT</span>
+            <span id="plotBadge" class="muted-label">Convergence / Polars</span>
+          </div>
+          <div id="plotBody" class="plot-body"></div>
+        </article>
+
+        <!-- Tile C: KPI & Engineering Scorecard -->
+        <article class="panel tile" id="tileKpis">
+          <div class="panel-header">
+            <span class="panel-title">ENGINEERING KPIS & CONSTRAINTS</span>
+            <span id="kpiCategoryBadge" class="badge badge-info">Showcase</span>
+          </div>
+          <div id="kpiBody" class="kpi-body"></div>
+        </article>
+
+        <!-- Tile D: Pipeline / Stage Diagnostics -->
+        <article class="panel tile" id="tileDiag">
+          <div class="panel-header">
+            <span class="panel-title">PIPELINE STAGE SUMMARY</span>
+            <span class="muted-label">Dependency & Validation</span>
+          </div>
+          <div id="diagBody" class="diag-body"></div>
+        </article>
+      </section>
+
+      <!-- Bottom Console -->
+      <section id="consolePanel" class="panel console-panel">
+        <div class="panel-header">
+          <span class="panel-title">OUTPUT CONSOLE</span>
+          <div class="console-controls">
+            <button class="btn btn-xs active" data-log-filter="all">All</button>
+            <button class="btn btn-xs" data-log-filter="info">Info</button>
+            <button class="btn btn-xs" data-log-filter="warn">Warn</button>
+            <button class="btn btn-xs" data-log-filter="error">Error</button>
+            <button id="btnToggleConsole" class="btn btn-xs">Collapse</button>
+          </div>
+        </div>
+        <div id="consoleBody" class="console-body tabular-nums"></div>
+      </section>
+    </section>
+  </main>
+
+  <!-- Bottom Status Bar -->
+  <footer class="statusbar tabular-nums">
+    <span id="statusBackend">Backend: native_cpu</span>
+    <span id="statusMesh">Mesh: —</span>
+    <span id="statusKernel">CUDA Kernels: 10/10 lmem_zero=True</span>
+    <span id="statusMode" class="status-right">Ready</span>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

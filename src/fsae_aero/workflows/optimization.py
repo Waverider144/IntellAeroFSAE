@@ -142,8 +142,8 @@ def dirty_wing(span):
 
 
 def problem(cfg, plan, backend="native_cpu", max_wall_sec=None):
-    if cfg["speed"] != 30 or not cfg["fsi"].get("enabled", True):
-        raise ValueError("optimization requires 30 m/s and enabled FSI")
+    if cfg["speed"] <= 0 or not cfg["fsi"].get("enabled", True):
+        raise ValueError("optimization requires positive speed and enabled FSI")
     opts = cfg["optimization"]
     two = opts["demo"] == "2d"
     span = cfg["fsi"]["structure"]["span"]

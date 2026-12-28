@@ -150,7 +150,9 @@ def execute(args):
         info = compat.linkage()
         return dict(compat=info, budget=manager.policy)
     path = args.case or (
-        "presets/fsae_fsi_opt.yaml"
+        "presets/fsae_pipeline.yaml"
+        if command == "pipeline"
+        else "presets/fsae_fsi_opt.yaml"
         if command in ("opt", "tolerance")
         else "presets/fsae_screen.yaml"
     )
@@ -195,6 +197,16 @@ def execute(args):
             raise RuntimeError("Cannot determine physical GPU capacity")
         actual_plan["downgraded"] |= plan["downgraded"]
         result["budget"] = plan = actual_plan
+    if command == "pipeline":
+        from .workflows.pipeline import EngineeringPipeline
+
+        pipe = EngineeringPipeline(
+            cfg,
+            backend=args.backend,
+            output_dir=args.output or "build/pipeline",
+        )
+        result.update(pipe.run(from_stage=args.from_stage, to_stage=args.to_stage))
+        return result
     if command == "tolerance":
         from .workflows.tolerance import run_tolerance_analysis
 
@@ -265,7 +277,7 @@ def main(argv=None):
     parser = Parser(prog="fsae-aero")
     parser.add_argument(
         "command",
-        choices="doctor check prep solve aeromap opt report tolerance".split(),
+        choices="doctor check prep solve aeromap opt report tolerance pipeline gui".split(),
     )
     parser.add_argument("case", nargs="?")
     parser.add_argument("--json", action="store_true")
@@ -281,10 +293,26 @@ def main(argv=None):
     parser.add_argument("--output", "--output-dir", type=Path)
     parser.add_argument("--perf-budget-pct", type=float, default=1.0)
     parser.add_argument("--verify-top-k", type=int, default=2)
+    parser.add_argument("--from-stage")
+    parser.add_argument("--to-stage")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--no-browser", action="store_true")
     data = {}
     errors = []
     try:
         args = parser.parse_intermixed_args(argv)
+        if args.command == "gui":
+            from .gui.server import serve
+
+            serve(
+                host=args.host,
+                port=args.port,
+                preset_path=args.case or "presets/fsae_pipeline.yaml",
+                backend=args.backend,
+                open_browser=not args.no_browser,
+            )
+            return 0
         data = execute(args)
         if args.command == "doctor":
             info = data["compat"]

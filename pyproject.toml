@@ -20,5 +20,8 @@ fsae-aero = "fsae_aero.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"fsae_aero.gui" = ["static/*"]
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]

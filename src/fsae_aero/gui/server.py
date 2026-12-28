@@ -1,0 +1,221 @@
+"""Local HTTP server for the IntellAero-FSAE Studio workstation."""
+
+from __future__ import annotations
+
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import mimetypes
+from pathlib import Path
+import threading
+from typing import Any
+from urllib.parse import unquote, urlparse
+import webbrowser
+
+from .. import cli
+from ..workflows.pipeline import EngineeringPipeline
+from ..workflows.showcase import load_showcase_case, load_showcase_catalog
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+class StudioAppState:
+    """Thread-safe pipeline and showcase state backing the HTTP API."""
+
+    def __init__(
+        self,
+        preset_path: Path | str = "presets/fsae_pipeline.yaml",
+        *,
+        backend: str = "native_cpu",
+        output_dir: Path | str = "build/studio_pipeline",
+    ) -> None:
+        self.preset_path = Path(preset_path)
+        self.backend = backend
+        self.output_dir = Path(output_dir)
+        self.lock = threading.Lock()
+        self.running = False
+        self.pipeline = self._new_pipeline()
+
+    def _new_pipeline(self) -> EngineeringPipeline:
+        cfg = cli.case_config(self.preset_path, "adjoint")
+        return EngineeringPipeline(
+            cfg, backend=self.backend, output_dir=self.output_dir
+        )
+
+    def reset_pipeline(self) -> dict[str, Any]:
+        with self.lock:
+            if self.running:
+                raise RuntimeError("Cannot reset while a pipeline run is active")
+            self.pipeline = self._new_pipeline()
+            return self.pipeline.snapshot()
+
+    def update_param(self, stage_id: str, key: str, value: Any) -> dict[str, Any]:
+        with self.lock:
+            if self.running:
+                raise RuntimeError("Cannot edit parameters while solver is running")
+            return self.pipeline.update_param(stage_id, key, value)
+
+    def run_pipeline(
+        self, *, from_stage: str | None = None, to_stage: str | None = None
+    ) -> dict[str, Any]:
+        with self.lock:
+            if self.running:
+                raise RuntimeError("A pipeline execution is already in progress")
+            self.running = True
+            pipe = self.pipeline
+        try:
+            snap = pipe.run(from_stage=from_stage, to_stage=to_stage)
+            return snap
+        finally:
+            with self.lock:
+                self.running = False
+
+    def pipeline_snapshot(self) -> dict[str, Any]:
+        with self.lock:
+            snap = self.pipeline.snapshot()
+            snap["running"] = self.running
+            return snap
+
+
+class StudioServer(ThreadingHTTPServer):
+    """HTTP server holding shared StudioAppState."""
+
+    daemon_threads = True
+
+    def __init__(
+        self, server_address: tuple[str, int], RequestHandlerClass: Any, app: StudioAppState
+    ) -> None:
+        self.app = app
+        super().__init__(server_address, RequestHandlerClass)
+
+
+class StudioHandler(BaseHTTPRequestHandler):
+    """REST JSON and static asset request handler."""
+
+    server: StudioServer
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        return
+
+    def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
+        body = json.dumps(payload, allow_nan=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_static(self, rel_path: str) -> None:
+        target = (STATIC_DIR / rel_path.lstrip("/")).resolve()
+        if not target.is_relative_to(STATIC_DIR.resolve()) or not target.is_file():
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        ctype, _ = mimetypes.guess_type(str(target))
+        data = target.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", ctype or "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _read_json(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length", "0"))
+        if length <= 0 or length > 1_048_576:
+            raise ValueError("Invalid JSON request size")
+        raw = self.rfile.read(length)
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Expected JSON object")
+        return data
+
+    def do_GET(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        path = unquote(parsed.path)
+        if path in ("/", "/index.html"):
+            self._send_static("index.html")
+            return
+        if path.startswith("/static/"):
+            self._send_static(path[len("/static/") :])
+            return
+        if path == "/api/catalog":
+            self._send_json(
+                {
+                    "ok": True,
+                    "cases": load_showcase_catalog(),
+                    "pipeline": self.server.app.pipeline_snapshot(),
+                }
+            )
+            return
+        if path.startswith("/api/case/"):
+            case_id = path[len("/api/case/") :]
+            try:
+                self._send_json({"ok": True, "case": load_showcase_case(case_id)})
+            except KeyError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.NOT_FOUND)
+            return
+        if path == "/api/pipeline":
+            self._send_json({"ok": True, "pipeline": self.server.app.pipeline_snapshot()})
+            return
+        self.send_error(HTTPStatus.NOT_FOUND)
+
+    def do_POST(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        try:
+            if path == "/api/pipeline/param":
+                body = self._read_json()
+                snap = self.server.app.update_param(
+                    str(body["stage_id"]), str(body["key"]), body["value"]
+                )
+                self._send_json({"ok": True, "pipeline": snap})
+                return
+            if path == "/api/pipeline/run":
+                body = self._read_json() if int(self.headers.get("Content-Length", "0")) else {}
+                snap = self.server.app.run_pipeline(
+                    from_stage=body.get("from_stage"),
+                    to_stage=body.get("to_stage"),
+                )
+                self._send_json({"ok": True, "pipeline": snap})
+                return
+            if path == "/api/pipeline/reset":
+                snap = self.server.app.reset_pipeline()
+                self._send_json({"ok": True, "pipeline": snap})
+                return
+            self.send_error(HTTPStatus.NOT_FOUND)
+        except (KeyError, ValueError, RuntimeError, TypeError) as exc:
+            self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+
+
+def create_server(
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    *,
+    preset_path: Path | str = "presets/fsae_pipeline.yaml",
+    backend: str = "native_cpu",
+) -> StudioServer:
+    """Create a configured StudioServer instance without blocking."""
+    app = StudioAppState(preset_path=preset_path, backend=backend)
+    return StudioServer((host, int(port)), StudioHandler, app)
+
+
+def serve(
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    *,
+    preset_path: Path | str = "presets/fsae_pipeline.yaml",
+    backend: str = "native_cpu",
+    open_browser: bool = True,
+) -> None:
+    """Serve IntellAero-FSAE Studio until interrupted."""
+    server = create_server(host, port, preset_path=preset_path, backend=backend)
+    url = f"http://{server.server_address[0]}:{server.server_address[1]}/"
+    print(f"IntellAero-FSAE Studio listening on {url}", flush=True)
+    if open_browser:
+        threading.Timer(0.4, lambda: webbrowser.open(url)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()

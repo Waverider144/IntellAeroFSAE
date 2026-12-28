@@ -1,0 +1,625 @@
+"""7-stage aerostructural engineering pipeline with downstream dirty tracking."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from dataclasses import dataclass, field
+from pathlib import Path
+from time import perf_counter
+from typing import Any, Callable
+
+import numpy as np
+
+from .. import compat
+from ..budget import BudgetManager
+from ..geometry import cutcell_builder as cb
+from . import optimization, report as report_mod, tolerance as tolerance_mod
+
+STAGE_ORDER: tuple[tuple[str, str, str], ...] = (
+    ("import_cad", "1. Import CAD", "Geometry"),
+    ("cutcell_mesh", "2. Cut-Cell Mesh", "Cut-Cell Mesh"),
+    ("physics_fsi", "3. Physics & FSI", "Continua & Physics"),
+    ("solve", "4. Steady Solve", "Solvers & Stopping Criteria"),
+    ("aeromap_tolerance", "5. AeroMap / Tolerance", "Reports & Monitors"),
+    ("fsi_ad_optimize", "6. FSI-AD Optimize", "Design & Optimization"),
+    ("report", "7. Report", "Pipeline & Reports"),
+)
+
+
+@dataclass
+class StageState:
+    """Execution status, metrics, and timing for one pipeline stage."""
+
+    stage_id: str
+    label: str
+    tree_branch: str
+    status: str = "idle"
+    elapsed_s: float = 0.0
+    summary: dict[str, Any] = field(default_factory=dict)
+    error: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "stage_id": self.stage_id,
+            "label": self.label,
+            "tree_branch": self.tree_branch,
+            "status": self.status,
+            "elapsed_s": self.elapsed_s,
+            "summary": self.summary,
+            "error": self.error,
+        }
+
+
+def _surface_to_mesh_payload(
+    vertices: np.ndarray,
+    triangles: np.ndarray,
+    *,
+    cp: np.ndarray | None = None,
+    disp_mm: np.ndarray | None = None,
+    allow_mm: np.ndarray | None = None,
+    zone_code: np.ndarray | None = None,
+) -> dict[str, Any]:
+    v = np.asarray(vertices, dtype=float)
+    tri = np.asarray(triangles, dtype=int)
+    n_tri = len(tri)
+    fields: dict[str, list[float]] = {}
+    if cp is not None:
+        fields["Cp"] = np.asarray(cp, dtype=float).round(6).tolist()
+    if disp_mm is not None:
+        fields["Displacement (mm)"] = (
+            np.asarray(disp_mm, dtype=float)[tri].mean(1).round(5).tolist()
+        )
+    if allow_mm is not None:
+        fields["Tolerance (mm)"] = (
+            np.asarray(allow_mm, dtype=float).round(4).tolist()
+        )
+    if zone_code is not None:
+        fields["Zone (0=G,1=Y,2=R)"] = (
+            np.asarray(zone_code, dtype=float).round(1).tolist()
+        )
+    if not fields:
+        fields["Z Elevation (m)"] = v[tri, 2].mean(1).round(5).tolist()
+    return {
+        "vertices": v.round(6).tolist(),
+        "triangles": tri.tolist(),
+        "n_vertices": int(len(v)),
+        "n_triangles": int(n_tri),
+        "fields": fields,
+    }
+
+
+class EngineeringPipeline:
+    """Interactive 7-stage FSAE aerostructural pipeline with dependency tracking."""
+
+    def __init__(
+        self,
+        cfg: dict[str, Any],
+        *,
+        backend: str = "native_cpu",
+        output_dir: Path | str = "build/pipeline",
+    ) -> None:
+        self.cfg = deepcopy(cfg)
+        self.backend = backend
+        self.output_dir = Path(output_dir)
+        self.stages: dict[str, StageState] = {
+            sid: StageState(sid, label, branch) for sid, label, branch in STAGE_ORDER
+        }
+        self.logs: list[dict[str, str]] = []
+        self._surface: Any = None
+        self._mesh: cb.CutCellMesh | None = None
+        self._model: Any = None
+        self._x0: np.ndarray | None = None
+        self._solve_result: dict[str, Any] | None = None
+        self._tol_result: dict[str, Any] | None = None
+        self._opt_result: dict[str, Any] | None = None
+        self._report_files: dict[str, str] = {}
+        self.mesh_payload: dict[str, Any] | None = None
+        self._log("info", "Pipeline initialized from preset configuration.")
+
+    def _log(
+        self,
+        level: str,
+        message: str,
+        log_cb: Callable[[str, str], None] | None = None,
+    ) -> None:
+        entry = {"level": level, "message": message}
+        self.logs.append(entry)
+        if len(self.logs) > 400:
+            self.logs = self.logs[-400:]
+        if log_cb is not None:
+            log_cb(level, message)
+
+    def _mark_downstream_out_of_date(self, stage_id: str) -> list[str]:
+        ids = [s[0] for s in STAGE_ORDER]
+        idx = ids.index(stage_id)
+        affected: list[str] = []
+        for sid in ids[idx:]:
+            st = self.stages[sid]
+            if st.status != "idle":
+                st.status = "out_of_date"
+                affected.append(sid)
+        return affected
+
+    def update_param(self, stage_id: str, key: str, value: Any) -> dict[str, Any]:
+        """Update a pipeline parameter and mark downstream stages out_of_date."""
+        if stage_id not in self.stages:
+            raise ValueError(f"unknown stage_id: {stage_id}")
+        if key == "speed":
+            val = float(value)
+            if val <= 0:
+                raise ValueError("speed must be positive")
+            self.cfg["speed"] = val
+            self.cfg["ground_speed"] = val
+        elif key == "clearance":
+            val = float(value)
+            if val <= 0:
+                raise ValueError("clearance must be positive")
+            self.cfg.setdefault("fsi", {})["clearance"] = val
+        elif key == "level":
+            lvl = int(value)
+            if not 2 <= lvl <= 7:
+                raise ValueError("level must be in 2..7")
+            self.cfg.setdefault("fsi", {})["level"] = lvl
+        elif key == "E0":
+            e0 = float(value)
+            if e0 <= 0:
+                raise ValueError("E0 must be positive")
+            self.cfg.setdefault("fsi", {}).setdefault("structure", {})["E0"] = e0
+        elif key == "diff_mode":
+            if value not in ("off", "adjoint"):
+                raise ValueError("diff_mode must be 'off' or 'adjoint'")
+            self.cfg["differentiation"] = {
+                "enabled": value == "adjoint",
+                "mode": value if value == "adjoint" else "none",
+            }
+        elif key == "maxiter":
+            it = int(value)
+            if it < 1:
+                raise ValueError("maxiter must be >= 1")
+            self.cfg.setdefault("optimization", {})["maxiter"] = it
+        else:
+            raise ValueError(f"unsupported editable parameter: {key}")
+
+        affected = self._mark_downstream_out_of_date(stage_id)
+        self._log(
+            "warn" if affected else "info",
+            f"Updated {stage_id}.{key} = {value!r}"
+            + (f" -> marked out_of_date: {', '.join(affected)}" if affected else ""),
+        )
+        return self.snapshot()
+
+    def _plan(self) -> dict[str, Any]:
+        manager = BudgetManager("cpu" if self.backend == "native_cpu" else "auto")
+        level = int(self.cfg.get("fsi", {}).get("level", 3))
+        return manager.plan(
+            p=int(self.cfg["mesh"]["p"]),
+            level=0,
+            n_cells=max(960, 8**level),
+            steps=int(self.cfg["steps"]),
+            dimension=3,
+        )
+
+    def _run_stage(
+        self, stage_id: str, log_cb: Callable[[str, str], None] | None = None
+    ) -> None:
+        st = self.stages[stage_id]
+        st.status = "running"
+        st.error = None
+        t0 = perf_counter()
+        try:
+            if stage_id == "import_cad":
+                span = float(self.cfg["fsi"]["structure"]["span"])
+                surf = optimization.dirty_wing(span)
+                self._surface = surf
+                nodes, ids = np.unique(
+                    surf.triangles.reshape(-1, 3), axis=0, return_inverse=True
+                )
+                self.mesh_payload = _surface_to_mesh_payload(nodes, ids.reshape(-1, 3))
+                lo = surf.triangles.min((0, 1))
+                hi = surf.triangles.max((0, 1))
+                st.summary = {
+                    "triangles": int(len(surf.triangles)),
+                    "vertices": int(len(nodes)),
+                    "bbox_min_m": lo.round(4).tolist(),
+                    "bbox_max_m": hi.round(4).tolist(),
+                    "tags": sorted(set(surf.tags.tolist())),
+                }
+                self._log(
+                    "info",
+                    f"[import_cad] Loaded {len(surf.triangles)} triangles (mm->m healed).",
+                    log_cb,
+                )
+
+            elif stage_id == "cutcell_mesh":
+                if self._surface is None:
+                    self._run_stage("import_cad", log_cb)
+                level = int(self.cfg["fsi"]["level"])
+                mesh = cb.build(
+                    self._surface,
+                    level=level,
+                    length=0.68,
+                    origin=(-0.143, -0.34, 0.0),
+                    enforce_2to1=True,
+                )
+                self._mesh = mesh
+                closure = float(np.max(abs(mesh.closure())))
+                balanced = bool(
+                    compat.amr_balance.is_2to1_face_balanced(list(mesh.octants))
+                )
+                st.summary = {
+                    "cells": int(len(mesh.dx)),
+                    "cut_cells": int(np.sum((mesh.alpha > 0) & (mesh.alpha < 1))),
+                    "wetted_facets": int(len(mesh.facet_cell)),
+                    "closure_max_abs": closure,
+                    "balanced_2to1": balanced,
+                }
+                self._log(
+                    "info",
+                    f"[cutcell_mesh] Built {len(mesh.dx)} cells (2:1={balanced}, closure={closure:.2e}).",
+                    log_cb,
+                )
+
+            elif stage_id == "physics_fsi":
+                if self._mesh is None:
+                    self._run_stage("cutcell_mesh", log_cb)
+                plan = self._plan()
+                model, x0, _ = optimization.problem(self.cfg, plan, self.backend)
+                self._model = model
+                self._x0 = x0
+                s = model.solver
+                pad = s.wing.solve_statics(s.wing.pad_load())
+                st.summary = {
+                    "device": plan["device"],
+                    "precision": plan["precision"],
+                    "vram_budget_mib": plan["vram_budget_mib"],
+                    "fem_nodes": int(len(s.wing.nodes)),
+                    "scrutineering_200N_mm": float(1000 * abs(pad["u_s"][:, 2]).max()),
+                    "clearance_m": float(s.reference[:, 2].min()),
+                }
+                self._log(
+                    "info",
+                    f"[physics_fsi] Coupled FSI & FEM ready (200N pad={st.summary['scrutineering_200N_mm']:.3f} mm).",
+                    log_cb,
+                )
+
+            elif stage_id == "solve":
+                if self._model is None:
+                    self._run_stage("physics_fsi", log_cb)
+                s = self._model.solver
+                res = s.forward(None, None)
+                self._solve_result = res
+                cp = s.surface_cp()
+                disp_mm = 1000.0 * np.linalg.norm(s.vertices - s.reference, axis=1)
+                self.mesh_payload = _surface_to_mesh_payload(
+                    s.vertices, s.triangles, cp=cp, disp_mm=disp_mm
+                )
+                k = res["kpis"]
+                st.summary = {
+                    "converged": bool(res["converged"]),
+                    "steps": int(res["steps"]),
+                    "residual": float(res["residual"]),
+                    "CL*A": float(k["CL*A"]),
+                    "CD*A": float(k["CD*A"]),
+                    "L/D": float(k["L/D"]),
+                    "%Front": float(k["%Front"]),
+                    "droop_mm": float(1000 * res["fsi"]["droop"]),
+                    "virtual_work_error": float(res["fsi"]["virtual_work_error"]),
+                }
+                self._log(
+                    "info",
+                    f"[solve] Converged={res['converged']} CL*A={k['CL*A']:.4f} L/D={k['L/D']:.3f} droop={st.summary['droop_mm']:.3f}mm.",
+                    log_cb,
+                )
+
+            elif stage_id == "aeromap_tolerance":
+                if self._solve_result is None:
+                    self._run_stage("solve", log_cb)
+                if self._model.grad_enabled():
+                    s = self._model.solver
+                    (stiff,) = self._model.param.eval_structure(self._x0)
+                    defects = tolerance_mod.build_workshop_defects(
+                        s.reference, s.triangles, stiffness_factor=stiff
+                    )
+                    baseline, tornado, envelopes = tolerance_mod.evaluate_workshop_defects(
+                        self._model, self._x0, defects, verify_top_k=1
+                    )
+                    smap = tolerance_mod.compute_surface_tolerance_map(
+                        s.reference,
+                        s.triangles,
+                        self._model.last_surface_gradients["CL*A"],
+                        baseline["CL*A"],
+                        perf_budget_pct=1.0,
+                    )
+                    files = tolerance_mod.write_tolerance_report(
+                        self.output_dir / "tolerance",
+                        s.reference,
+                        s.triangles,
+                        smap,
+                        tornado,
+                        envelopes,
+                    )
+                    tol = {
+                        "baseline": baseline,
+                        "surface_tolerance": {
+                            k: val
+                            for k, val in smap.items()
+                            if not isinstance(val, np.ndarray)
+                        },
+                        "tornado": tornado,
+                        "envelopes": envelopes,
+                        "files": files,
+                    }
+                    self._tol_result = tol
+                    self.mesh_payload = _surface_to_mesh_payload(
+                        s.vertices,
+                        s.triangles,
+                        cp=s.surface_cp(),
+                        disp_mm=1000.0 * np.linalg.norm(s.vertices - s.reference, axis=1),
+                        allow_mm=smap["cell_allowable_tolerance_mm"],
+                        zone_code=smap["cell_zone_code"],
+                    )
+                    st.summary = {
+                        "mode": "adjoint_tolerance",
+                        "top_defect": tol["tornado"][0]["label"],
+                        "top_1sigma_pct": float(tol["tornado"][0]["cla_1sigma_pct"]),
+                        "min_allowable_mm": float(tol["surface_tolerance"]["min_allowable_mm"]),
+                        "envelopes": tol["envelopes"],
+                        "tornado": tol["tornado"],
+                    }
+                    self._log(
+                        "info",
+                        f"[aeromap_tolerance] Top defect: {st.summary['top_defect']} ({st.summary['top_1sigma_pct']:.2f}% 1-sigma).",
+                        log_cb,
+                    )
+                else:
+                    s = self._model.solver
+                    k = self._solve_result["kpis"]
+                    st.summary = {
+                        "mode": "forward_check_diff_off",
+                        "CL*A": float(k["CL*A"]),
+                        "CD*A": float(k["CD*A"]),
+                        "%Front": float(k["%Front"]),
+                        "note": "Enable --diff adjoint for surface tolerance tornado.",
+                    }
+                    self._log(
+                        "warn",
+                        "[aeromap_tolerance] --diff off active: skipped adjoint tolerance map with zero overhead.",
+                        log_cb,
+                    )
+
+            elif stage_id == "fsi_ad_optimize":
+                if self._solve_result is None:
+                    self._run_stage("solve", log_cb)
+                if not (
+                    self.cfg["differentiation"]["enabled"]
+                    and self.cfg["differentiation"]["mode"] == "adjoint"
+                ):
+                    st.status = "converged"
+                    st.summary = {
+                        "skipped_diff_off": True,
+                        "adjoint_iterations": 0,
+                        "note": "Zero-overhead AD switch (--diff off) bypassed adjoint optimization.",
+                    }
+                    self._log(
+                        "info",
+                        "[fsi_ad_optimize] --diff off: short-circuited with zero adjoint solves.",
+                        log_cb,
+                    )
+                    st.elapsed_s = perf_counter() - t0
+                    return
+                opt_res = optimization.optimize(
+                    deepcopy(self.cfg),
+                    self._plan(),
+                    self.backend,
+                    output=self.output_dir / "optimization",
+                )
+                self._opt_result = opt_res
+                st.summary = {
+                    "skipped_diff_off": False,
+                    "initial_CLA": float(opt_res["initial"]["CL*A"]),
+                    "final_CLA": float(opt_res["final"]["CL*A"]),
+                    "downforce_gain_pct": float(
+                        100.0
+                        * (abs(opt_res["final"]["CL*A"]) - abs(opt_res["initial"]["CL*A"]))
+                        / max(abs(opt_res["initial"]["CL*A"]), 1e-12)
+                    ),
+                    "feasible": bool(opt_res["feasible"]),
+                    "adjoint_iterations": int(opt_res["adjoint_iterations"]),
+                    "history": opt_res.get("history", []),
+                }
+                self._log(
+                    "info",
+                    f"[fsi_ad_optimize] Downforce +{st.summary['downforce_gain_pct']:.2f}% (feasible={st.summary['feasible']}).",
+                    log_cb,
+                )
+
+            elif stage_id == "report":
+                if self._solve_result is None:
+                    self._run_stage("solve", log_cb)
+                rep = report_mod.ReportGenerator(
+                    self.output_dir / "report",
+                    title="IntellAero-FSAE Pipeline Engineering Report",
+                )
+                scrut = self._model.solver.wing.scrutineering_200N_test()
+                s = self._model.solver
+                vtu_path = report_mod.write_vtu(
+                    self.output_dir / "report" / "surface.vtu",
+                    s.vertices,
+                    s.triangles,
+                    point_data={"displacement_m": s.vertices - s.reference},
+                    cell_data={"Cp": s.surface_cp()},
+                )
+                md_path, html_path = rep.generate(
+                    self._solve_result["kpis"],
+                    fsi=self._solve_result.get("fsi"),
+                    scrutineering={"pad_200N": scrut},
+                )
+                self._report_files = {
+                    "markdown": str(md_path),
+                    "html": str(html_path),
+                    "vtu": str(vtu_path),
+                }
+                st.summary = {"files": self._report_files}
+                self._log("info", f"[report] Generated {self._report_files['markdown']}.", log_cb)
+
+            st.status = "converged"
+            st.elapsed_s = perf_counter() - t0
+        except Exception as exc:
+            st.status = "error"
+            st.error = str(exc)
+            st.elapsed_s = perf_counter() - t0
+            self._log("error", f"[{stage_id}] Failed: {exc}", log_cb)
+            raise
+
+    def run(
+        self,
+        *,
+        from_stage: str | None = None,
+        to_stage: str | None = None,
+        log_cb: Callable[[str, str], None] | None = None,
+    ) -> dict[str, Any]:
+        """Run pipeline stages sequentially from from_stage through to_stage."""
+        ids = [s[0] for s in STAGE_ORDER]
+        i0 = 0 if from_stage is None else ids.index(from_stage)
+        i1 = len(ids) - 1 if to_stage is None else ids.index(to_stage)
+        if i0 > i1:
+            raise ValueError("from_stage must precede to_stage")
+        for sid in ids[i0 : i1 + 1]:
+            self._run_stage(sid, log_cb)
+        return self.snapshot()
+
+    def build_tree(self) -> list[dict[str, Any]]:
+        """Return 9-branch workstation simulation tree bound to current pipeline state."""
+        st = self.stages
+        return [
+            {
+                "id": "geometry",
+                "label": "Geometry",
+                "stage_id": "import_cad",
+                "status": st["import_cad"].status,
+                "children": [
+                    {"id": "geo_surface", "label": "Embedded CAD / Dirty STL", "stage_id": "import_cad", "status": st["import_cad"].status},
+                    {"id": "geo_clearance", "label": "Ground & Ride-Height Frame", "stage_id": "import_cad", "status": st["import_cad"].status},
+                ],
+            },
+            {
+                "id": "mesh",
+                "label": "Cut-Cell Mesh",
+                "stage_id": "cutcell_mesh",
+                "status": st["cutcell_mesh"].status,
+                "children": [
+                    {"id": "mesh_octree", "label": "2:1 Balanced Octree", "stage_id": "cutcell_mesh", "status": st["cutcell_mesh"].status},
+                    {"id": "mesh_closure", "label": "Conservative Closure & SRD", "stage_id": "cutcell_mesh", "status": st["cutcell_mesh"].status},
+                ],
+            },
+            {
+                "id": "regions",
+                "label": "Regions & FSI Interface",
+                "stage_id": "physics_fsi",
+                "status": st["physics_fsi"].status,
+                "children": [
+                    {"id": "reg_fluid", "label": "Fluid Tunnel & Moving Ground", "stage_id": "physics_fsi", "status": st["physics_fsi"].status},
+                    {"id": "reg_rbf", "label": "Wendland C2 Wetted Mapper", "stage_id": "physics_fsi", "status": st["physics_fsi"].status},
+                ],
+            },
+            {
+                "id": "continua",
+                "label": "Continua & Physics",
+                "stage_id": "physics_fsi",
+                "status": st["physics_fsi"].status,
+                "children": [
+                    {"id": "phys_ac", "label": "Incompressible AC + Off-Wall", "stage_id": "physics_fsi", "status": st["physics_fsi"].status},
+                    {"id": "phys_fem", "label": "CFRP Wing FEM (200N Check)", "stage_id": "physics_fsi", "status": st["physics_fsi"].status},
+                ],
+            },
+            {
+                "id": "solvers",
+                "label": "Solvers & Stopping Criteria",
+                "stage_id": "solve",
+                "status": st["solve"].status,
+                "children": [
+                    {"id": "sol_fsi", "label": "Aitken Steady FSI Solver", "stage_id": "solve", "status": st["solve"].status},
+                ],
+            },
+            {
+                "id": "reports",
+                "label": "Reports & Monitors",
+                "stage_id": "aeromap_tolerance",
+                "status": st["aeromap_tolerance"].status,
+                "children": [
+                    {"id": "rep_kpi", "label": "CL*A, CD*A, %Front, Droop", "stage_id": "solve", "status": st["solve"].status},
+                    {"id": "rep_tol", "label": "Workshop Tolerance Tornado", "stage_id": "aeromap_tolerance", "status": st["aeromap_tolerance"].status},
+                ],
+            },
+            {
+                "id": "plots",
+                "label": "Plots & Scenes",
+                "stage_id": "solve",
+                "status": st["solve"].status,
+                "children": [
+                    {"id": "plt_3d", "label": "3D Surface Cp / Tolerance", "stage_id": "solve", "status": st["solve"].status},
+                    {"id": "plt_conv", "label": "Residual & Tornado Plots", "stage_id": "aeromap_tolerance", "status": st["aeromap_tolerance"].status},
+                ],
+            },
+            {
+                "id": "optim",
+                "label": "Design & Optimization",
+                "stage_id": "fsi_ad_optimize",
+                "status": st["fsi_ad_optimize"].status,
+                "children": [
+                    {"id": "opt_ad", "label": "FSI-AD Shape + Stiffness Opt", "stage_id": "fsi_ad_optimize", "status": st["fsi_ad_optimize"].status},
+                ],
+            },
+            {
+                "id": "pipeline",
+                "label": "Pipeline & Reports",
+                "stage_id": "report",
+                "status": st["report"].status,
+                "children": [
+                    {"id": "pipe_rep", "label": "Markdown / HTML / VTU Bundle", "stage_id": "report", "status": st["report"].status},
+                ],
+            },
+        ]
+
+    def node_properties(self) -> dict[str, Any]:
+        """Return editable property schema + values keyed by stage_id."""
+        return {
+            "import_cad": [
+                {"key": "clearance", "label": "Front Ride Height", "unit": "m", "type": "number", "step": 0.002, "value": self.cfg["fsi"]["clearance"]},
+            ],
+            "cutcell_mesh": [
+                {"key": "level", "label": "Octree Refinement Level", "unit": "lvl", "type": "int", "min": 2, "max": 6, "value": self.cfg["fsi"]["level"]},
+            ],
+            "physics_fsi": [
+                {"key": "speed", "label": "Freestream & Ground Speed", "unit": "m/s", "type": "number", "step": 1.0, "value": self.cfg["speed"]},
+                {"key": "E0", "label": "Effective CFRP Modulus", "unit": "Pa", "type": "number", "step": 500000.0, "value": self.cfg["fsi"]["structure"]["E0"]},
+            ],
+            "solve": [
+                {"key": "diff_mode", "label": "Differentiation Switch", "unit": "mode", "type": "select", "options": ["off", "adjoint"], "value": "adjoint" if self.cfg["differentiation"]["enabled"] else "off"},
+            ],
+            "aeromap_tolerance": [
+                {"key": "diff_mode", "label": "Adjoint Tolerance Mode", "unit": "mode", "type": "select", "options": ["off", "adjoint"], "value": "adjoint" if self.cfg["differentiation"]["enabled"] else "off"},
+            ],
+            "fsi_ad_optimize": [
+                {"key": "diff_mode", "label": "AD Mode (--diff)", "unit": "mode", "type": "select", "options": ["off", "adjoint"], "value": "adjoint" if self.cfg["differentiation"]["enabled"] else "off"},
+                {"key": "maxiter", "label": "Optimizer Max Iterations", "unit": "iter", "type": "int", "min": 1, "max": 50, "value": self.cfg["optimization"]["maxiter"]},
+            ],
+            "report": [
+                {"key": "speed", "label": "Reference Speed", "unit": "m/s", "type": "number", "step": 1.0, "value": self.cfg["speed"]},
+            ],
+        }
+
+    def snapshot(self) -> dict[str, Any]:
+        """Return full JSON-serializable state for CLI and GUI."""
+        return {
+            "backend": self.backend,
+            "stages": [self.stages[sid].to_dict() for sid, _, _ in STAGE_ORDER],
+            "tree": self.build_tree(),
+            "properties": self.node_properties(),
+            "mesh": self.mesh_payload,
+            "logs": self.logs[-100:],
+            "kpis": None if self._solve_result is None else self._solve_result["kpis"],
+            "tolerance": self._tol_result,
+            "optimization": self._opt_result,
+            "report_files": self._report_files,
+        }
