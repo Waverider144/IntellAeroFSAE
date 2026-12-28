@@ -166,13 +166,21 @@ def _moments(coords, idx, vec, x, x2):
     return beta.reshape(-1, 6), np.clip(np.median(vol, axis=1), 0, 1), moment
 
 
-def _leaves(coords, level, base, halo):
+def _leaves(coords, level, base, halo, *, enforce_2to1=False, extra_leaves=None):
     octree = compat.octree
-    leaves = octree.make_uniform_octree(base)
-    for l in range(base, level):
+    if extra_leaves is None:
+        leaves = octree.make_uniform_octree(base)
+        start_level = base
+    else:
+        leaves = octree.sort_octants_morton(list(extra_leaves))
+        start_level = min((int(o.level) for o in leaves), default=base)
+    for l in range(start_level, level):
         active = set()
         for a in np.unique(coords >> (level - l), axis=0):
-            active.update(map(tuple, a + halo))
+            if extra_leaves is None:
+                active.update(map(tuple, a + halo))
+            else:
+                active.add(tuple(a))
         h = octree.octant_len(l)
         leaves = [
             child
@@ -183,10 +191,13 @@ def _leaves(coords, level, base, halo):
                 else [o]
             )
         ]
+    if enforce_2to1:
+        leaves = compat.amr_balance.balance_2to1_face(leaves)
     unit = octree.octant_len(level)
     return (
         np.array([(o.x, o.y, o.z) for o in leaves]) // unit,
         np.array([o.length for o in leaves]) // unit,
+        tuple(leaves),
     )
 
 
@@ -304,6 +315,7 @@ class CutCellMesh:
     facet_exchange: np.ndarray
     facet_distance: np.ndarray
     facet_source: np.ndarray
+    octants: tuple | None = None
 
     def closure(self):
         return (
@@ -314,11 +326,23 @@ class CutCellMesh:
 
 
 def build(
-    surface, *, level=5, base_level=2, origin=None, length=None, alpha_min=0.5, halo=1
+    surface,
+    *,
+    level=5,
+    base_level=2,
+    origin=None,
+    length=None,
+    alpha_min=0.5,
+    halo=1,
+    enforce_2to1=False,
+    extra_leaves=None,
 ):
     """Refine a cubic domain to length/2**level near the embedded surface."""
+    eff_level = level
+    if extra_leaves is not None:
+        eff_level = max(level, max((int(o.level) for o in extra_leaves), default=level))
     if (
-        not 0 <= base_level <= level <= compat.octree.MAX_LEVEL
+        not 0 <= base_level <= eff_level <= compat.octree.MAX_LEVEL
         or not 0 < alpha_min <= 1
     ):
         raise ValueError("invalid refinement or SRD threshold")
@@ -339,20 +363,27 @@ def build(
         or halo < 0
     ):
         raise ValueError("invalid cube or halo")
-    extent = 1 << level
+    extent = 1 << eff_level
     h = length / extent
     grid = (t - origin) / h
     if grid.min() < -1e-10 or grid.max() > extent + 1e-10:
         raise ValueError("surface must lie inside root cube")
     grid = np.where(abs(grid - grid.round()) < 1e-12, grid.round(), grid)
-    anchors, source, vec, area, x, x2 = _facets(grid, level)
+    anchors, source, vec, area, x, x2 = _facets(grid, eff_level)
     if not len(area):
         raise ValueError("no resolvable facets")
     coords, idx = np.unique(anchors, axis=0, return_inverse=True)
     idx = idx.ravel()
     aperture, vol, moment = _moments(coords, idx, vec, x, x2)
     offsets = np.indices((2 * halo + 1,) * 3).reshape(3, -1).T - halo
-    anchor, size = _leaves(coords, level, base_level, offsets)
+    anchor, size, leaves = _leaves(
+        coords,
+        eff_level,
+        base_level,
+        offsets,
+        enforce_2to1=enforce_2to1,
+        extra_leaves=extra_leaves,
+    )
     cut = _locate(coords + 0.5, anchor, size)
     n = len(size)
     dx = size * h
@@ -455,4 +486,5 @@ def build(
         donors,
         facet_distance,
         source,
+        leaves,
     )

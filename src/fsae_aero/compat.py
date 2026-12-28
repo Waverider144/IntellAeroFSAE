@@ -7,7 +7,13 @@ from pathlib import Path
 
 try:
     import intellfoam
-    from intellfoam.amr import octree
+    from intellfoam.amr import (
+        balance as amr_balance,
+        buckets as amr_buckets,
+        indicators as amr_indicators,
+        octree,
+        transfer as amr_transfer,
+    )
     from intellfoam.autotune import colab_pack, cost_model, hw_probe, profiles
     from intellfoam.case.check import _estimate_submesh_dofs_vram
     from intellfoam.case import post
