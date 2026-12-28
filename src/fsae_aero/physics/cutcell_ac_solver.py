@@ -365,6 +365,11 @@ class CutCellACSolver:
         return rhs
 
     def increment(self, state, wall=None):
+        raw = self.raw_increment(state, wall)
+        return kernels.delta_srd_step(raw, self.mesh.graph, **self.opts)
+
+    def raw_increment(self, state, wall=None):
+        """Return the AC update before conservative redistribution."""
         m = self.mesh
         if state.shape != self.state.shape:
             raise ValueError("expected one AC state per mesh cell")
@@ -426,7 +431,7 @@ class CutCellACSolver:
                     m.x_c[ids], vel[ids], box["omega"], origin=box["origin"]
                 )
             rhs[ids, 1:] += source * m.volume[ids, None]
-        return kernels.delta_srd_step(rhs * self.scale[:, None], m.graph, **self.opts)
+        return rhs * self.scale[:, None]
 
     def forces(self, state):
         m = self.mesh

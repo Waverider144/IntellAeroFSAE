@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 import numpy as np
 
@@ -20,48 +21,73 @@ def run(*cmd):
     return proc.stdout.strip()
 
 
-def build():
-    nvcc = ["nvcc", "-std=c++17", "-arch=sm_75", "-Xcompiler=-fPIC"]
-    run(
-        "gcc",
-        "-O3",
-        "-fPIC",
-        "-fopenmp",
-        "-ffp-contract=off",
-        "-DFSAE_CUDA",
-        "-c",
-        "app/native/fsae_ext.c",
-        "-o",
-        "host.o",
-    )
-    log = run(
-        *nvcc,
-        "--fmad=false",
-        "-Xptxas=-v",
-        "-DFSAE_CUDA",
-        "-c",
-        "app/native/fsae_ext.cu",
-        "-o",
-        "device.o",
-    )
-    run(*nvcc, "-shared", "host.o", "device.o", "-lgomp", "-o", "libfsae_ext.so")
-    os.environ["FSAE_EXT"] = str(Path("libfsae_ext.so").resolve())
+def ptxas_stats(log):
+    # Both weighted and delta SRD launch the same two-pass gather kernels.
+    expected = {
+        f"{op}{bits}_kernel"
+        for op in ("sink", "wall", "offwall", "gather")
+        for bits in (32, 64)
+    }
     stats = {}
     for block in log.split("Function properties for ")[1:]:
-        match = re.search(r"(sink|wall)(32|64)_kernel", block)
-        if match:
-            numbers = re.search(
-                r"(\d+) bytes stack frame, (\d+) bytes spill stores, (\d+) bytes spill loads",
-                block,
+        symbol = block.splitlines()[0]
+        name = re.search(r"(?:sink|offwall|wall|gather)(?:32|64)_kernel", symbol)
+        if not name:
+            continue  # Internal device functions have no launch statistics.
+        numbers = re.search(
+            r"(\d+) bytes stack frame, (\d+) bytes spill stores, (\d+) bytes spill loads",
+            block,
+        )
+        registers = re.search(r"Used (\d+) registers", block)
+        assert numbers and registers and name[0] not in stats, block
+        stack, stores, loads = map(int, numbers.groups())
+        assert stack == stores == loads == 0, block
+        stats[name[0]] = dict(
+            registers=int(registers[1]),
+            stack_frame=stack,
+            spill_stores=stores,
+            spill_loads=loads,
+        )
+    assert stats.keys() == expected, log
+    return stats
+
+
+def build():
+    nvcc = ["nvcc", "-std=c++17", "-arch=sm_75", "-Xcompiler=-fPIC"]
+    objects = []
+    logs = []
+    for unit in ("fsae_ext", "fsae_cutcell_srd"):
+        base = f"app/native/{unit}"
+        host, device = unit + ".o", unit + "_cuda.o"
+        run(
+            "gcc",
+            "-std=c11",
+            "-O3",
+            "-fPIC",
+            "-fopenmp",
+            "-ffp-contract=off",
+            "-DFSAE_CUDA",
+            "-c",
+            base + ".c",
+            "-o",
+            host,
+        )
+        logs.append(
+            run(
+                *nvcc,
+                "--fmad=false",
+                "-Xptxas=-v",
+                "-DFSAE_CUDA",
+                "-c",
+                base + ".cu",
+                "-o",
+                device,
             )
-            assert numbers, block
-            stats[match[0]] = dict(
-                zip(
-                    ("stack_frame", "spill_stores", "spill_loads"),
-                    map(int, numbers.groups()),
-                )
-            )
-    assert len(stats) == 4 and all(not any(v.values()) for v in stats.values()), log
+        )
+        objects.extend([host, device])
+    stats = ptxas_stats("\n".join(logs))
+    run(*nvcc, "-shared", *objects, "-lgomp", "-o", "libfsae_ext.so")
+    os.environ["FSAE_EXT"] = str(Path("libfsae_ext.so").resolve())
     print("Building AC-FR v3 probe", flush=True)
     Path("build-ci").mkdir()
     gcc = ["gcc", "-O2", "-fPIC", "-fopenmp", "-Iinclude", "-c"]
@@ -93,30 +119,153 @@ def build():
 
 
 def parity():
-    from ..physics.kernels import evaluate
+    from ..geometry.cutcell_builder import neighborhoods
+    from ..physics import kernels
 
     rng = np.random.default_rng(29)
     u = rng.uniform(-12, 12, (1025, 3))
     u[0] = 0
     sink = np.column_stack([u, rng.uniform(0, 8, (len(u), 6))])
     wall = np.column_stack([u, rng.uniform(0.00001, 0.012, len(u))])
+    normals = rng.normal(size=u.shape)
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    offwall = np.column_stack([u, normals, wall[:, 3], rng.uniform(-20, 20, len(u))])
+    volume = rng.uniform(0.001, 1, len(u))
+    graph = neighborhoods(volume, [(i, i - i % 3) for i in range(len(u)) if i % 3])
+    field = rng.normal(size=(len(u), 4))
     errors = {}
     for precision, tol in (("f64", 1e-12), ("f32", 1e-6)):
         for kind, rows, mode in (
             ("sink", sink, 0),
             ("wall", wall, 0),
             ("wall", wall, 1),
+            *(("offwall", offwall, mode) for mode in range(4)),
         ):
 
             def call(cuda):
-                return evaluate(
+                return kernels.evaluate(
                     kind, rows, 1.2, 1.8e-5, cuda=cuda, precision=precision, mode=mode
                 )
 
             error = float(np.max(abs(call(False) - call(True))))
             errors[f"{kind}_{mode}_{precision}"] = error
             assert error <= tol, errors
+        for name, step in (
+            ("weighted_srd", kernels.weighted_srd_step),
+            ("delta_srd", kernels.delta_srd_step),
+        ):
+            cpu = step(field, graph, precision=precision)
+            gpu = step(field, graph, precision=precision, cuda=True)
+            error = float(np.max(abs(cpu - gpu)))
+            errors[f"{name}_{precision}"] = error
+            assert error <= tol, errors
     return errors
+
+
+def drivaer(car, wheels):
+    from ..budget import BudgetManager
+    from ..geometry.cutcell_builder import build
+    from ..physics.cutcell_ac_solver import CutCellACSolver
+    from ..workflows.fastback import flow_config
+
+    mesh = build(car, level=6, length=12.8, origin=(-3.2, -6.4, 0))
+    plan = BudgetManager("t4").plan(len(mesh.dx), steps=6000)
+
+    def sample(speed):
+        solver = CutCellACSolver(mesh, flow_config(wheels, speed), plan, backend="cuda")
+        history = [solver.solve() for _ in range(60)]
+        tail = history[30:]
+        drag = [r["CD"] for r in tail]
+        residual = max(r["residual"] for r in tail)
+        assert residual < 0.005 and sum(r["steps"] for r in history) == 6000
+        result = dict(
+            cd_mean=float(np.mean(drag)),
+            cd_std=float(np.std(drag)),
+            max_tail_residual=residual,
+        )
+        print("Fastback", speed, result, flush=True)
+        return result
+
+    moving, fixed = sample(26.0), sample(0.0)
+    error = abs(moving["cd_mean"] - 0.243)
+    reduction = fixed["cd_mean"] - moving["cd_mean"]
+    assert error <= 0.012 and reduction > 0, (moving, fixed)
+    return dict(
+        geometry="parametric Fastback",
+        cells=len(mesh.dx),
+        extension_precision=plan["extension_precision"],
+        steps_per_case=6000,
+        tail_samples=30,
+        sample_interval=100,
+        moving=moving,
+        fixed=fixed,
+        reference_cd=0.243,
+        abs_delta_cd=error,
+        drag_reduction=reduction,
+    )
+
+
+def tier1(car, wheels):
+    from ..budget import BudgetManager
+    from ..geometry.cutcell_builder import build
+    from ..physics import kernels
+    from ..physics.cutcell_ac_solver import CutCellACSolver
+    from ..workflows.fastback import flow_config
+
+    # Reserve capacity for 300k leaves on an 8 GiB board, even on the larger T4.
+    cfg = flow_config(wheels, 26.0)
+    plan = BudgetManager("t4", total_vram_mib=8192).plan(300000, steps=cfg["steps"])
+    assert plan["extension_precision"] == "f32"
+    with subprocess.Popen(
+        [
+            "nvidia-smi",
+            "--query-gpu=memory.used",
+            "--format=csv,noheader,nounits",
+            "--loop-ms=100",
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as monitor:
+        try:
+            start = time.monotonic()
+            mesh = build(
+                car, level=7, base_level=6, halo=3, length=12.8, origin=(-3.2, -6.4, 0)
+            )
+            assert 150000 <= len(mesh.dx) <= 300000 and mesh.graph.N.max() > 1
+            solver = CutCellACSolver(mesh, cfg, plan, backend="cuda")
+            ready = time.monotonic()
+            result = solver.solve(max_wall_sec=300)
+            end = time.monotonic()
+            # Check all four volume integrals on a full-sized AC increment.
+            raw = solver.raw_increment(solver.state)
+            redistributed = kernels.delta_srd_step(raw, mesh.graph, **solver.opts)
+            conservation = float(np.max(abs(mesh.volume @ (redistributed - raw))))
+        finally:
+            monitor.terminate()
+            samples = monitor.communicate()[0].splitlines()
+    peak = max(map(int, samples))
+    assert max(peak, plan["estimated_vram_mib"]) <= plan["vram_budget_mib"]
+    closure = float(np.max(abs(mesh.closure())))
+    assert closure <= 1e-12 and conservation <= 1e-6, (closure, conservation)
+    assert end - start < 300 and result["steps"] == cfg["steps"]
+    assert np.isfinite([result["CD"], result["residual"], *result["forces"]]).all()
+    result["forces"] = result["forces"].tolist()
+    return dict(
+        cells=len(mesh.dx),
+        cut_cells=int(np.sum((mesh.alpha > 0) & (mesh.alpha < 1))),
+        planned_cells=plan["cells"],
+        backend="CPU AC faces + CUDA Delta-SRD and offwall",
+        extension_precision=plan["extension_precision"],
+        setup_s=ready - start,
+        solve_s=end - ready,
+        total_s=end - start,
+        closure_max_abs=closure,
+        delta_srd_integral_max_abs=conservation,
+        vram_budget_mib=plan["vram_budget_mib"],
+        estimated_vram_mib=plan["estimated_vram_mib"],
+        sampled_peak_vram_mib=peak,
+        **result,
+    )
 
 
 def main():
@@ -131,6 +280,7 @@ def main():
     local = compat.extension().fsae_local_bytes()
     assert local == 0, local
     errors = parity()
+    print("Parity", errors, flush=True)
     run("git", "init", "-q")
     run(
         "git",
@@ -158,7 +308,17 @@ def main():
     k = data["kpis"]
     assert result["ok"] and data["backend"] == "CUDA-FR-AC-v3"
     assert k["CL*A"] < 0 < k["CD*A"] and 0 < k["%Front"] < 100 and k["mdot_rad"] > 0
+    from ..workflows.fastback import fastback
+
+    car, wheels = fastback()
+    screen = tier1(car, wheels)
+    print("Tier 1", screen, flush=True)
+    drag = drivaer(car, wheels)
     card = dict(
+        drivaer=drag,
+        tier1=screen,
+        tier1_300k_timing_s=screen["total_s"],
+        vram_budget_mib=screen["vram_budget_mib"],
         gpu=gpu,
         arch="sm_75",
         intellfoam_version=info["intellfoam_version"],
@@ -170,7 +330,7 @@ def main():
         solve=data,
         elapsed_ms=result["elapsed_ms"],
     )
-    print("GATE0_RESULT=" + json.dumps(card, allow_nan=False), flush=True)
+    print("GATE1_RESULT=" + json.dumps(card, allow_nan=False), flush=True)
 
 
 if __name__ == "__main__":

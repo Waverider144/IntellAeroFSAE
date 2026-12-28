@@ -103,19 +103,35 @@ work=$(mktemp -d)
 python -m fsae_aero.colab.launch_t4 "$INTELLFOAM_RUNTIME" "$work/gate.py"
 colab usage
 colab sessions
-colab run --gpu T4 --session "fsae-gate0-t4-$(date +%Y%m%d-%H%M%S)" --timeout 300 "$work/gate.py"
+colab run --gpu T4 --session "fsae-gate1-t4-$(date +%Y%m%d-%H%M%S)" --timeout 600 "$work/gate.py"
 colab sessions
 rm "$work/gate.py"
 rmdir "$work"
 ```
 
-The job verifies its archive digest, builds the probe and four extension
-kernels for sm_75, checks ptxas stack and spill counts and queries CUDA
-local memory. It runs pytest, checks CPU/CUDA maximum absolute errors
-against 1e-12 and 1e-6, and runs the section on CUDA. The JSON following
-`GATE0_RESULT=` supplies `benchmarks/scorecards/gate0_t4.json`.
+The job verifies its archive digest, builds the probe and eight extension
+kernels for sm_75, records register counts and requires zero stack, spills
+and CUDA local memory. Weighted SRD and Delta-SRD use the same gather
+kernel in each precision. Both entry points are checked independently
+against the CPU with absolute tolerances of 1e-12 (f64) and 1e-6 (f32).
+The job also runs the full test suite and the Gate 0 CUDA section.
 
-Gate 1 adds conservative cut cells and delta redistribution. Gate 2 adds
-steady FSI, aero maps and reporting. Gate 3 adds coupled adjoint optimization.
+Gate 1 uses a parametric Fastback with wheels for two separate checks.
+AC face fluxes run on the CPU with CUDA off-wall shear and Delta-SRD.
+
+* The Tier 1 timing includes mesh construction, solver setup and 100
+  transient steps. The plan reserves 300,000 cells under an 80% cap on
+  8 GiB. The scorecard records actual leaves, sampled device memory,
+  mesh closure and the change in volume integrals across redistribution.
+* The drag regression uses the smaller level-6 mesh and 6,000 steps per
+  ground condition. It averages the last 30 samples spaced 100 steps
+  apart. The moving-ground case includes wheel rotation. This checks the
+  screening model against a target of 0.243 with tolerance 0.012.
+
+The JSON following `GATE1_RESULT=` supplies
+`benchmarks/scorecards/gate1_t4.json`.
+
+Gate 2 adds steady FSI, aero maps and reporting. Gate 3 adds coupled
+adjoint optimization.
 The `aeromap`, `report` and `opt` commands currently return
 `not_yet_implemented`.

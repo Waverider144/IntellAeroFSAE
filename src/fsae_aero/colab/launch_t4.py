@@ -56,13 +56,13 @@ assert hashlib.sha256(payload).hexdigest()=={hashlib.sha256(payload).hexdigest()
 with tempfile.TemporaryDirectory() as tmp:
     zipfile.ZipFile(io.BytesIO(payload)).extractall(tmp)
     env=dict(os.environ, PYTHONPATH=tmp+'/app/src:'+tmp+'/python', IR_BUILD=tmp+'/build-ci',
-             OMP_NUM_THREADS='2', PYTHONDONTWRITEBYTECODE='1',PYTEST_DISABLE_PLUGIN_AUTOLOAD='1')
+             OMP_NUM_THREADS='2', OPENBLAS_NUM_THREADS='1', PYTHONDONTWRITEBYTECODE='1',PYTEST_DISABLE_PLUGIN_AUTOLOAD='1')
     with subprocess.Popen([sys.executable,'-u','-m','fsae_aero.colab.verify'],cwd=tmp,env=env,
                           stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True) as proc:
         found=False
         for line in proc.stdout:
             print(line,end='',flush=True)
-            found |= line.startswith('GATE0_RESULT=')
+            found |= line.startswith('GATE1_RESULT=')
         if proc.wait() or not found:
             raise RuntimeError('T4 gate failed or did not emit a scorecard')
 """
