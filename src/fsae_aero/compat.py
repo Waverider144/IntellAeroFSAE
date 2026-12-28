@@ -10,6 +10,7 @@ try:
     from intellfoam.amr import octree
     from intellfoam.autotune import colab_pack, cost_model, hw_probe, profiles
     from intellfoam.case.check import _estimate_submesh_dofs_vram
+    from intellfoam.case import post
     from intellfoam.case.function_objects import (
         EngineeringObject,
         FunctionObjectContext,
@@ -17,6 +18,7 @@ try:
         surface_values,
     )
     from intellfoam.case.schema import DifferentiationConfig
+    from intellfoam.expr import ad as expr_ad
     from intellfoam.physics.fluid import rotation
     from intellfoam.physics.fluid.slip_bc import wall_function
     from intellfoam.physics.fluid.incompressible_ac import (
@@ -24,6 +26,7 @@ try:
         IncompressibleACHexFR,
     )
     from intellfoam.solvers import native
+    from intellfoam.spaces.mesh_topology import HexMesh
     from intellfoam.timeint.dual_time_pmg import step_rk324_embedded
 except ImportError as exc:
     raise RuntimeError(
@@ -39,6 +42,22 @@ def __getattr__(name):
         from intellfoam.ai.torch_bridge import AdjointObjectiveModule
 
         return AdjointObjectiveModule
+    if name == "SolidSIMPAdjoint":
+        from intellfoam.ai.adjoint import SolidSIMPAdjoint
+
+        return SolidSIMPAdjoint
+    if name == "dlpack":
+        from intellfoam.ai import dlpack
+
+        return dlpack
+    if name == "torch_bridge":
+        from intellfoam.ai import torch_bridge
+
+        return torch_bridge
+    if name == "ai":
+        from intellfoam import ai
+
+        return ai
     raise AttributeError(name)
 
 
