@@ -225,3 +225,269 @@ class SectionSolver:
             converged=stop.triggered,
             kpis=self.kpis(state),
         )
+
+
+class CutCellACSolver:
+    """Cell-average AC finite volumes on nonconforming Cartesian leaves.
+
+    The state uses the AC-FR convention [p/rho,u,v,w]. The zero-order
+    flux correction is the sum of integrated numerical face fluxes / V.
+    Algebraic Prandtl mixing length closes the mean momentum equations.
+    """
+
+    def __init__(self, mesh, cfg, plan, backend="native_cpu"):
+        from scipy.spatial import cKDTree
+
+        self.mesh = m = mesh
+        if not len(m.facet_cell):
+            raise ValueError("no wetted facets")
+        self.cfg = cfg
+        if not (
+            cfg.get("steps", 500) > 0
+            and cfg.get("wall_interval", 1) > 0
+            and cfg.get("reference_area", 1) > 0
+            and cfg.get("cfl", 0.6) > 0
+        ):
+            raise ValueError("invalid iteration, reference area or CFL")
+        if backend not in ("native_cpu", "cpu", "cuda"):
+            raise ValueError("expected CPU or CUDA backend")
+        self.speed = u = float(cfg["speed"])
+        self.rho = cfg.get("rho", 1.2)
+        self.mu = cfg.get("mu", 1.8e-5)
+        self.c = np.sqrt(cfg.get("zeta", 4 * u * u))
+        if (
+            not np.isfinite([u, self.rho, self.mu, self.c]).all()
+            or min(self.rho, self.mu, u, self.c) <= 0
+        ):
+            raise ValueError("positive flow scales required")
+        if cfg.get("alpha_min", m.alpha_min) != m.alpha_min:
+            raise ValueError("rebuild neighborhoods with requested alpha_min")
+        if len(m.dx) > plan["cells"]:
+            raise BudgetExceededError("mesh exceeds planned cell count")
+        self.opts = dict(cuda=backend == "cuda", precision=plan["extension_precision"])
+        self.dt = cfg.get("cfl", 0.6) * min(m.dx) / (3 * (self.c + u))
+        self.scale = np.divide(
+            self.dt, m.volume, out=np.zeros_like(m.volume), where=m.volume > 0
+        )
+        self.law = cfg.get("wall_law", "spalding")
+        i, j, f, area = m.faces
+        k = f // 2
+        self.faces = np.column_stack([i, j, (k + 1) * (2 * (f % 2) - 1)]).astype(
+            np.int32
+        )
+        d = 0.5 * (m.dx[i] + m.dx[j])
+        # Distance-limited mixing length, with an outer layer cap.
+        distance = cKDTree(m.facet_center).query(m.x_c)[0]
+        if abs(m.origin[2]) < 1e-12:
+            distance = np.minimum(distance, m.x_c[:, 2])
+        lm = np.minimum(0.41 * distance, cfg.get("mixing_length", 0.01))
+        self.metrics = np.column_stack([area, d, 0.5 * (lm[i] + lm[j])])
+        self.dissipation = cfg.get("dissipation", 1.0)
+        self.boundary = []
+        end = (m.centers + 0.5 * m.dx[:, None]).max(0)
+        for face in range(6):
+            axis = face // 2
+            sign = 2 * (face % 2) - 1
+            coord = m.centers[:, axis] + sign * 0.5 * m.dx
+            boundary = m.origin if sign < 0 else end
+            ids = np.flatnonzero(
+                np.isclose(coord, boundary[axis], rtol=0, atol=1e-12)
+                & (m.beta[:, face] > 0)
+            )
+            self.boundary.append((ids, m.beta[ids, face] * m.dx[ids] ** 2))
+        self.ground, self.garea = self.boundary[4]
+        if abs(m.origin[2]) > 1e-12:
+            self.ground = self.ground[:0]
+            self.garea = self.garea[:0]
+        self.wheel_velocity = np.zeros_like(m.facet_center)
+        wheels = cfg.get("wheels", [])
+        tire = np.flatnonzero(m.facet_tag == "wheels")
+        if wheels and len(tire):
+            axle = np.array([wheel["origin"] for wheel in wheels])
+            wheel_id = cKDTree(axle).query(m.facet_center[tire])[1]
+            for k, wheel in enumerate(wheels):
+                ids = tire[wheel_id == k]
+                omega = wheel.get("omega", cfg.get("wheel_omega", 0.0))
+                if np.isscalar(omega):
+                    omega = (0.0, omega, 0.0)
+                self.wheel_velocity[ids] = np.cross(
+                    omega, m.facet_center[ids] - axle[k]
+                )
+        self.boxes = []
+        for kind in ("radiators", "mrf_zones"):
+            for box in cfg.get(kind, []):
+                ids = np.flatnonzero(
+                    ((m.x_c >= box["min"]) & (m.x_c <= box["max"])).all(1)
+                    & (m.alpha > 0)
+                )
+                self.boxes.append((kind, ids, box))
+        self.wall_ids = np.flatnonzero(m.A_wall > 0)
+        self.facet_distance = m.facet_distance
+        self.sampler = m.facet_exchange
+        self.state = np.zeros((len(m.dx), 4))
+        self.state[:, 1] = u
+
+    def shear(self, state):
+        return kernels.offwall_wall_model(
+            state[self.sampler, 1:],
+            self.mesh.facet_normal,
+            self.facet_distance,
+            self.rho,
+            self.mu,
+            wall_velocity=self.wheel_velocity,
+            law=self.law,
+            dp_ds=self.cfg.get("dp_ds"),
+            **self.opts,
+        )[:, :3]
+
+    def wall_source(self, state):
+        m = self.mesh
+        vel = state[:, 1:]
+        rhs = np.zeros_like(state)
+        g = self.ground
+        if len(g):
+            ground = kernels.offwall_wall_model(
+                vel[g],
+                (0, 0, -1),
+                0.5 * m.dx[g],
+                self.rho,
+                self.mu,
+                wall_velocity=(self.cfg.get("ground_speed", 0), 0, 0),
+                law=self.law,
+                **self.opts,
+            )
+            rhs[g, 1:] += ground[:, :3] * (self.garea / self.rho)[:, None]
+        shear = self.shear(state) * m.facet_area[:, None] / self.rho
+        for k in range(3):
+            rhs[:, k + 1] += np.bincount(
+                m.facet_cell, shear[:, k], minlength=len(state)
+            )
+        return rhs
+
+    def increment(self, state, wall=None):
+        m = self.mesh
+        if state.shape != self.state.shape:
+            raise ValueError("expected one AC state per mesh cell")
+        vel = state[:, 1:]
+        rhs = kernels._ac_faces(
+            self.faces,
+            self.metrics,
+            state,
+            self.c,
+            self.mu / self.rho,
+            self.dissipation,
+            self.cfg.get("fourth", False),
+        )
+        # Default tunnel has a prescribed velocity inlet and gauge pressure outlet.
+        for f, (ids, area) in enumerate(self.boundary):
+            axis = f // 2
+            sign = 2 * (f % 2) - 1
+            if self.cfg.get("farfield", False) and f != 4:
+                # Incoming invariant from uniform flow, outgoing from interior.
+                normal = vel[ids, axis] * sign
+                target = self.speed * sign if axis == 0 else 0.0
+                un = 0.5 * (normal + target + state[ids, 0] / self.c)
+                p = 0.5 * (state[ids, 0] + self.c * (normal - target))
+                v = np.where((un > 0)[:, None], vel[ids], [self.speed, 0.0, 0.0])
+                v[:, axis] = un * sign
+                rhs[ids, 0] -= area * self.c**2 * un
+                rhs[ids, 1:] -= (area * un)[:, None] * v
+                rhs[ids, axis + 1] -= sign * area * p
+            elif f == 0:
+                rhs[ids, 0] += area * self.c**2 * self.speed
+                rhs[ids, 1] += area * (self.speed**2 + state[ids, 0])
+            elif f == 1:
+                q = area * vel[ids, 0]
+                rhs[ids, 0] -= q * self.c**2
+                rhs[ids, 1:] -= q[:, None] * vel[ids]
+            else:
+                rhs[ids, axis + 1] -= sign * area * state[ids, 0]
+        rhs += self.wall_source(state) if wall is None else wall
+        w = self.wall_ids
+        rhs[w, 1:] -= (state[w, 0] * m.A_wall[w])[:, None] * m.n_wall[w]
+        for kind, ids, box in self.boxes:
+            if kind == "radiators":
+                coeff = np.broadcast_to(
+                    np.r_[np.broadcast_to(box["D"], 3), np.broadcast_to(box["F"], 3)],
+                    (len(ids), 6),
+                )
+                source = (
+                    kernels.evaluate(
+                        "sink",
+                        np.column_stack([vel[ids], coeff]),
+                        self.rho,
+                        self.mu,
+                        **self.opts,
+                    )
+                    / self.rho
+                )
+            else:
+                source = compat.mrf(
+                    m.x_c[ids], vel[ids], box["omega"], origin=box["origin"]
+                )
+            rhs[ids, 1:] += source * m.volume[ids, None]
+        return kernels.delta_srd_step(rhs * self.scale[:, None], m.graph, **self.opts)
+
+    def forces(self, state):
+        m = self.mesh
+        pressure = self.rho * state[m.facet_cell, 0]
+        return (pressure[:, None] * m.facet_normal - self.shear(state)) * m.facet_area[
+            :, None
+        ]
+
+    def solve(self, *, compute_grad=None, adjoint=None, max_wall_sec=None):
+        switch = ZeroOverheadADSwitch(
+            compat.DifferentiationConfig(**self.cfg.get("differentiation", {}))
+        )
+        return switch.run(lambda: self.forward(max_wall_sec), adjoint, compute_grad)
+
+    def forward(self, max_wall_sec=None):
+        start = time.monotonic()
+        state = self.state
+        tol = self.cfg.get("tolerance", 1e-6)
+        # Selective frequency damping of periodic wake modes. Exact split
+        # solution of du/dt = -chi (u-mean), dmean/dt = (u-mean)/T.
+        # The feedback vanishes at every stationary solution.
+        chi = self.cfg.get("damping_rate", 0.0)
+        if chi:
+            if chi < 0 or self.cfg.get("filter_time", 0) <= 0:
+                raise ValueError("positive damping rate and filter time required")
+            mean = getattr(self, "_mean", state).copy()
+            rate = 1 / self.cfg["filter_time"]
+            factor = -np.expm1(-self.dt * (chi + rate)) / (chi + rate)
+        for step in range(1, self.cfg.get("steps", 500) + 1):
+            if (step - 1) % self.cfg.get("wall_interval", 1) == 0:
+                wall = self.wall_source(state)
+            delta = self.increment(state, wall)
+            residual = (
+                max(abs(delta[:, 0]).max() / self.c, abs(delta[:, 1:]).max())
+                / self.speed
+            )
+            if not np.isfinite(residual):
+                raise FloatingPointError("cut-cell AC diverged")
+            if residual < tol:
+                break
+            stage = state + delta
+            stage = 0.75 * state + 0.25 * (stage + self.increment(stage, wall))
+            state = (state + 2 * (stage + self.increment(stage, wall))) / 3
+            if chi:
+                change = factor * (state - mean)
+                state -= chi * change
+                mean += rate * change
+            if max_wall_sec is not None and time.monotonic() - start > max_wall_sec:
+                raise BudgetExceededError("cut-cell solve exceeded time budget")
+        self.state = state
+        if chi:
+            self._mean = mean
+        force = self.forces(state).sum(0)
+        cd = force[0] / (
+            0.5 * self.rho * self.speed**2 * self.cfg.get("reference_area", 1.0)
+        )
+        return dict(
+            steps=step,
+            residual=float(residual),
+            converged=bool(residual < tol),
+            forces=force,
+            CD=float(cd),
+            dt=self.dt,
+        )

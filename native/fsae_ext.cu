@@ -1,5 +1,5 @@
+#include "fsae_cutcell_srd.inc"
 #include "fsae_ext.h"
-#include "fsae_kernels.inc"
 #include <cuda_runtime.h>
 
 #define GPU(name, T, op, ni, no)                                               \
@@ -36,9 +36,14 @@ GPU(fsae_darcy_forchheimer_sink_cuda_f32, float, sink32, 9, 3)
 GPU(fsae_wall_law_ac_fr_rhs_cuda, double, wall64, 4, 4)
 GPU(fsae_wall_law_ac_fr_rhs_cuda_f32, float, wall32, 4, 4)
 
+GPU(fsae_offwall_wall_model_cuda, double, offwall64, 8, 4)
+GPU(fsae_offwall_wall_model_cuda_f32, float, offwall32, 8, 4)
+
 extern "C" int fsae_local_bytes(void) {
   cudaFuncAttributes attr;
-  int total = 0;
+  int total = fsae_srd_local_bytes();
+  if (total < 0)
+    return -1;
 #define CHECK(k)                                                               \
   if (cudaFuncGetAttributes(&attr, k))                                         \
     return -1;                                                                 \
@@ -47,5 +52,7 @@ extern "C" int fsae_local_bytes(void) {
   CHECK(sink32_kernel)
   CHECK(wall64_kernel)
   CHECK(wall32_kernel)
+  CHECK(offwall64_kernel)
+  CHECK(offwall32_kernel)
   return total;
 }
