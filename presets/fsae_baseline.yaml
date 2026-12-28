@@ -1,0 +1,12 @@
+name: fsae_baseline
+mesh: {p: 2, level: 0}
+steps: 24
+speed: 20.0
+ground_speed: 20.0
+rho: 1.225
+mu: 0.000018
+wheelbase: 1.6
+radiator: {D: 20000, F: 1.8}
+wheel_omega: 0.0
+wall_law: spalding
+differentiation: {enabled: false, mode: none}

@@ -1,0 +1,79 @@
+"""The only boundary to the upstream Python API and native probe."""
+
+import ctypes as ct
+from functools import lru_cache
+import os
+from pathlib import Path
+
+try:
+    import intellfoam
+    from intellfoam.amr import octree
+    from intellfoam.autotune import colab_pack, cost_model, hw_probe, profiles
+    from intellfoam.case.check import _estimate_submesh_dofs_vram
+    from intellfoam.case.function_objects import (
+        EngineeringObject,
+        FunctionObjectContext,
+        ResidualEarlyStop,
+        surface_values,
+    )
+    from intellfoam.case.schema import DifferentiationConfig
+    from intellfoam.physics.fluid import rotation
+    from intellfoam.physics.fluid.slip_bc import wall_function
+    from intellfoam.physics.fluid.incompressible_ac import (
+        CurvedHexDGMesh,
+        IncompressibleACHexFR,
+    )
+    from intellfoam.solvers import native
+    from intellfoam.timeint.dual_time_pmg import step_rk324_embedded
+except ImportError as exc:
+    raise RuntimeError(
+        "Install the intellfoam>=2.4.0 wheel or add its Python package parent "
+        f"to PYTHONPATH. Import failed with {exc}"
+    ) from exc
+
+mrf = rotation.mrf
+
+
+def __getattr__(name):
+    if name == "AdjointObjectiveModule":
+        from intellfoam.ai.torch_bridge import AdjointObjectiveModule
+
+        return AdjointObjectiveModule
+    raise AttributeError(name)
+
+
+@lru_cache
+def extension():
+    path = os.environ.get("FSAE_EXT", "build-ci/libfsae_ext.so")
+    try:
+        return ct.CDLL(str(Path(path).resolve()))
+    except OSError as exc:
+        raise RuntimeError(
+            f"Build fsae_ext or set FSAE_EXT to the shared library. {exc}"
+        ) from exc
+
+
+def linkage():
+    report = dict(intellfoam_version=intellfoam.__version__, cuda_available=False)
+    try:
+        lib = native._load_lib()
+        report["probe"] = dict(
+            path=str(native._find_probe_lib()),
+            loaded=True,
+            ac_v3=hasattr(lib, "ir_hex_fr_ns_eval_rhs_v3_f64"),
+            cuda_linked=hasattr(lib, "ir_gpu_hex_ac_fr_eval_rhs_v3_f64"),
+        )
+        report["cuda_available"] = native.cuda_available()
+    except (RuntimeError, OSError, AttributeError) as exc:
+        report["probe"] = dict(loaded=False, error=str(exc))
+    try:
+        ext = extension()
+        report["fsae_ext"] = dict(
+            path=ext._name,
+            loaded=True,
+            cuda=bool(ext.fsae_cuda_enabled()),
+            synth=bool(ext.fsae_synth_linked()),
+        )
+    except (RuntimeError, AttributeError) as exc:
+        report["fsae_ext"] = dict(loaded=False, error=str(exc))
+    return report

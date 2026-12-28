@@ -1,0 +1,121 @@
+# IntellAero-FSAE
+
+Gate 0 exercises an artificial-compressibility flux reconstruction (AC-FR)
+solver on a two-dimensional, unit-span wing section. The three inclined
+elements have explicit solid boundaries on a body-fitted hex mesh. The case
+includes a moving floor, a porous radiator and an optional wheel MRF source.
+Short preset runs check signs, finiteness and integration. Treat the loads as
+startup transients until convergence and mesh independence have been established.
+
+## Install with Approach 2A
+
+Use Python 3.10+, Linux, CMake 3.21+, C11/C++17 and OpenMP. Run the examples
+from the project root. The Python package depends on the published IntellFOAM
+API. The native extension optionally links the installed CMake package.
+Only the adapter in `compat.py` imports upstream modules.
+
+For a binary installation, set `INTELLFOAM_WHEEL` to the distribution file.
+Supply the matching directory containing `libintellfoam_probe.so` as
+`IR_BUILD` if the wheel does not discover it automatically.
+
+```sh
+export CUDA_VISIBLE_DEVICES="" IR_BUILD=build-ci OMP_NUM_THREADS=2
+python -m pip install "$INTELLFOAM_WHEEL" '.[test]'
+cmake -S . -B build-ci -DCMAKE_BUILD_TYPE=Release
+cmake --build build-ci
+export FSAE_EXT="$PWD/build-ci/libfsae_ext.so"
+fsae-aero doctor --json
+```
+
+For local development, set `INTELLFOAM_PYTHON` to the directory containing
+the Python package and `INTELLFOAM_PREFIX` to the installed SDK prefix.
+The example assumes an existing upstream CPU probe in its build-ci directory.
+Use a Python environment with NumPy, SciPy, PyYAML and pytest installed.
+Install the torch extra to exercise the real no-grad context.
+
+```sh
+cp .env.local.example .env.local
+cp CMakeUserPresets.json.example CMakeUserPresets.json
+. ./.env.local
+python -m pip install -e . --no-deps
+CC=clang cmake --preset cpu
+cmake --build build-ci
+python -m pytest -q
+```
+
+Set `OMP_ROOT` if the SDK needs a custom LLVM libomp prefix. The CPU preset
+requires `IntellFOAM::synth`. A plain configure also supports a standalone
+extension. Enable `FSAE_CUDA` or `IR_CUDA` only on the remote GPU host.
+
+## Run
+
+```sh
+fsae-aero doctor --profile t4 --json
+fsae-aero check presets/fsae_screen.yaml --profile 'RTX 4060' --json
+fsae-aero prep presets/fsae_baseline.yaml --max-wall-sec 30 --auto-downgrade --json
+fsae-aero solve presets/fsae_screen.yaml --diff off --json
+```
+
+The default preset is `fsae_screen.yaml` (p=1, 12 steps). The baseline uses
+p=2 and 24 steps. The FSI optimization preset uses p=2 and 36 steps with
+the same forward-only default. `prep` constructs and checks the mesh in
+memory and returns counts and the minimum Jacobian. `solve` does the same
+preparation, then advances with RK3(2)4. Output includes convergence status.
+The CLI returns exit code 2 with structured errors on invalid input.
+
+* The 48 by 20 background grid doubles along each section axis per
+  `mesh.level`. The optional `mesh.n_cells` and `mesh.dofs` reserve larger
+  planning floors. Actual geometry is determined by level. The budget API
+  also models octree refinement with `dimension=3`.
+* Strict `check` rejects estimates over 80% of total VRAM, available RAM
+  allowance or the requested wall time. Use `--ram-budget-mib` to lower the
+  host allowance. Automatic downgrading reduces p first, then refinement.
+  Wall time is a planning heuristic (four RHS evaluations per step at
+  3 million DOF updates/s plus 0.1 s). The integration loop checks elapsed
+  time after each step. This excludes mesh preparation.
+* The default backend is native CPU. `--profile` selects a budget model.
+  On the T4, `--backend cuda` rechecks physical capacity. Low-FP64 profiles
+  select mixed precision with f32 extension arrays and an f64 AC v3 state.
+  Wall friction uses double Newton iterations. The host exchanges samples
+  and distributes the traction and porous loads at each FR stage.
+* Use SI units. The inlet points along +x. Lift is positive along +y and
+  L/D uses downforce divided by drag. `%Front` uses the vertical load
+  centroid and axles at x=0 and x=wheelbase. `mdot_rad` averages mass flow
+  through the 0.1 m core. D and F are isotropic inverse permeability and
+  inertial resistance in m⁻² and m⁻¹. The native ABI accepts diagonal
+  tensors. Choose `spalding` or `reichardt`. Set `wheel_omega` in rad/s
+  about +z for the wheel zone centered at (1.1, 0.1) m.
+* The AD switch dispatches directly to forward evaluation when disabled,
+  under `torch.no_grad()`, or with `compute_grad=False`. An explicit
+  `--diff adjoint` overrides YAML. Python callers can supply an adjoint
+  callback. The CLI reports `not_yet_implemented` for the coupled adjoint.
+
+## Remote verification
+
+The launcher takes the runtime root understood by
+`collect_runtime_bundle`. Use an authorized Colab account. The generated
+job contains private runtime sources. Keep it outside the repository and
+remove it after use. Check usage and confirm the session list is empty
+before and after each serial run, including on failure.
+
+```sh
+work=$(mktemp -d)
+python -m fsae_aero.colab.launch_t4 "$INTELLFOAM_RUNTIME" "$work/gate.py"
+colab usage
+colab sessions
+colab run --gpu T4 --session "fsae-gate0-t4-$(date +%Y%m%d-%H%M%S)" --timeout 300 "$work/gate.py"
+colab sessions
+rm "$work/gate.py"
+rmdir "$work"
+```
+
+The job verifies its archive digest, builds the probe and four extension
+kernels for sm_75, checks ptxas stack and spill counts and queries CUDA
+local memory. It runs pytest, checks CPU/CUDA maximum absolute errors
+against 1e-12 and 1e-6, and runs the section on CUDA. The JSON following
+`GATE0_RESULT=` supplies `benchmarks/scorecards/gate0_t4.json`.
+
+Gate 1 adds conservative cut cells and delta redistribution. Gate 2 adds
+steady FSI, aero maps and reporting. Gate 3 adds coupled adjoint optimization.
+The `aeromap`, `report` and `opt` commands currently return
+`not_yet_implemented`.

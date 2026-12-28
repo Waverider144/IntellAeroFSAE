@@ -1,0 +1,189 @@
+"""Command line and schema for the Gate 0 wing section."""
+
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import sys
+import time
+
+import yaml
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError(message)
+
+
+def case_config(path, diff):
+    from .budget import positive
+
+    with Path(path).open() as stream:
+        cfg = yaml.safe_load(stream)
+
+    def fields(data, required, optional=()):
+        if not isinstance(data, dict) or not set(required) <= data.keys() <= set(
+            required
+        ) | set(optional):
+            raise ValueError(f"Expected fields {required}, optional {optional}")
+
+    fields(
+        cfg,
+        (
+            "name",
+            "mesh",
+            "speed",
+            "ground_speed",
+            "rho",
+            "mu",
+            "wheelbase",
+            "steps",
+            "wheel_omega",
+            "wall_law",
+            "radiator",
+            "differentiation",
+        ),
+    )
+    if not isinstance(cfg["name"], str) or not cfg["name"]:
+        raise ValueError("Invalid case name")
+    fields(cfg["mesh"], ("p", "level"), ("n_cells", "dofs"))
+    fields(cfg["radiator"], ("D", "F"))
+    for key in ("speed", "rho", "mu", "wheelbase"):
+        positive(cfg[key], key)
+    for value in (cfg["wheel_omega"], cfg["ground_speed"], *cfg["radiator"].values()):
+        if type(value) not in (float, int) or not math.isfinite(value):
+            raise ValueError("Expected finite speeds and porous coefficients")
+    if min(cfg["radiator"].values()) < 0 or cfg["wall_law"] not in (
+        "spalding",
+        "reichardt",
+    ):
+        raise ValueError("Invalid porous coefficient or wall law")
+    ad = cfg["differentiation"]
+    fields(ad, ("enabled", "mode"))
+    if type(ad["enabled"]) is not bool or ad["mode"] != (
+        "adjoint" if ad["enabled"] else "none"
+    ):
+        raise ValueError("Inconsistent differentiation settings")
+    if diff:
+        cfg["differentiation"] = dict(
+            enabled=diff == "adjoint", mode="adjoint" if diff == "adjoint" else "none"
+        )
+    return cfg
+
+
+def execute(args):
+    from . import compat
+    from .budget import BudgetManager, BASE_CELLS, positive
+
+    command = args.command
+    if command in ("aeromap", "opt", "report"):
+        raise NotImplementedError(f"{command} is scheduled for Gates 2–3")
+    if args.max_wall_sec is not None:
+        positive(args.max_wall_sec, "max_wall_sec")
+    manager = BudgetManager(args.profile, ram_budget_mib=args.ram_budget_mib)
+    if command == "doctor":
+        info = compat.linkage()
+        return dict(compat=info, budget=manager.policy)
+    cfg = case_config(args.case, args.diff)
+    mesh = cfg["mesh"]
+    if mesh.get("n_cells", BASE_CELLS) < BASE_CELLS:
+        raise ValueError("n_cells cannot be below the section grid size")
+    if command == "check" and args.auto_downgrade:
+        raise ValueError("check is strict. Use prep or solve for automatic downgrades")
+    limits = dict(steps=cfg["steps"], dimension=2, max_wall_sec=args.max_wall_sec)
+    plan = manager.plan(**mesh, **limits, auto_downgrade=args.auto_downgrade)
+    result = dict(name=cfg["name"], budget=plan, differentiation=cfg["differentiation"])
+    if command == "check":
+        return result
+    if args.backend == "cuda":
+        if (
+            os.environ.get("CUDA_VISIBLE_DEVICES") in ("", "-1")
+            or not compat.native.cuda_available()
+        ):
+            raise RuntimeError("CUDA backend unavailable")
+        # A simulation profile may never override the physical hardware cap.
+        actual = BudgetManager("auto", ram_budget_mib=args.ram_budget_mib)
+        actual_plan = actual.plan(
+            **dict(mesh, p=plan["p"], level=plan["level"]),
+            **limits,
+            auto_downgrade=args.auto_downgrade,
+        )
+        if actual_plan["vram_budget_mib"] is None:
+            raise RuntimeError("Cannot determine physical GPU capacity")
+        actual_plan["downgraded"] |= plan["downgraded"]
+        result["budget"] = plan = actual_plan
+    from .physics.cutcell_ac_solver import SectionSolver
+
+    solver = SectionSolver(cfg, plan, args.backend)
+    result["mesh"] = dict(
+        fluid_cells=solver.g.n_elem,
+        wing_faces=len(solver.e),
+        radiator_cells=len(solver.box),
+        min_jacobian=float(solver.g.J.min()),
+    )
+    if command == "solve":
+        result.update(solver.solve(max_wall_sec=args.max_wall_sec))
+    return result
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    start = time.perf_counter()
+    parser = Parser(prog="fsae-aero")
+    parser.add_argument(
+        "command", choices="doctor check prep solve aeromap opt report".split()
+    )
+    parser.add_argument("case", nargs="?", default="presets/fsae_screen.yaml")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--diff", choices=("off", "adjoint"))
+    parser.add_argument("--max-wall-sec", type=float)
+    parser.add_argument("--ram-budget-mib", type=float)
+    parser.add_argument("--profile", default="auto")
+    parser.add_argument(
+        "--backend", choices=("native_cpu", "cuda"), default="native_cpu"
+    )
+    parser.add_argument("--auto-downgrade", action="store_true")
+    data = {}
+    errors = []
+    try:
+        args = parser.parse_intermixed_args(argv)
+        data = execute(args)
+        if args.command == "doctor":
+            info = data["compat"]
+            if not (info["probe"].get("ac_v3") and info["fsae_ext"]["loaded"]):
+                raise RuntimeError("Check IR_BUILD and FSAE_EXT in linkage diagnostics")
+        json.dumps(data, allow_nan=False)
+    except (
+        ValueError,
+        RuntimeError,
+        OSError,
+        TypeError,
+        OverflowError,
+        yaml.YAMLError,
+    ) as exc:
+        code = (
+            "not_yet_implemented"
+            if isinstance(exc, NotImplementedError)
+            else type(exc).__name__
+        )
+        errors.append(dict(code=code, message=str(exc)))
+        if not data.get("compat"):
+            data = {}
+    status = 2 if errors else 0
+    report = dict(
+        schema_version="fsae-aero.cli/1",
+        command=argv[0] if argv else None,
+        ok=not errors,
+        exit_code=status,
+        elapsed_ms=round(1000 * (time.perf_counter() - start), 3),
+        data=data,
+        warnings=[],
+        errors=errors,
+    )
+    print(json.dumps(report, indent=None if "--json" in argv else 2, allow_nan=False))
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

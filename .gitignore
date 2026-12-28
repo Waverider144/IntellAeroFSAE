@@ -1,0 +1,17 @@
+CMakeUserPresets.json
+.env.local
+.venv/
+build*/
+dist/
+*.egg-info/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.so
+*.o
+*.vtu
+*.vtk
+*.h5
+*.png
+*.pdf
+*.log

@@ -1,0 +1,11 @@
+{
+  "version": 3,
+  "configurePresets": [{
+    "name": "cpu", "generator": "Unix Makefiles",
+    "binaryDir": "${sourceDir}/build-ci",
+    "cacheVariables": {
+      "CMAKE_BUILD_TYPE": "Release", "IntellFOAM_DIR": "$env{IntellFOAM_DIR}",
+      "FSAE_REQUIRE_INTELLFOAM": "ON", "FSAE_CUDA": "OFF"
+    }
+  }]
+}

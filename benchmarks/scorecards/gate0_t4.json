@@ -1,0 +1,109 @@
+{
+  "gpu": "Tesla T4",
+  "arch": "sm_75",
+  "intellfoam_version": "2.4.0",
+  "ptxas": {
+    "wall32_kernel": {
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "wall64_kernel": {
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "sink32_kernel": {
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "sink64_kernel": {
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    }
+  },
+  "local_bytes": 0,
+  "lmem_zero": true,
+  "parity_max_abs": {
+    "sink_0_f64": 0.0,
+    "wall_0_f64": 5.684341886080802e-14,
+    "wall_1_f64": 1.1368683772161603e-13,
+    "sink_0_f32": 0.0,
+    "wall_0_f32": 0.0,
+    "wall_1_f32": 0.0
+  },
+  "pytest": "19 passed in 7.10s",
+  "solve": {
+    "name": "fsae_screen",
+    "budget": {
+      "device": "Tesla T4",
+      "precision": "mixed",
+      "extension_precision": "f32",
+      "ac_precision": "f64",
+      "total_vram_mib": 15360,
+      "vram_budget_mib": 12288.0,
+      "ram_budget_mib": 6360.2375,
+      "p": 1,
+      "level": 0,
+      "cells": 960,
+      "dofs": 30720,
+      "estimated_vram_mib": 12.656,
+      "estimated_ram_mib": 16.406,
+      "estimated_wall_sec": 0.59152,
+      "downgraded": false
+    },
+    "differentiation": {
+      "enabled": false,
+      "mode": "none"
+    },
+    "mesh": {
+      "fluid_cells": 938,
+      "wing_faces": 50,
+      "radiator_cells": 32,
+      "min_jacobian": 4.593482923955714e-05
+    },
+    "backend": "CUDA-FR-AC-v3",
+    "steps": 12,
+    "dt": 6.271629460789815e-06,
+    "residual": 0.040661066668542606,
+    "converged": false,
+    "kpis": {
+      "CL*A": -0.367743911013562,
+      "CD*A": 0.35251013038537105,
+      "L/D": 1.0432151569985721,
+      "CoP_x": 0.5806609330363794,
+      "%Front": 63.708691685226285,
+      "component_forces": {
+        "wing_1": [
+          23.009423707825324,
+          -26.380420802269278,
+          -5.908262823327403e-16
+        ],
+        "wing_2": [
+          26.491719480328904,
+          -31.976882100886964,
+          -1.246190341089715e-15
+        ],
+        "wing_3": [
+          27.924921558080456,
+          -31.739956275356697,
+          1.5893910427774477e-15
+        ],
+        "radiator": [
+          8.938917198181224,
+          9.801902187245592e-07,
+          1.6930334672250286e-16
+        ]
+      },
+      "y+": {
+        "min": 0.2815214261373778,
+        "max": 2724.5438078420852,
+        "mean": 1919.8763958753245
+      },
+      "mdot_rad": 4.893083887378095
+    }
+  },
+  "elapsed_ms": 1624.871
+}

@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "intellaero-fsae"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["intellfoam>=2.4.0", "numpy>=1.26", "scipy>=1.11", "pyyaml>=6.0"]
+
+[project.optional-dependencies]
+geom = ["trimesh>=4.0"]
+torch = ["torch>=2.2"]
+viz = ["matplotlib>=3.8"]
+test = ["pytest>=8.0"]
+
+[project.scripts]
+fsae-aero = "fsae_aero.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
