@@ -361,7 +361,9 @@ def verify_gate2():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--gate", choices=("gate0", "gate1", "gate2", "gate3", "all"), default="gate1"
+        "--gate",
+        choices=("gate0", "gate1", "gate2", "gate3", "post_audit", "all"),
+        default="gate1",
     )
     gate = parser.parse_args().gate
     gpu = run("nvidia-smi", "--query-gpu=name", "--format=csv,noheader")
@@ -387,10 +389,12 @@ def main():
         "pyproject.toml",
         "CMakeLists.txt",
     )
-    if gate in ("gate3", "all"):
-        results = Path("gate3_results").resolve()
-        results.mkdir()
-        os.environ.update(FSAE_GATE3_RESULTS=str(results), FSAE_GATE3_BACKEND="cuda")
+    if gate in ("gate3", "post_audit", "all"):
+        if gate in ("gate3", "all"):
+            results = Path("gate3_results").resolve()
+            results.mkdir()
+            os.environ["FSAE_GATE3_RESULTS"] = str(results)
+        os.environ["FSAE_GATE3_BACKEND"] = "cuda"
     tests = run(sys.executable, "-m", "pytest", "-q", "tests")
     result = json.loads(
         run(
@@ -450,6 +454,88 @@ def main():
         card["gate3"][
             "backend"
         ] = "CPU AC faces and sparse LU, CUDA wall law, Delta-SRD, geometry VJP and FEM"
+    if gate == "post_audit":
+        assert "skipped" not in tests.splitlines()[-1], tests
+        from ..budget import BudgetManager
+        from ..geometry import amr_adapter, ingest
+        from ..physics import kernels
+        from ..workflows.fastback import loft
+
+        geom_zero_rows = np.zeros((2, 18), dtype=np.float64)
+        geom_zero_rows[0, :7] = [0.0, 1.0, 2.0, 0.5, 0.0, 3.0, 4.0]
+        geom_zero_rows[1, :7] = [2.0, 1.0, 0.0, 0.25, 0.0, 1.0, 0.5]
+        parallel_vjp = {}
+        for prec in ("f64", "f32"):
+            cpu_v = kernels.evaluate(
+                "geom", geom_zero_rows, 1.0, 1.0, mode=1, cuda=False, precision=prec
+            )
+            gpu_v = kernels.evaluate(
+                "geom", geom_zero_rows, 1.0, 1.0, mode=1, cuda=True, precision=prec
+            )
+            assert np.isfinite(gpu_v).all()
+            assert float(np.max(abs(gpu_v[0]))) == 0.0
+            parallel_vjp[prec] = float(np.max(abs(cpu_v - gpu_v)))
+            assert parallel_vjp[prec] <= (1e-12 if prec == "f64" else 1e-6)
+
+        tol_out = json.loads(
+            run(
+                sys.executable,
+                "-m",
+                "fsae_aero.cli",
+                "tolerance",
+                "presets/fsae_fsi_opt.yaml",
+                "--diff",
+                "adjoint",
+                "--backend",
+                "cuda",
+                "--verify-top-k",
+                "2",
+                "--json",
+            )
+        )
+        assert tol_out["ok"] and len(tol_out["data"]["tornado"]) == 6
+        top_nl = tol_out["data"]["tornado"][0]["nonlinear_check"]
+        assert top_nl["rel_diff"] < 0.05
+
+        rings = [
+            [[-0.2, y, 0.15], [0.2, y, 0.15], [0.2, y, 0.40], [-0.2, y, 0.40]]
+            for y in (-0.2, 0.2)
+        ]
+        surf = ingest.from_triangles(loft(rings), "front_wing")
+        domain_kw = dict(level=4, base_level=2, length=1.6, origin=(-0.8, -0.8, 0.0))
+        plan_amr = BudgetManager("cpu").plan(5000, steps=30)
+        cfg_amr = dict(
+            speed=20.0,
+            ground_speed=20.0,
+            steps=20,
+            cfl=0.8,
+            farfield=True,
+            tolerance=1e-5,
+            reference_area=0.16,
+        )
+        amr_res = amr_adapter.run_adaptive_cutcell_solve(
+            surf,
+            cfg_amr,
+            plan_amr,
+            max_cycles=2,
+            max_level=5,
+            refine_fraction=0.08,
+            max_cells=5000,
+            domain_kwargs=domain_kw,
+        )
+        assert all(c["balanced_2to1"] and c["closure"] <= 1e-12 for c in amr_res["cycles"])
+        cycles_json = [
+            {
+                k: (v.tolist() if isinstance(v, np.ndarray) else v)
+                for k, v in c.items()
+            }
+            for c in amr_res["cycles"]
+        ]
+        card["post_audit"] = dict(
+            parallel_edge_vjp_parity=parallel_vjp,
+            tolerance=tol_out["data"],
+            amr_cycles=cycles_json,
+        )
     print(gate.upper() + "_RESULT=" + json.dumps(card, allow_nan=False), flush=True)
 
 

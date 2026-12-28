@@ -81,7 +81,9 @@ if __name__ == "__main__":
     )
     parser.add_argument("output", type=Path)
     parser.add_argument(
-        "--gate", choices=("gate0", "gate1", "gate2", "gate3", "all"), default="gate1"
+        "--gate",
+        choices=("gate0", "gate1", "gate2", "gate3", "post_audit", "all"),
+        default="gate1",
     )
     args = parser.parse_args()
     if args.output.resolve().is_relative_to(Path.cwd().resolve()):

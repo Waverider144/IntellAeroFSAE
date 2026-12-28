@@ -1,0 +1,416 @@
+{
+  "gpu": "Tesla T4",
+  "arch": "sm_75",
+  "intellfoam_version": "2.4.0",
+  "ptxas": {
+    "offwall32_kernel": {
+      "registers": 60,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "geom32_kernel": {
+      "registers": 40,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "offwall64_kernel": {
+      "registers": 60,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "geom64_kernel": {
+      "registers": 36,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "wall32_kernel": {
+      "registers": 55,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "wall64_kernel": {
+      "registers": 55,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "sink32_kernel": {
+      "registers": 16,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "sink64_kernel": {
+      "registers": 23,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "gather32_kernel": {
+      "registers": 64,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "gather64_kernel": {
+      "registers": 64,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    }
+  },
+  "local_bytes": 0,
+  "lmem_zero": true,
+  "parity_max_abs": {
+    "sink_0_f64": 0.0,
+    "wall_0_f64": 5.684341886080802e-14,
+    "wall_1_f64": 1.1368683772161603e-13,
+    "offwall_0_f64": 5.684341886080802e-14,
+    "offwall_1_f64": 1.1368683772161603e-13,
+    "offwall_2_f64": 5.684341886080802e-14,
+    "offwall_3_f64": 1.1368683772161603e-13,
+    "weighted_srd_f64": 0.0,
+    "delta_srd_f64": 0.0,
+    "cutcell_geom_vjp_f64": 0.0,
+    "sink_0_f32": 0.0,
+    "wall_0_f32": 0.0,
+    "wall_1_f32": 0.0,
+    "offwall_0_f32": 0.0,
+    "offwall_1_f32": 0.0,
+    "offwall_2_f32": 0.0,
+    "offwall_3_f32": 0.0,
+    "weighted_srd_f32": 0.0,
+    "delta_srd_f32": 0.0,
+    "cutcell_geom_vjp_f32": 0.0
+  },
+  "pytest": "98 passed in 191.29s (0:03:11)",
+  "solve": {
+    "name": "fsae_screen",
+    "budget": {
+      "device": "Tesla T4",
+      "precision": "mixed",
+      "extension_precision": "f32",
+      "ac_precision": "f64",
+      "total_vram_mib": 15360,
+      "vram_budget_mib": 12288.0,
+      "ram_budget_mib": 6263.740625,
+      "p": 1,
+      "level": 0,
+      "cells": 960,
+      "dofs": 30720,
+      "estimated_vram_mib": 12.656,
+      "estimated_ram_mib": 16.406,
+      "estimated_wall_sec": 0.59152,
+      "downgraded": false
+    },
+    "differentiation": {
+      "enabled": false,
+      "mode": "none"
+    },
+    "mesh": {
+      "fluid_cells": 938,
+      "wing_faces": 50,
+      "radiator_cells": 32,
+      "min_jacobian": 4.593482923955714e-05
+    },
+    "backend": "CUDA-FR-AC-v3",
+    "steps": 12,
+    "dt": 6.271629460789815e-06,
+    "residual": 0.040661066668542606,
+    "converged": false,
+    "kpis": {
+      "CL*A": -0.367743911013562,
+      "CD*A": 0.35251013038537105,
+      "L/D": 1.0432151569985721,
+      "CoP_x": 0.5806609330363794,
+      "%Front": 63.708691685226285,
+      "component_forces": {
+        "wing_1": [
+          23.009423707825324,
+          -26.380420802269278,
+          -5.908262823327403e-16
+        ],
+        "wing_2": [
+          26.491719480328904,
+          -31.976882100886964,
+          -1.246190341089715e-15
+        ],
+        "wing_3": [
+          27.924921558080456,
+          -31.739956275356697,
+          1.5893910427774477e-15
+        ],
+        "radiator": [
+          8.938917198181224,
+          9.801902187245592e-07,
+          1.6930334672250286e-16
+        ]
+      },
+      "y+": {
+        "min": 0.2815214261373778,
+        "max": 2724.5438078420852,
+        "mean": 1919.8763958753245
+      },
+      "mdot_rad": 4.893083887378095
+    }
+  },
+  "elapsed_ms": 1587.175,
+  "post_audit": {
+    "parallel_edge_vjp_parity": {
+      "f64": 0.0,
+      "f32": 0.0
+    },
+    "tolerance": {
+      "name": "fsae_fsi_opt",
+      "budget": {
+        "device": "Tesla T4",
+        "precision": "mixed",
+        "extension_precision": "f32",
+        "ac_precision": "f64",
+        "total_vram_mib": 15360,
+        "vram_budget_mib": 12288.0,
+        "ram_budget_mib": 6256.35,
+        "p": 1,
+        "level": 0,
+        "cells": 960,
+        "dofs": 30720,
+        "estimated_vram_mib": 12.656,
+        "estimated_ram_mib": 16.406,
+        "estimated_wall_sec": 0.83728,
+        "downgraded": false
+      },
+      "differentiation": {
+        "enabled": true,
+        "mode": "adjoint"
+      },
+      "baseline": {
+        "objective": -0.11975530416785933,
+        "CL*A": -0.11975530416785933,
+        "CD*A": 0.05600519443975152,
+        "%Front": 44.09882742909305,
+        "deflection_200N_mm": 8.868662801134093,
+        "droop_30mps_mm": 0.4205665532138053,
+        "h_front_mm": 27.0,
+        "stress": 2587.736723246483
+      },
+      "surface_tolerance": {
+        "perf_budget_pct": 1.0,
+        "patch_area_m2": 0.0025,
+        "red_mm": 0.5,
+        "yellow_mm": 2.0,
+        "cap_mm": 10.0,
+        "red_area_pct": 0.0,
+        "yellow_area_pct": 0.0,
+        "green_area_pct": 99.99999999999999,
+        "min_allowable_mm": 5.821146198292109,
+        "p10_allowable_mm": 10.0,
+        "median_allowable_mm": 10.0,
+        "peak_sensitivity_m2_per_mm_m2": 0.08228984470652523,
+        "peak_location_m": [
+          0.021,
+          0.16500000000000004,
+          0.07884000000000001
+        ]
+      },
+      "tornado": [
+        {
+          "name": "pitch_rigging_deg",
+          "label": "Mounting pitch rigging error",
+          "unit": "deg",
+          "sigma": 1.0,
+          "sensitivity_per_unit": {
+            "CL*A": 0.008435188005791844,
+            "CD*A": -0.004420019118169735,
+            "%Front": -1.57648995608736
+          },
+          "delta_1sigma": {
+            "CL*A": 0.008435188005791844,
+            "CD*A": 0.004420019118169735,
+            "%Front": 1.57648995608736
+          },
+          "cla_1sigma_pct": 7.043686343920399,
+          "nonlinear_check": {
+            "eps": 0.05,
+            "linear_pred_dCLA": 0.00042175940028959223,
+            "nonlinear_actual_dCLA": 0.0004215816655232657,
+            "rel_diff": 0.00042141269691793094
+          }
+        },
+        {
+          "name": "ride_height_mm",
+          "label": "Bracket vertical ride-height error",
+          "unit": "mm",
+          "sigma": 2.0,
+          "sensitivity_per_unit": {
+            "CL*A": -0.002100950246722337,
+            "CD*A": 0.00044096112010099097,
+            "%Front": 0.4788665239461618
+          },
+          "delta_1sigma": {
+            "CL*A": 0.004201900493444674,
+            "CD*A": 0.0008819222402019819,
+            "%Front": 0.9577330478923236
+          },
+          "cla_1sigma_pct": 3.5087385253140257,
+          "nonlinear_check": {
+            "eps": 0.1,
+            "linear_pred_dCLA": -0.0002100950246722337,
+            "nonlinear_actual_dCLA": -0.00020651377544118887,
+            "rel_diff": 0.01704585454430385
+          }
+        },
+        {
+          "name": "spanwise_twist_deg",
+          "label": "Cure warp spanwise twist",
+          "unit": "deg",
+          "sigma": 1.0,
+          "sensitivity_per_unit": {
+            "CL*A": 0.00408320249450667,
+            "CD*A": -0.0021648060439038025,
+            "%Front": -0.7684201278646937
+          },
+          "delta_1sigma": {
+            "CL*A": 0.00408320249450667,
+            "CD*A": 0.0021648060439038025,
+            "%Front": 0.7684201278646937
+          },
+          "cla_1sigma_pct": 3.409621413330722
+        },
+        {
+          "name": "surface_thickness_mm",
+          "label": "Hand-layup surface thickness offset",
+          "unit": "mm",
+          "sigma": 1.0,
+          "sensitivity_per_unit": {
+            "CL*A": -0.0037199165500104237,
+            "CD*A": 0.0034093612005480544,
+            "%Front": 0.7797325844350778
+          },
+          "delta_1sigma": {
+            "CL*A": 0.0037199165500104237,
+            "CD*A": 0.0034093612005480544,
+            "%Front": 0.7797325844350778
+          },
+          "cla_1sigma_pct": 3.1062645415657486
+        },
+        {
+          "name": "le_te_bluntness_mm",
+          "label": "LE/TE hand-sanding edge deviation",
+          "unit": "mm",
+          "sigma": 1.0,
+          "sensitivity_per_unit": {
+            "CL*A": -0.0029292358623504173,
+            "CD*A": 0.00196770881597431,
+            "%Front": 0.6100765357904275
+          },
+          "delta_1sigma": {
+            "CL*A": 0.0029292358623504173,
+            "CD*A": 0.00196770881597431,
+            "%Front": 0.6100765357904275
+          },
+          "cla_1sigma_pct": 2.446017637969963
+        },
+        {
+          "name": "laminate_stiffness_pct",
+          "label": "Hand-layup CFRP stiffness scatter",
+          "unit": "%",
+          "sigma": 20.0,
+          "sensitivity_per_unit": {
+            "CL*A": -3.8033422509291933e-06,
+            "CD*A": 1.2379156259425097e-06,
+            "%Front": 0.0007745641635806505
+          },
+          "delta_1sigma": {
+            "CL*A": 7.606684501858386e-05,
+            "CD*A": 2.4758312518850194e-05,
+            "%Front": 0.01549128327161301
+          },
+          "cla_1sigma_pct": 0.06351856024010596
+        }
+      ],
+      "envelopes": {
+        "CL*A": {
+          "baseline": -0.11975530416785933,
+          "sigma_1": 0.011309504635581658,
+          "sigma_3": 0.03392851390674498,
+          "low_3sigma": -0.1536838180746043,
+          "high_3sigma": -0.08582679026111435,
+          "rel_3sigma_pct": 28.33153332330721
+        },
+        "CD*A": {
+          "baseline": 0.05600519443975152,
+          "sigma_1": 0.006363723423026456,
+          "sigma_3": 0.019091170269079367,
+          "low_3sigma": 0.036914024170672154,
+          "high_3sigma": 0.07509636470883088,
+          "rel_3sigma_pct": 34.08821353100916
+        },
+        "%Front": {
+          "baseline": 44.09882742909305,
+          "sigma_1": 2.230125316700004,
+          "sigma_3": 6.690375950100012,
+          "low_3sigma": 37.40845147899304,
+          "high_3sigma": 50.78920337919306,
+          "rel_3sigma_pct": 15.171323910726507
+        }
+      },
+      "adjoint_iterations": 29,
+      "adjoint_residuals": {
+        "CL*A": 1.1210226264201583e-11,
+        "CD*A": 7.4302155731513e-12,
+        "%Front": 1.1510003728293052e-11,
+        "droop_30mps_mm": 1.497657553192151e-11,
+        "stress": 3.7902681332686256e-10
+      },
+      "evaluations": 1,
+      "seconds": 3.565561725000009
+    },
+    "amr_cycles": [
+      {
+        "cycle": 0,
+        "n_cells": 1184,
+        "balanced_2to1": true,
+        "closure": 0.0,
+        "CD": 2.1667508419672394,
+        "forces": [
+          83.20323233154198,
+          2.2242915788308476e-16,
+          1.4621167180787245
+        ],
+        "hp_order_counts": {
+          "1": 956,
+          "2": 228
+        },
+        "adapt": {
+          "marked_cells": 93,
+          "old_cells": 1184,
+          "new_cells": 2199,
+          "balanced_2to1": true,
+          "closure": 0.0,
+          "conservation_rel_error": 1.4065879776885356e-15
+        }
+      },
+      {
+        "cycle": 1,
+        "n_cells": 2199,
+        "balanced_2to1": true,
+        "closure": 0.0,
+        "CD": 1.9834758729113642,
+        "forces": [
+          76.16547351979638,
+          -0.0005507378888752342,
+          1.323092836491822
+        ],
+        "hp_order_counts": {
+          "1": 1778,
+          "2": 421
+        }
+      }
+    ]
+  }
+}
