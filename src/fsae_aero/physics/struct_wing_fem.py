@@ -180,6 +180,20 @@ class WingStructFEMSolver:
             SF=self.sigma_allow / peak if peak else np.inf,
         )
 
+    def min_jacobian(self, displacement):
+        """Check deformed Q1 elements at all solid quadrature points."""
+        space = self.solid.h1_v
+        x = (self.nodes + displacement)[self.mesh.cells].reshape(-1, 2, 2, 2, 3)
+        columns = []
+        for axis in range(3):
+            basis = [space.B1d] * 3
+            basis[axis] = space.D1d
+            columns.append(np.einsum("ai,bj,ck,eijkd->eabcd", *basis, x))
+        minimum = float(np.linalg.det(np.stack(columns, axis=-1)).min())
+        if not minimum > 0:
+            raise ValueError("Invalid deformed solid Jacobian")
+        return minimum
+
     def pad_load(self):
         """Consistent Q1 nodal forces for the outboard trailing corner pad."""
         if self.x[-1] < 0.15 or np.ptp(self.y) < 0.15:

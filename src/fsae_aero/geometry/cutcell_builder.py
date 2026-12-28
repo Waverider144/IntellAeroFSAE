@@ -166,11 +166,21 @@ def _leaves(coords, level, base, halo):
 def _locate(points, anchor, size):
     """Point queries in finest-grid coordinates, including coarse/fine interfaces."""
     result = np.full(len(points), -1, int)
+    # Encode each finest-grid anchor into a unique integer. Search by
+    # leaf size so moving surfaces need no dense finest-level background.
+    extent = int((anchor[:, 0] + size).max())
+    strides = np.array([extent**2, extent, 1], dtype=np.int64)
+    keys = anchor @ strides
+    inside_root = ((points >= 0) & (points < extent)).all(1)
     for h in np.unique(size):
-        table = {tuple(anchor[i]): i for i in np.flatnonzero(size == h)}
-        j = np.flatnonzero(result < 0)
+        ids = np.flatnonzero(size == h)
+        ids = ids[np.argsort(keys[ids])]
+        j = np.flatnonzero(inside_root & (result < 0))
         cells = np.floor(points[j] / h).astype(int) * h
-        result[j] = [table.get(tuple(a), -1) for a in cells]
+        targets = cells @ strides
+        index = np.searchsorted(keys[ids], targets)
+        found = ids[np.minimum(index, len(ids) - 1)]
+        result[j] = np.where(keys[found] == targets, found, -1)
     return result
 
 
@@ -266,6 +276,7 @@ class CutCellMesh:
     facet_tag: np.ndarray
     facet_exchange: np.ndarray
     facet_distance: np.ndarray
+    facet_source: np.ndarray
 
     def closure(self):
         return (
@@ -416,4 +427,5 @@ def build(
         surface.tags[source],
         donors,
         facet_distance,
+        source,
     )

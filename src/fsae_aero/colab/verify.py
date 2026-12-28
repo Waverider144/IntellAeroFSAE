@@ -1,5 +1,6 @@
 """Remote-only T4 gate. Paths below are members of the Colab pack archive."""
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -268,7 +269,71 @@ def tier1(car, wheels):
     )
 
 
+def verify_gate2():
+    from ..budget import BudgetManager
+    from ..cli import case_config
+    from ..physics.coupled_fsi import CoupledFSISolver
+    from ..workflows.wing import run_wing
+
+    cfg = case_config("presets/gate2_wing.yaml", "off")
+    plan = BudgetManager("auto").plan(8 ** cfg["fsi"]["level"], steps=cfg["steps"])
+    rigid = dict(cfg, fsi=dict(cfg["fsi"], enabled=False))
+    # Both start from uniform flow. Time to the same residual, excluding
+    # initial setup, including every subsequent reclip, transfer and solve.
+    times = {"coupled": [], "rigid": []}
+    for i in range(3):
+        order = ["rigid", "coupled"] if i % 2 == 0 else ["coupled", "rigid"]
+        for name in order:
+            solver = CoupledFSISolver(cfg if name == "coupled" else rigid, plan, "cuda")
+            result = solver.solve()
+            assert result["converged"] and solver.fluid.opts["cuda"], result
+            times[name].append(result["solve_s"])
+            print(name, result["steps"], result["solve_s"], flush=True)
+            if name == "rigid":
+                baseline = result
+                continue
+            coupled = result
+            fsi = result["fsi"]
+            history = fsi["history"]
+            assert fsi["structure_backend"] == "CUDA-MatrixFree", fsi
+            assert not solver.wing.solid._last_meta["sensitivity_computed"]
+            assert 2 <= len(history) <= 4 and history[0]["clearance"] == 0.025
+            assert (
+                abs(fsi["droop"] - 0.005) < 0.0003
+                and abs(fsi["clearance"] - 0.020) < 0.001
+            )
+            assert fsi["virtual_work_error"] < 1e-12
+            assert all(
+                r["closure"] <= 1e-12
+                and min(r["solid_min_jacobian"], r["min_jacobian"]) > 0
+                for r in history
+            )
+    overhead = 100 * (np.median(times["coupled"]) / np.median(times["rigid"]) - 1)
+    print("Gate 2 timing", times, overhead, flush=True)
+    assert overhead < 15
+    report = run_wing(cfg, plan, "cuda", "report", sweep=["speed=75,74"])
+    assert report["n_converged"] == 2 and report["aeromap"][1]["warm_from"] == 0
+    assert report["scrutineering"]["passed"]
+    artifacts = {
+        key: Path(path).stat().st_size for key, path in report["files"].items()
+    }
+    assert all(artifacts[k] > 0 for k in ("csv", "json", "markdown", "html", "vtu"))
+    return dict(
+        coupled=coupled,
+        rigid=baseline,
+        solve_times_s=times,
+        overhead_pct=float(overhead),
+        extension_precision=plan["extension_precision"],
+        aeromap=report["aeromap"],
+        scrutineering=report["scrutineering"],
+        artifact_bytes=artifacts,
+    )
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--gate", choices=("gate0", "gate1", "gate2"), default="gate1")
+    gate = parser.parse_args().gate
     gpu = run("nvidia-smi", "--query-gpu=name", "--format=csv,noheader")
     assert "T4" in gpu
     stats = build()
@@ -308,17 +373,7 @@ def main():
     k = data["kpis"]
     assert result["ok"] and data["backend"] == "CUDA-FR-AC-v3"
     assert k["CL*A"] < 0 < k["CD*A"] and 0 < k["%Front"] < 100 and k["mdot_rad"] > 0
-    from ..workflows.fastback import fastback
-
-    car, wheels = fastback()
-    screen = tier1(car, wheels)
-    print("Tier 1", screen, flush=True)
-    drag = drivaer(car, wheels)
     card = dict(
-        drivaer=drag,
-        tier1=screen,
-        tier1_300k_timing_s=screen["total_s"],
-        vram_budget_mib=screen["vram_budget_mib"],
         gpu=gpu,
         arch="sm_75",
         intellfoam_version=info["intellfoam_version"],
@@ -330,7 +385,22 @@ def main():
         solve=data,
         elapsed_ms=result["elapsed_ms"],
     )
-    print("GATE1_RESULT=" + json.dumps(card, allow_nan=False), flush=True)
+    if gate == "gate1":
+        from ..workflows.fastback import fastback
+
+        car, wheels = fastback()
+        screen = tier1(car, wheels)
+        print("Tier 1", screen, flush=True)
+        card.update(
+            drivaer=drivaer(car, wheels),
+            tier1=screen,
+            tier1_300k_timing_s=screen["total_s"],
+            vram_budget_mib=screen["vram_budget_mib"],
+        )
+    elif gate == "gate2":
+        assert "skipped" not in tests.splitlines()[-1], tests
+        card.update(verify_gate2())
+    print(gate.upper() + "_RESULT=" + json.dumps(card, allow_nan=False), flush=True)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,345 @@
+{
+  "gpu": "Tesla T4",
+  "arch": "sm_75",
+  "intellfoam_version": "2.4.0",
+  "ptxas": {
+    "offwall32_kernel": {
+      "registers": 60,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "offwall64_kernel": {
+      "registers": 60,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "wall32_kernel": {
+      "registers": 55,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "wall64_kernel": {
+      "registers": 55,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "sink32_kernel": {
+      "registers": 16,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "sink64_kernel": {
+      "registers": 23,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "gather32_kernel": {
+      "registers": 64,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "gather64_kernel": {
+      "registers": 64,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    }
+  },
+  "local_bytes": 0,
+  "lmem_zero": true,
+  "parity_max_abs": {
+    "sink_0_f64": 0.0,
+    "wall_0_f64": 5.684341886080802e-14,
+    "wall_1_f64": 1.1368683772161603e-13,
+    "offwall_0_f64": 5.684341886080802e-14,
+    "offwall_1_f64": 1.1368683772161603e-13,
+    "offwall_2_f64": 5.684341886080802e-14,
+    "offwall_3_f64": 1.1368683772161603e-13,
+    "weighted_srd_f64": 0.0,
+    "delta_srd_f64": 0.0,
+    "sink_0_f32": 0.0,
+    "wall_0_f32": 0.0,
+    "wall_1_f32": 0.0,
+    "offwall_0_f32": 0.0,
+    "offwall_1_f32": 0.0,
+    "offwall_2_f32": 0.0,
+    "offwall_3_f32": 0.0,
+    "weighted_srd_f32": 0.0,
+    "delta_srd_f32": 0.0
+  },
+  "pytest": "78 passed in 108.55s (0:01:48)",
+  "solve": {
+    "name": "fsae_screen",
+    "budget": {
+      "device": "Tesla T4",
+      "precision": "mixed",
+      "extension_precision": "f32",
+      "ac_precision": "f64",
+      "total_vram_mib": 15360,
+      "vram_budget_mib": 12288.0,
+      "ram_budget_mib": 6282.21875,
+      "p": 1,
+      "level": 0,
+      "cells": 960,
+      "dofs": 30720,
+      "estimated_vram_mib": 12.656,
+      "estimated_ram_mib": 16.406,
+      "estimated_wall_sec": 0.59152,
+      "downgraded": false
+    },
+    "differentiation": {
+      "enabled": false,
+      "mode": "none"
+    },
+    "mesh": {
+      "fluid_cells": 938,
+      "wing_faces": 50,
+      "radiator_cells": 32,
+      "min_jacobian": 4.593482923955714e-05
+    },
+    "backend": "CUDA-FR-AC-v3",
+    "steps": 12,
+    "dt": 6.271629460789815e-06,
+    "residual": 0.040661066668542606,
+    "converged": false,
+    "kpis": {
+      "CL*A": -0.367743911013562,
+      "CD*A": 0.35251013038537105,
+      "L/D": 1.0432151569985721,
+      "CoP_x": 0.5806609330363794,
+      "%Front": 63.708691685226285,
+      "component_forces": {
+        "wing_1": [
+          23.009423707825324,
+          -26.380420802269278,
+          -5.908262823327403e-16
+        ],
+        "wing_2": [
+          26.491719480328904,
+          -31.976882100886964,
+          -1.246190341089715e-15
+        ],
+        "wing_3": [
+          27.924921558080456,
+          -31.739956275356697,
+          1.5893910427774477e-15
+        ],
+        "radiator": [
+          8.938917198181224,
+          9.801902187245592e-07,
+          1.6930334672250286e-16
+        ]
+      },
+      "y+": {
+        "min": 0.2815214261373778,
+        "max": 2724.5438078420852,
+        "mean": 1919.8763958753245
+      },
+      "mdot_rad": 4.893083887378095
+    }
+  },
+  "elapsed_ms": 1629.69,
+  "coupled": {
+    "backend": "cuda",
+    "steps": 1339,
+    "residual": 9.987771498742859e-09,
+    "converged": true,
+    "kpis": {
+      "CL*A": -0.3620770223717403,
+      "CD*A": 0.18465555699141376,
+      "L/D": 1.960823861848774,
+      "CoP_x": 0.1478203917146745,
+      "%Front": 90.76122551783284,
+      "component_forces": {
+        "front_wing": [
+          636.1960986969802,
+          -0.05818777422353132,
+          -1247.4684911401366
+        ]
+      }
+    },
+    "fluid_s": 6.0813981889999695,
+    "solve_s": 6.889509952000026,
+    "fsi": {
+      "delta_z": 0.00534832521981909,
+      "compliance": 1.7370324154095058,
+      "sigma_max": 93273.11898448589,
+      "pnorm_mises": 127650.35545406316,
+      "SF": 5360.601269087667,
+      "history": [
+        {
+          "steps": 140,
+          "residual": 0.0010326371993869543,
+          "closure": 1.1102230246251565e-16,
+          "clearance": 0.025,
+          "forces": [
+            650.1524434953399,
+            0.0002283055062890302,
+            -1363.4807552057857
+          ],
+          "cells": 2640,
+          "min_jacobian": 2.0796875e-05,
+          "solid_min_jacobian": 3.1249999999999904e-06,
+          "displacement_residual": 0.005521935693134836,
+          "omega": 0.85,
+          "virtual_work_error": 2.1999819439434556e-16
+        },
+        {
+          "steps": 180,
+          "residual": 0.00011386002006474882,
+          "closure": 1.1102230246251565e-16,
+          "clearance": 0.020836867792046694,
+          "forces": [
+            638.9600988970402,
+            -0.06828520241854193,
+            -1266.2479905013254
+          ],
+          "cells": 2570,
+          "min_jacobian": 2.0796875e-05,
+          "solid_min_jacobian": 3.124046757770464e-06,
+          "displacement_residual": 0.0005305695656332467,
+          "omega": 0.9358918201977926,
+          "virtual_work_error": 2.476130640181073e-16
+        },
+        {
+          "steps": 220,
+          "residual": 1.5230669305310585e-05,
+          "closure": 1.1102230246251565e-16,
+          "clearance": 0.020402556519359898,
+          "forces": [
+            636.5824969964211,
+            -0.06306347054048925,
+            -1248.658022805559
+          ],
+          "cells": 2570,
+          "min_jacobian": 2.0796875e-05,
+          "solid_min_jacobian": 3.1238552786293815e-06,
+          "displacement_residual": 7.190730814050916e-05,
+          "omega": 0.8525826949537079,
+          "virtual_work_error": 3.8277502074369437e-16
+        },
+        {
+          "steps": 799,
+          "residual": 9.987771498742859e-09,
+          "closure": 1.1102230246251565e-16,
+          "clearance": 0.02044875928123966,
+          "forces": [
+            636.1960986969802,
+            -0.05818777422353132,
+            -1247.4684911401366
+          ],
+          "cells": 2570,
+          "min_jacobian": 2.0796875e-05,
+          "solid_min_jacobian": 3.123830955178007e-06,
+          "displacement_residual": 1.4769141347692645e-05,
+          "omega": 1.1082869511279911,
+          "virtual_work_error": 5.113194272144527e-16
+        }
+      ],
+      "outer_iterations": 4,
+      "droop": 0.005054117517736309,
+      "clearance": 0.02044875928123966,
+      "virtual_work_error": 5.113194272144527e-16,
+      "structure_backend": "CUDA-MatrixFree",
+      "coupling_overhead_pct": 13.288256053710946
+    }
+  },
+  "rigid": {
+    "backend": "cuda",
+    "steps": 1339,
+    "residual": 9.972777270661481e-09,
+    "converged": true,
+    "kpis": {
+      "CL*A": -0.3719111180864393,
+      "CD*A": 0.1828284040529992,
+      "L/D": 2.0342086341169825,
+      "CoP_x": 0.14591741893547655,
+      "%Front": 90.88016131653272,
+      "component_forces": {
+        "front_wing": [
+          629.9009858388489,
+          0.0001685037410820731,
+          -1281.3500240321855
+        ]
+      }
+    },
+    "fluid_s": 5.177219831000002,
+    "solve_s": 5.177828500999965
+  },
+  "solve_times_s": {
+    "coupled": [
+      6.395557451000002,
+      5.941083987000013,
+      6.889509952000026
+    ],
+    "rigid": [
+      6.816814886999964,
+      6.052527650000002,
+      5.177828500999965
+    ]
+  },
+  "overhead_pct": 5.667546202783558,
+  "extension_precision": "f32",
+  "aeromap": [
+    {
+      "ride_height_front": 0.025,
+      "ride_height_rear": 0.025,
+      "pitch_deg": 0.0,
+      "yaw_deg": 0.0,
+      "speed": 75.0,
+      "converged": true,
+      "warm_from": null,
+      "wall_sec": 5.780553682000004,
+      "CL*A": -0.3620770223717403,
+      "CD*A": 0.18465555699141376,
+      "L/D": 1.960823861848774,
+      "%Front": 90.76122551783284,
+      "CoP_x": 0.1478203917146745,
+      "dCLA_dhf": null,
+      "dCLA_dpitch": null
+    },
+    {
+      "ride_height_front": 0.025,
+      "ride_height_rear": 0.025,
+      "pitch_deg": 0.0,
+      "yaw_deg": 0.0,
+      "speed": 74.0,
+      "converged": true,
+      "warm_from": 0,
+      "wall_sec": 6.133513696000023,
+      "CL*A": -0.3625039924615889,
+      "CD*A": 0.18462344824338714,
+      "L/D": 1.9634775317580662,
+      "%Front": 90.76583076654008,
+      "CoP_x": 0.14774670773535875,
+      "dCLA_dhf": null,
+      "dCLA_dpitch": null
+    }
+  ],
+  "scrutineering": {
+    "pad_200N": {
+      "delta_z": 0.006699064014949271,
+      "limit": 0.01,
+      "passed": true
+    },
+    "passed": true
+  },
+  "artifact_bytes": {
+    "json": 846,
+    "csv": 434,
+    "vtu": 14066,
+    "markdown": 1516,
+    "html": 3112
+  },
+  "upstream_revision": "142ff0f",
+  "timing_method": "Ratio of medians for three forward solves per configuration, uniform initial flow, warm starts between FSI sweeps, excluding initial setup.",
+  "preset": "presets/gate2_wing.yaml",
+  "fluid_backend": "CPU AC faces with CUDA off-wall shear and Delta-SRD"
+}

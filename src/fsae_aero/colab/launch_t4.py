@@ -10,7 +10,7 @@ import zipfile
 from .. import compat
 
 
-def build_job(runtime, root=Path.cwd()):
+def build_job(runtime, root=Path.cwd(), *, gate="gate1"):
     tracked = (
         subprocess.check_output(["git", "ls-files", "-z"], cwd=root)
         .decode()
@@ -57,12 +57,12 @@ with tempfile.TemporaryDirectory() as tmp:
     zipfile.ZipFile(io.BytesIO(payload)).extractall(tmp)
     env=dict(os.environ, PYTHONPATH=tmp+'/app/src:'+tmp+'/python', IR_BUILD=tmp+'/build-ci',
              OMP_NUM_THREADS='2', OPENBLAS_NUM_THREADS='1', PYTHONDONTWRITEBYTECODE='1',PYTEST_DISABLE_PLUGIN_AUTOLOAD='1')
-    with subprocess.Popen([sys.executable,'-u','-m','fsae_aero.colab.verify'],cwd=tmp,env=env,
+    with subprocess.Popen([sys.executable,'-u','-m','fsae_aero.colab.verify','--gate',{gate!r}],cwd=tmp,env=env,
                           stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True) as proc:
         found=False
         for line in proc.stdout:
             print(line,end='',flush=True)
-            found |= line.startswith('GATE1_RESULT=')
+            found |= line.startswith('{gate.upper()}_RESULT=')
         if proc.wait() or not found:
             raise RuntimeError('T4 gate failed or did not emit a scorecard')
 """
@@ -74,9 +74,10 @@ if __name__ == "__main__":
         "runtime", type=Path, help="root accepted by collect_runtime_bundle"
     )
     parser.add_argument("output", type=Path)
+    parser.add_argument("--gate", choices=("gate0", "gate1", "gate2"), default="gate1")
     args = parser.parse_args()
     if args.output.resolve().is_relative_to(Path.cwd().resolve()):
         parser.error("Keep private jobs outside the repository")
     with args.output.open("x") as job:
         args.output.chmod(0o600)
-        job.write(build_job(args.runtime))
+        job.write(build_job(args.runtime, gate=args.gate))

@@ -1,4 +1,4 @@
-"""Command line and schema for the Gate 0 wing section."""
+"""Command line and schema for wing sections and embedded 3D wings."""
 
 import argparse
 import json
@@ -44,7 +44,58 @@ def case_config(path, diff):
             "radiator",
             "differentiation",
         ),
+        ("fsi",),
     )
+    if "fsi" in cfg:
+        opts = cfg["fsi"]
+        fields(
+            opts,
+            (),
+            (
+                "enabled",
+                "structure",
+                "clearance",
+                "incidence_deg",
+                "level",
+                "max_outer",
+                "relaxation",
+                "support_radius",
+                "fluid_tol",
+                "displacement_tol",
+            ),
+        )
+        if type(opts.get("enabled", True)) is not bool:
+            raise ValueError("fsi.enabled must be boolean")
+        for key in (
+            "clearance",
+            "max_outer",
+            "support_radius",
+            "relaxation",
+            "fluid_tol",
+            "displacement_tol",
+            "level",
+        ):
+            if key in opts:
+                positive(opts[key], key, key in ("level", "max_outer"))
+        if not 2 <= opts.get("level", 5) <= 19 or opts.get("relaxation", 0.85) > 1:
+            raise ValueError("Invalid octree level or relaxation")
+        fields(
+            opts.get("structure", {}),
+            (),
+            (
+                "span",
+                "chord",
+                "thickness",
+                "nx",
+                "ny",
+                "nz",
+                "E0",
+                "nu",
+                "penal",
+                "rho_elem",
+                "sigma_allow",
+            ),
+        )
     if not isinstance(cfg["name"], str) or not cfg["name"]:
         raise ValueError("Invalid case name")
     fields(cfg["mesh"], ("p", "level"), ("n_cells", "dofs"))
@@ -77,7 +128,7 @@ def execute(args):
     from .budget import BudgetManager, BASE_CELLS, positive
 
     command = args.command
-    if command in ("aeromap", "opt", "report"):
+    if command == "opt":
         raise NotImplementedError(f"{command} is scheduled for Gates 2–3")
     if args.max_wall_sec is not None:
         positive(args.max_wall_sec, "max_wall_sec")
@@ -92,6 +143,16 @@ def execute(args):
     if command == "check" and args.auto_downgrade:
         raise ValueError("check is strict. Use prep or solve for automatic downgrades")
     limits = dict(steps=cfg["steps"], dimension=2, max_wall_sec=args.max_wall_sec)
+    embedded = command in ("aeromap", "report") or cfg.get("fsi", {}).get(
+        "enabled", "fsi" in cfg
+    )
+    if embedded:
+        cfg.setdefault("fsi", dict(enabled=False))
+        # Upper bound even when a surface update changes the leaf count.
+        mesh = dict(
+            mesh, n_cells=max(mesh.get("n_cells", 0), 8 ** cfg["fsi"].get("level", 5))
+        )
+        limits.update(dimension=3)
     plan = manager.plan(**mesh, **limits, auto_downgrade=args.auto_downgrade)
     result = dict(name=cfg["name"], budget=plan, differentiation=cfg["differentiation"])
     if command == "check":
@@ -113,6 +174,21 @@ def execute(args):
             raise RuntimeError("Cannot determine physical GPU capacity")
         actual_plan["downgraded"] |= plan["downgraded"]
         result["budget"] = plan = actual_plan
+    if embedded:
+        from .workflows.wing import run_wing
+
+        result.update(
+            run_wing(
+                cfg,
+                plan,
+                args.backend,
+                command,
+                sweep=args.sweep,
+                output=args.output,
+                max_wall_sec=args.max_wall_sec,
+            )
+        )
+        return result
     from .physics.cutcell_ac_solver import SectionSolver
 
     solver = SectionSolver(cfg, plan, args.backend)
@@ -144,6 +220,8 @@ def main(argv=None):
         "--backend", choices=("native_cpu", "cuda"), default="native_cpu"
     )
     parser.add_argument("--auto-downgrade", action="store_true")
+    parser.add_argument("--sweep", action="append", default=[], metavar="AXIS=v1,v2")
+    parser.add_argument("--output", "--output-dir", type=Path)
     data = {}
     errors = []
     try:
@@ -160,6 +238,7 @@ def main(argv=None):
         OSError,
         TypeError,
         OverflowError,
+        FloatingPointError,
         yaml.YAMLError,
     ) as exc:
         code = (

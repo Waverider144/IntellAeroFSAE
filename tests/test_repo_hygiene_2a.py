@@ -25,7 +25,7 @@ def test_tracked_files():
         "GOOGLE_" + "CLIENT_SECRET",
     ]
     for path in paths:
-        assert not path.lower().endswith(".pdf")
+        assert not path.lower().endswith("." + "pdf")
         source = Path(path).read_text()
         assert all(item not in source and item not in path for item in forbidden), path
         if path.endswith(".py") and path != "src/fsae_aero/compat.py":

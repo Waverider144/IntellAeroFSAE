@@ -90,6 +90,52 @@ The CLI returns exit code 2 with structured errors on invalid input.
   `--diff adjoint` overrides YAML. Python callers can supply an adjoint
   callback. The CLI reports `not_yet_implemented` for the coupled adjoint.
 
+## Gate 2 embedded front wing
+
+```sh
+fsae-aero solve presets/gate2_wing.yaml --diff off --json
+fsae-aero aeromap presets/gate2_wing.yaml --sweep speed=75,74 --output build/map --json
+fsae-aero report presets/gate2_wing.yaml --sweep speed=75,74 --output build/report --json
+```
+
+The gate preset is a synthetic flexibility test. A 1.4 m span, 0.3 m chord
+box wing at 12° starts 25 mm above the road. Its effective modulus of 95 MPa
+and 75 m/s inlet exercise large motion. These screening values and the coarse
+octree are for coupling regression only. The surface can cut a cell inside
+the gap, so the test checks geometry survival and discrete closure without
+establishing mesh-independent ground-effect loads.
+
+* Add an `fsi` mapping with `enabled: true` to use the 3D solver with
+  `solve`. Presets without this block retain the Gate 0 section solve.
+  Maps and reports use the 3D wing, rigid by default. The wing uses +z up,
+  independent of the section axes. `fsi.level` sets octree depth in a
+  1.76 m cube. `fsi.structure` accepts wing dimensions, element counts
+  and material parameters from `WingStructFEMSolver`. Python callers can
+  supply a triangulated `ingest.Surface` in the wing's material frame.
+* Sweep any of `ride_height_front`, `ride_height_rear`, `pitch_deg`,
+  `yaw_deg` and `speed` by repeating `--sweep` for different axes.
+  Front height sets the minimum initial gap. Height difference adds rake
+  over the wheelbase. Ground speed scales with inlet speed. Only converged
+  points seed later solves. Both commands export CSV and JSON. Reports
+  include the full sweep and the last point's KPIs, VTU, Markdown and
+  HTML, plus an offscreen screenshot when pvpython succeeds.
+* Each inexact Gauss–Seidel sweep integrates clipped pressures and shear
+  against triangle shape functions, transfers nodal loads with the
+  transpose of the displacement map and solves static equilibrium.
+  The default four sweeps cap early fluid advances at 140, 180 and 220
+  steps. Every advance is capped by `steps`. Aitken relaxation starts at
+  `fsi.relaxation` (0.85). Updated vertices are always relative to the
+  reference wing. Rebuilt leaves sample the previous fluid state.
+  Success requires both `fluid_tol` and the maximum absolute unrelaxed
+  displacement residual `displacement_tol` (m) on the evaluated geometry.
+  Short runs can return `converged: false`. The independent pad load uses
+  a 150 mm square and the 10 mm limit.
+* `coupling_overhead_pct` compares non-fluid work against the sum of timed
+  fluid calls. The T4 scorecard's `overhead_pct` compares median coupled
+  and independent rigid forward times over three pairs with identical
+  initial flow and stopping tolerance. Both exclude initial setup. All
+  geometry rebuilds and warm starts between sweeps are timed.
+
 ## Remote verification
 
 The launcher takes the runtime root understood by
@@ -131,7 +177,10 @@ AC face fluxes run on the CPU with CUDA off-wall shear and Delta-SRD.
 The JSON following `GATE1_RESULT=` supplies
 `benchmarks/scorecards/gate1_t4.json`.
 
-Gate 2 adds steady FSI, aero maps and reporting. Gate 3 adds coupled
-adjoint optimization.
-The `aeromap`, `report` and `opt` commands currently return
-`not_yet_implemented`.
+For Gate 2 pass `--gate gate2` to the launcher and use a fresh
+`fsae-gate2-t4-` session with the same timestamp convention. The job
+runs the complete tests, Gate 0 CUDA check, CUDA structural solves,
+hybrid cut-cell solves, a two-speed map and report checks. Save the JSON
+after `GATE2_RESULT=` in `benchmarks/scorecards/gate2_t4.json`.
+The launcher defaults to Gate 1 and also accepts `--gate gate0`.
+The `opt` CLI is reserved for Gate 3.

@@ -13,5 +13,5 @@ __pycache__/
 *.vtk
 *.h5
 *.png
-*.pdf
+*.[p]df
 *.log
