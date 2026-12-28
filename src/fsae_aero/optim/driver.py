@@ -169,12 +169,25 @@ class FSAEAeroStructOptimizer:
     """
 
     def __init__(
-        self, model, constraints=None, *, differentiation="off", finite_difference=False
+        self,
+        model,
+        constraints=None,
+        *,
+        differentiation="off",
+        finite_difference=False,
+        robust_weight=0.0,
+        tolerance_scales=None,
     ):
+        if robust_weight < 0 or not np.isfinite(robust_weight):
+            raise ValueError("robust_weight must be finite and nonnegative")
         self.model = model
         self.constraints = constraints
         self.adjoint = _adjoint_enabled(differentiation)
         self.finite_difference = finite_difference
+        self.robust_weight = float(robust_weight)
+        self.tolerance_scales = (
+            None if tolerance_scales is None else np.asarray(tolerance_scales, dtype=float)
+        )
 
     def minimize(
         self,
@@ -243,6 +256,34 @@ class FSAEAeroStructOptimizer:
                 values, jac, margins = responses(z)
                 if self.finite_difference:
                     jac = _differences(lambda p: responses(p)[0], z, values, box)
+                if self.robust_weight > 0.0:
+                    scales = (
+                        np.ones_like(z)
+                        if self.tolerance_scales is None
+                        else np.broadcast_to(self.tolerance_scales, z.shape)
+                    )
+
+                    def _raw_grad_norm(p):
+                        _, j_p, _ = responses(p)
+                        if j_p is None:
+                            j_p = _differences(
+                                lambda q: responses(q)[0], p, responses(p)[0], box
+                            )
+                        return np.array(
+                            [np.sqrt(np.sum((j_p[0] * scales) ** 2) + 1e-16)],
+                            dtype=float,
+                        )
+
+                    penalty_val = float(
+                        np.sqrt(np.sum((jac[0] * scales) ** 2) + 1e-16)
+                    )
+                    penalty_jac = _differences(
+                        _raw_grad_norm, z, np.array([penalty_val]), box
+                    )[0]
+                    values = values.copy()
+                    jac = jac.copy()
+                    values[0] += self.robust_weight * penalty_val
+                    jac[0] += self.robust_weight * penalty_jac
                 cached_x, cached = z.copy(), (values, jac, margins)
             return cached
 

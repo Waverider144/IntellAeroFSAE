@@ -90,6 +90,8 @@ class CoupledFSIAdjoint:
         self.iterations = 0
         self.residuals = {}
         self.evaluations = 0
+        self.last_surface_gradients: dict[str, np.ndarray] = {}
+        self.last_stiffness_gradients: dict[str, float] = {}
 
     def remaining(self) -> float | None:
         if self.deadline is not None:
@@ -168,13 +170,19 @@ class CoupledFSIAdjoint:
         q = 0.5 * ac.rho * ac.speed**2
         span = getattr(s, "span_scale", 1.0)
         grad = {}
+        surface_grads: dict[str, np.ndarray] = {}
+        stiff_grads: dict[str, float] = {}
         zero = np.zeros_like(s.vertices)
         height = zero.copy()
         height[s.reference[:, 2].argmin(), 2] = 1000
         grad["h_front_mm"] = self.param.vjp(x, height)
+        surface_grads["h_front_mm"] = height
+        stiff_grads["h_front_mm"] = 0.0
         grad["deflection_200N_mm"] = self.param.vjp(
             x, zero, [-values["deflection_200N_mm"] / stiff]
         )
+        surface_grads["deflection_200N_mm"] = zero
+        stiff_grads["deflection_200N_mm"] = -values["deflection_200N_mm"] / stiff
         for name in ("CL*A", "CD*A", "%Front", "droop_30mps_mm", "stress"):
             direct = np.zeros_like(load.force)
             centroid = np.zeros_like(direct)
@@ -228,6 +236,13 @@ class CoupledFSIAdjoint:
                 lam = trial
             else:
                 raise RuntimeError(f"adjoint did not converge for {name}")
-            grad[name] = self.param.vjp(x, bx, [bs - np.vdot(lam, s.f_s) / stiff])
+            ds = float(bs - np.vdot(lam, s.f_s) / stiff)
+            surface_grads[name] = bx.copy()
+            stiff_grads[name] = ds
+            grad[name] = self.param.vjp(x, bx, [ds])
         grad["objective"] = grad["CL*A"]
+        surface_grads["objective"] = surface_grads["CL*A"]
+        stiff_grads["objective"] = stiff_grads["CL*A"]
+        self.last_surface_gradients = surface_grads
+        self.last_stiffness_gradients = stiff_grads
         return values, grad

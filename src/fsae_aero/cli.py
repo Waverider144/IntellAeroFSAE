@@ -150,7 +150,9 @@ def execute(args):
         info = compat.linkage()
         return dict(compat=info, budget=manager.policy)
     path = args.case or (
-        "presets/fsae_fsi_opt.yaml" if command == "opt" else "presets/fsae_screen.yaml"
+        "presets/fsae_fsi_opt.yaml"
+        if command in ("opt", "tolerance")
+        else "presets/fsae_screen.yaml"
     )
     cfg = case_config(path, args.diff)
     mesh = cfg["mesh"]
@@ -193,6 +195,26 @@ def execute(args):
             raise RuntimeError("Cannot determine physical GPU capacity")
         actual_plan["downgraded"] |= plan["downgraded"]
         result["budget"] = plan = actual_plan
+    if command == "tolerance":
+        from .workflows.tolerance import run_tolerance_analysis
+
+        if "optimization" not in cfg:
+            raise ValueError("tolerance requires an optimization/fsi preset")
+        positive(args.perf_budget_pct, "perf_budget_pct")
+        if args.verify_top_k < 0:
+            raise ValueError("verify_top_k must be nonnegative")
+        result.update(
+            run_tolerance_analysis(
+                cfg,
+                plan,
+                args.backend,
+                perf_budget_pct=args.perf_budget_pct,
+                verify_top_k=args.verify_top_k,
+                output=args.output,
+                max_wall_sec=args.max_wall_sec,
+            )
+        )
+        return result
     if command == "opt":
         from .workflows.optimization import optimize
 
@@ -242,7 +264,8 @@ def main(argv=None):
     start = time.perf_counter()
     parser = Parser(prog="fsae-aero")
     parser.add_argument(
-        "command", choices="doctor check prep solve aeromap opt report".split()
+        "command",
+        choices="doctor check prep solve aeromap opt report tolerance".split(),
     )
     parser.add_argument("case", nargs="?")
     parser.add_argument("--json", action="store_true")
@@ -256,6 +279,8 @@ def main(argv=None):
     parser.add_argument("--auto-downgrade", action="store_true")
     parser.add_argument("--sweep", action="append", default=[], metavar="AXIS=v1,v2")
     parser.add_argument("--output", "--output-dir", type=Path)
+    parser.add_argument("--perf-budget-pct", type=float, default=1.0)
+    parser.add_argument("--verify-top-k", type=int, default=2)
     data = {}
     errors = []
     try:
