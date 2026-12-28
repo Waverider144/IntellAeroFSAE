@@ -1,18 +1,28 @@
 """Reverse the builder at fixed root, cut topology, donors and wet set."""
 
+from __future__ import annotations
+
+from typing import Any
 import numpy as np
 from .cutcell_builder import _facets, _locate, _moments, _sum
 from ..physics.kernels import evaluate
 
 
-def _project(n, b):
+def _project(n: np.ndarray, b: np.ndarray) -> np.ndarray:
     return b - n * np.sum(n * b, axis=1, keepdims=True)
 
 
 class CutCellVJP:
     """Replay clipping once per linearization. Inputs follow the Surface order."""
 
-    def __init__(self, surface, mesh, *, cuda=False, precision="f64"):
+    def __init__(
+        self,
+        surface: Any,
+        mesh: Any,
+        *,
+        cuda: bool = False,
+        precision: str = "f64",
+    ) -> None:
         self.opts = dict(cuda=cuda, precision=precision)
         self.m = m = mesh
         self.h = h = min(m.dx)
@@ -64,15 +74,15 @@ class CutCellVJP:
     def __call__(
         self,
         *,
-        alpha=0.0,
-        beta=0.0,
-        A_wall=0.0,
-        n_wall=0.0,
-        facet_area=0.0,
-        facet_normal=0.0,
-        facet_center=0.0,
-        x_c=0.0,
-    ):
+        alpha: float | np.ndarray = 0.0,
+        beta: float | np.ndarray = 0.0,
+        A_wall: float | np.ndarray = 0.0,
+        n_wall: float | np.ndarray = 0.0,
+        facet_area: float | np.ndarray = 0.0,
+        facet_normal: float | np.ndarray = 0.0,
+        facet_center: float | np.ndarray = 0.0,
+        x_c: float | np.ndarray = 0.0,
+    ) -> np.ndarray:
         m, h, cut, idx = self.m, self.h, self.cut, self.idx
         # Closure vector and common coarse/fine area.
         mag = m.A_wall / m.dx**2

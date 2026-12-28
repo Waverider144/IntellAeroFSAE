@@ -50,11 +50,17 @@ def build_job(runtime, root=Path.cwd(), *, gate="gate1"):
             ):
                 dest.writestr(name, source.read(name))
     payload = stream.getvalue()
-    return f"""import base64,hashlib,io,os,subprocess,sys,tempfile,zipfile
+    return f"""import base64,hashlib,io,os,pathlib,subprocess,sys,tempfile,zipfile
 payload=base64.b64decode({base64.b64encode(payload)!r})
 assert hashlib.sha256(payload).hexdigest()=={hashlib.sha256(payload).hexdigest()!r}
 with tempfile.TemporaryDirectory() as tmp:
-    zipfile.ZipFile(io.BytesIO(payload)).extractall(tmp)
+    root=pathlib.Path(tmp).resolve()
+    with zipfile.ZipFile(io.BytesIO(payload)) as zf:
+        for info in zf.infolist():
+            target=(root/info.filename).resolve()
+            if not target.is_relative_to(root):
+                raise RuntimeError(f'Unsafe archive member: {{info.filename}}')
+        zf.extractall(root)
     env=dict(os.environ, PYTHONPATH=tmp+'/app/src:'+tmp+'/python', IR_BUILD=tmp+'/build-ci',
              OMP_NUM_THREADS='2', OPENBLAS_NUM_THREADS='1', PYTHONDONTWRITEBYTECODE='1',PYTEST_DISABLE_PLUGIN_AUTOLOAD='1')
     with subprocess.Popen([sys.executable,'-u','-m','fsae_aero.colab.verify','--gate',{gate!r}],cwd=tmp,env=env,

@@ -140,10 +140,20 @@ def _ac_faces(faces, metrics, state, c, nu, dissipation, fourth=False):
     if (
         state.ndim != 2
         or state.shape[1] != 4
-        or faces.shape != (len(faces), 3)
+        or faces.ndim != 2
+        or faces.shape[1] != 3
         or metrics.shape != faces.shape
+        or not (c > 0.0 and nu >= 0.0 and dissipation >= 0.0)
     ):
         raise ValueError("invalid AC arrays")
+    if len(faces):
+        if (
+            np.any(faces[:, :2] < 0)
+            or np.any(faces[:, :2] >= len(state))
+            or np.any((np.abs(faces[:, 2]) < 1) | (np.abs(faces[:, 2]) > 3))
+            or np.any(metrics[:, 1] <= 0)
+        ):
+            raise ValueError("invalid AC face indices, axis, or spacing")
     rhs = np.zeros_like(state)
     fn = extension().fsae_ac_faces
     fn.argtypes = [ct.c_int] + [ct.c_double] * 3 + [ct.c_void_p] * 5

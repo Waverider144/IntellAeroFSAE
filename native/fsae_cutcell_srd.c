@@ -7,6 +7,8 @@
                                 const double *weights, const T *x, T *out) {   \
     if (n < 0 || width < 1 || nnz < n || !graph || !weights || !x || !out)     \
       return -1;                                                               \
+    if (!n)                                                                    \
+      return 0;                                                                \
     T *q = malloc(sizeof(T) * n * width);                                      \
     if (!q)                                                                    \
       return -2;                                                               \
@@ -34,6 +36,9 @@ CPU_SRD(float, _f32, gather32)
 void fsae_ac_faces(int nf, double c, double nu, double dissipation,
                    const int *faces, const double *metrics, const double *state,
                    double *rhs, double *filter) {
+  if (nf <= 0 || !(c > 0.0) || !(nu >= 0.0) || !(dissipation >= 0.0) ||
+      !faces || !metrics || !state || !rhs)
+    return;
   // Fourth-difference dissipation via a graph Laplacian. The diagonal
   // uses six full faces; missing neighbors have zero normal derivative.
   if (filter) {
@@ -51,6 +56,8 @@ void fsae_ac_faces(int nf, double c, double nu, double dissipation,
     int l = faces[0] * 4, r = faces[1] * 4, k = abs(faces[2]);
     double s = faces[2] > 0 ? 1 : -1, area = metrics[0], d = metrics[1],
            lm = metrics[2];
+    if (k < 1 || k > 3 || !(d > 0.0))
+      continue;
     const double *a = state + l, *b = state + r;
     double un =
         .5 * (s * (a[k] + b[k]) - dissipation * (jump[r] - jump[l]) / c);

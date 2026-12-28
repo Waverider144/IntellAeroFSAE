@@ -5,8 +5,11 @@ scales the laminate stiffness and stress tensor, with fixed relative region
 densities. The rear axle contribution is a fixed positive downforce area.
 """
 
+from __future__ import annotations
+
 from time import perf_counter
 import sys
+from typing import Any
 import numpy as np
 
 from .. import compat
@@ -70,7 +73,14 @@ def stress_partials(wing, u, stiffness):
 class CoupledFSIAdjoint:
     """Callable optimizer model for a CoupledFSISolver and composite map."""
 
-    def __init__(self, solver, param, *, rear_area=0.0, max_wall_sec=None):
+    def __init__(
+        self,
+        solver: Any,
+        param: Any,
+        *,
+        rear_area: float = 0.0,
+        max_wall_sec: float | None = None,
+    ) -> None:
         self.solver, self.param = solver, param
         self.density = solver.wing.rho_elem.copy()
         self.rear_area = rear_area
@@ -81,14 +91,14 @@ class CoupledFSIAdjoint:
         self.residuals = {}
         self.evaluations = 0
 
-    def remaining(self):
+    def remaining(self) -> float | None:
         if self.deadline is not None:
             t = self.deadline - perf_counter()
             if t <= 0:
                 raise BudgetExceededError("optimization exceeded --max-wall-sec")
             return t
 
-    def forward(self, x):
+    def forward(self, x: np.ndarray) -> dict[str, float]:
         self.remaining()
         s = self.solver
         s.reference = self.param.eval_surface(x)
@@ -118,16 +128,18 @@ class CoupledFSIAdjoint:
             "stress": r["fsi"]["sigma_max"],
         }
 
-    def grad_enabled(self):
+    def grad_enabled(self) -> bool:
         torch = sys.modules.get("torch")
         return self.enabled and (torch is None or torch.is_grad_enabled())
 
-    def __call__(self, x, *, compute_grad=True):
+    def __call__(
+        self, x: np.ndarray, *, compute_grad: bool = True
+    ) -> dict[str, Any] | tuple[dict[str, float], dict[str, np.ndarray]]:
         if not compute_grad or not self.grad_enabled():
             return self.forward(x)
         return self._differentiate(x)
 
-    def as_torch_module(self):
+    def as_torch_module(self) -> Any:
         # The upstream autograd.Function runs forward inside no_grad, after
         # checking requires_grad and the caller's grad mode. Its CUDA backward
         # seed is transferred through DeviceTensorView (kDLCUDA).

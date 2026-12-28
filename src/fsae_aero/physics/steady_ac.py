@@ -1,6 +1,9 @@
 """Sparse Newton and transposed Newton operators for the moving-ground wing."""
 
+from __future__ import annotations
+
 from time import perf_counter
+from typing import Any
 import numpy as np
 from scipy import sparse
 from scipy.spatial import cKDTree
@@ -16,7 +19,9 @@ def mv(matrix, v):
     return np.einsum("nij,nj->ni", matrix, v)
 
 
-def wall_partials(ac, velocity, n, d):
+def wall_partials(
+    ac: Any, velocity: np.ndarray, n: np.ndarray, d: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Implicit derivative of Re = u+ y+, including tangential projection."""
     nu = ac.mu / ac.rho
     shear = kernels.offwall_wall_model(
@@ -60,7 +65,7 @@ class Linearization:
     pullback. The graph and discrete donor choices are locally constant.
     """
 
-    def __init__(self, ac):
+    def __init__(self, ac: Any) -> None:
         if (
             not ac.cfg.get("farfield")
             or ac.boxes
@@ -161,10 +166,12 @@ class Linearization:
         self.J = sparse.kron(self.P, sparse.eye(4), format="csc") @ J
         self.lu = sparse.linalg.splu(self.J.tocsc())
 
-    def transpose(self, rhs):
+    def transpose(self, rhs: np.ndarray) -> np.ndarray:
         return self.P.T @ self.lu.solve(rhs.ravel(), trans="T").reshape(-1, 4)
 
-    def geometry(self, psi, force_bar, center_bar):
+    def geometry(
+        self, psi: np.ndarray, force_bar: np.ndarray, center_bar: np.ndarray
+    ) -> dict[str, np.ndarray]:
         """Pull back integrated imbalance and the individual facet forces."""
         ac = self.ac
         m = ac.mesh
@@ -200,7 +207,7 @@ class Linearization:
             facet_center=center_bar,
         )
 
-    def load_state(self, force_bar):
+    def load_state(self, force_bar: np.ndarray) -> np.ndarray:
         ac = self.ac
         m = ac.mesh
         b = np.zeros_like(ac.state)
@@ -210,7 +217,7 @@ class Linearization:
         return b
 
 
-def steady_solve(ac, max_wall_sec):
+def steady_solve(ac: Any, max_wall_sec: float | None) -> dict[str, Any]:
     start = perf_counter()
     for step in range(1, ac.cfg["steps"] + 1):
         if max_wall_sec is not None and perf_counter() - start > max_wall_sec:

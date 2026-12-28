@@ -1,8 +1,11 @@
 """Read triangle soups in SI units, preserving component names and open edges."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from pathlib import Path
 import re
+from typing import Iterable
 import numpy as np
 
 COMPONENTS = ("front_wing", "rear_wing", "undertray", "body", "wheels", "radiator")
@@ -14,7 +17,7 @@ class Surface:
     tags: np.ndarray
 
 
-def _tag(name, default="body"):
+def _tag(name: str, default: str = "body") -> str:
     key = re.sub("[^a-z]", "", name.lower())
     for tag in COMPONENTS:
         if tag.replace("_", "").rstrip("s") in key:
@@ -22,19 +25,20 @@ def _tag(name, default="body"):
     return default
 
 
-def _read(path):
+def _read(path: Path) -> tuple[np.ndarray | list, str | list[str]]:
     data = path.read_bytes()
     default = _tag(path.stem)
     obj = path.suffix.lower() == ".obj"
     if not obj:
         if path.suffix.lower() != ".stl":
             raise ValueError("expected STL or OBJ")
-        count = int.from_bytes(data[80:84], "little")
-        if count and len(data) >= 84 + 50 * count:
-            dtype = np.dtype(
-                [("normal", "<3f4"), ("xyz", "<f4", (3, 3)), ("attr", "<u2")]
-            )
-            return np.frombuffer(data, dtype, count, 84)["xyz"], default
+        if len(data) >= 84:
+            count = int.from_bytes(data[80:84], "little")
+            if 0 < count <= 50_000_000 and len(data) >= 84 + 50 * count:
+                dtype = np.dtype(
+                    [("normal", "<3f4"), ("xyz", "<f4", (3, 3)), ("attr", "<u2")]
+                )
+                return np.frombuffer(data, dtype, count, 84)["xyz"], default
     vertices, faces, tags = [], [], []
     tag = default
     for line in data.decode(errors="replace").splitlines():
@@ -52,7 +56,12 @@ def _read(path):
                 vertices = []
         elif obj and key == "f":
             ids = [int(x.split("/")[0]) for x in words[1:]]
-            polygon = [vertices[i - 1 if i > 0 else i] for i in ids]
+            n_verts = len(vertices)
+            polygon = []
+            for idx in ids:
+                if idx == 0 or idx > n_verts or idx < -n_verts:
+                    raise ValueError("invalid OBJ vertex index")
+                polygon.append(vertices[idx - 1 if idx > 0 else idx])
             for j in range(2, len(polygon)):
                 faces.append([polygon[0], polygon[j - 1], polygon[j]])
                 tags.append(tag)
@@ -89,7 +98,13 @@ def _orient(ids, triangles):
         triangles[shell] = t[:, ::-1] if (a * np.cross(b, c)).sum() < 0 else t
 
 
-def from_triangles(triangles, tags="body", *, units="m", ride_height=None):
+def from_triangles(
+    triangles: np.ndarray,
+    tags: str | np.ndarray = "body",
+    *,
+    units: str = "m",
+    ride_height: float | None = None,
+) -> Surface:
     t = np.asarray(triangles, float).reshape(-1, 3, 3)
     labels = np.broadcast_to(tags, (len(t),))
     valid = np.isfinite(t).all((1, 2))
@@ -113,7 +128,13 @@ def from_triangles(triangles, tags="body", *, units="m", ride_height=None):
     return Surface(t, labels[keep])
 
 
-def load(path, *, units="auto", ride_height=0.0, component=None):
+def load(
+    path: str | Path | Iterable[str | Path],
+    *,
+    units: str = "auto",
+    ride_height: float | None = 0.0,
+    component: str | None = None,
+) -> Surface:
     """Load one or more files in a common frame. None preserves the CAD datum."""
     parts = [
         _read(Path(p)) for p in ([path] if isinstance(path, (str, Path)) else path)

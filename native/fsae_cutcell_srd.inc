@@ -79,8 +79,14 @@ DEFINE_CUT(float, 32)
     (void)rho;                                                                 \
     (void)mu;                                                                  \
     if (edge) {                                                                \
+      double denom = (double)x[0];                                             \
+      if (!(fabs(denom) > 1e-30)) {                                            \
+        for (int m = 0; m < 9; m++)                                            \
+          out[m] = 0;                                                          \
+        return;                                                                \
+      }                                                                        \
       double t = x[3],                                                         \
-             p = -((double)x[1] * x[5] + (double)x[2] * x[6]) / x[0];          \
+             p = -((double)x[1] * x[5] + (double)x[2] * x[6]) / denom;         \
       out[0] = (1 - t) * p;                                                    \
       out[3] = t * p;                                                          \
       out[1] = (1 - t) * x[5];                                                 \
