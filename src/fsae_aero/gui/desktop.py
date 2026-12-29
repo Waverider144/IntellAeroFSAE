@@ -18,7 +18,29 @@ from .server import create_server
 WINDOW_TITLE = "IntellAero-FSAE Studio"
 
 
-def _find_chromium_binary() -> str | None:
+def _find_chromium_binary(platform_name: str | None = None) -> str | None:
+    plat = platform_name or sys.platform
+    if plat == "win32":
+        for name in ("msedge", "msedge.exe", "chrome", "chrome.exe", "brave", "brave.exe"):
+            found = shutil.which(name)
+            if found:
+                return found
+        win_candidates = [
+            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+            / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+            / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+            / "Google" / "Chrome" / "Application" / "chrome.exe",
+            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+            / "Google" / "Chrome" / "Application" / "chrome.exe",
+            Path(os.environ.get("LocalAppData", ""))
+            / "Google" / "Chrome" / "Application" / "chrome.exe",
+        ]
+        for cand in win_candidates:
+            if str(cand) and cand.is_file():
+                return str(cand)
+        return None
     for name in (
         "google-chrome",
         "chromium",
@@ -166,15 +188,32 @@ def install_desktop_shortcut(
     target_dir: Path | str | None = None,
     *,
     workdir: Path | str | None = None,
+    platform_name: str | None = None,
 ) -> Path:
-    """Write a Linux .desktop entry launching IntellAero-FSAE Studio directly."""
+    """Write a native OS shortcut launching IntellAero-FSAE Studio directly."""
+    plat = platform_name or sys.platform
+    cwd = Path(workdir) if workdir is not None else Path.cwd()
+    if plat == "win32":
+        dest_dir = Path(target_dir) if target_dir is not None else Path.home() / "Desktop"
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        bat_file = dest_dir / "IntellAero-FSAE-Studio.bat"
+        bat_content = "\r\n".join(
+            [
+                "@echo off",
+                f'cd /d "{cwd}"',
+                f'"{sys.executable}" -m fsae_aero.cli desktop --window auto %*',
+                "",
+            ]
+        )
+        bat_file.write_text(bat_content, encoding="utf-8")
+        return bat_file
+
     dest_dir = (
         Path(target_dir)
         if target_dir is not None
         else Path.home() / ".local" / "share" / "applications"
     )
     dest_dir.mkdir(parents=True, exist_ok=True)
-    cwd = Path(workdir) if workdir is not None else Path.cwd()
     desktop_file = dest_dir / "intellaero-fsae-studio.desktop"
     content = "\n".join(
         [

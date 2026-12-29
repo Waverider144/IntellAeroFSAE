@@ -4,6 +4,7 @@ import ctypes as ct
 from functools import lru_cache
 import os
 from pathlib import Path
+import sys
 
 try:
     import intellfoam
@@ -68,11 +69,43 @@ def __getattr__(name):
     raise AttributeError(name)
 
 
+def _default_extension_candidates(platform_name: str | None = None) -> list[Path]:
+    """Return platform-ordered candidate paths for the fsae_ext shared library."""
+    plat = platform_name or sys.platform
+    if plat == "win32":
+        return [
+            Path("build-ci/Release/fsae_ext.dll"),
+            Path("build-ci/fsae_ext.dll"),
+            Path("build/Release/fsae_ext.dll"),
+            Path("build/fsae_ext.dll"),
+            Path("fsae_ext.dll"),
+        ]
+    if plat == "darwin":
+        return [
+            Path("build-ci/libfsae_ext.dylib"),
+            Path("build/libfsae_ext.dylib"),
+            Path("libfsae_ext.dylib"),
+        ]
+    return [
+        Path("build-ci/libfsae_ext.so"),
+        Path("build/libfsae_ext.so"),
+        Path("libfsae_ext.so"),
+    ]
+
+
 @lru_cache
 def extension():
-    path = os.environ.get("FSAE_EXT", "build-ci/libfsae_ext.so")
+    env_path = os.environ.get("FSAE_EXT")
+    if env_path:
+        target = Path(env_path).resolve()
+    else:
+        candidates = _default_extension_candidates()
+        found = next((p.resolve() for p in candidates if p.is_file()), None)
+        target = found if found is not None else candidates[0].resolve()
     try:
-        return ct.CDLL(str(Path(path).resolve()))
+        if sys.platform == "win32" and hasattr(os, "add_dll_directory") and target.parent.is_dir():
+            os.add_dll_directory(str(target.parent))
+        return ct.CDLL(str(target))
     except OSError as exc:
         raise RuntimeError(
             f"Build fsae_ext or set FSAE_EXT to the shared library. {exc}"

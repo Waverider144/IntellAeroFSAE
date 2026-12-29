@@ -1,7 +1,9 @@
 """Conservative preflight for the extruded Gate 0 section."""
 
+import ctypes
 import math
 import os
+import sys
 from . import compat
 
 BASE_CELLS = 48 * 20
@@ -24,7 +26,33 @@ def positive(value, name, integer=False):
     return value
 
 
+def _windows_available_memory_bytes() -> int:
+    """Query available physical memory in bytes via GlobalMemoryStatusEx on Windows."""
+
+    class _MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [
+            ("dwLength", ctypes.c_uint32),
+            ("dwMemoryLoad", ctypes.c_uint32),
+            ("ullTotalPhys", ctypes.c_uint64),
+            ("ullAvailPhys", ctypes.c_uint64),
+            ("ullTotalPageFile", ctypes.c_uint64),
+            ("ullAvailPageFile", ctypes.c_uint64),
+            ("ullTotalVirtual", ctypes.c_uint64),
+            ("ullAvailVirtual", ctypes.c_uint64),
+            ("sullAvailExtendedVirtual", ctypes.c_uint64),
+        ]
+
+    stat = _MEMORYSTATUSEX()
+    stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+    kernel32 = getattr(getattr(ctypes, "windll", None), "kernel32", None)
+    if kernel32 is not None and kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+        return int(stat.ullAvailPhys)
+    return 4 * (1024**3)
+
+
 def host_memory():
+    if sys.platform == "win32" or not hasattr(os, "sysconf"):
+        return _windows_available_memory_bytes() / 2**20
     available = os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
     try:
         with (
