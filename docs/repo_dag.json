@@ -2,10 +2,10 @@
   "schema_version": "intellaero-fsae.repo-dag/1",
   "meta": {
     "project": "IntellAero-FSAE",
-    "python_module_count": 86,
-    "internal_edge_count": 254,
+    "python_module_count": 87,
+    "internal_edge_count": 265,
     "cycle_count": 2,
-    "test_file_count": 40,
+    "test_file_count": 41,
     "hard_invariants": [
       "Approach 2A boundary: ONLY src/fsae_aero/compat.py may import intellfoam (enforced by tests/test_repo_hygiene_2a.py).",
       "Zero-overhead AD switch: --diff off bypasses adjoint allocations and solves completely.",
@@ -109,6 +109,7 @@
       "fsae_aero.workflows.cad_optimize",
       "fsae_aero.workflows.dynamic_sim",
       "fsae_aero.workflows.fastback",
+      "fsae_aero.workflows.highlift_wing_opt",
       "fsae_aero.workflows.hybrid_solver",
       "fsae_aero.workflows.optimization",
       "fsae_aero.workflows.pipeline",
@@ -952,6 +953,50 @@
       "to": "fsae_aero.geometry.ingest"
     },
     {
+      "from": "fsae_aero.workflows.highlift_wing_opt",
+      "to": "fsae_aero.geometry"
+    },
+    {
+      "from": "fsae_aero.workflows.highlift_wing_opt",
+      "to": "fsae_aero.geometry.hex_bl_gen"
+    },
+    {
+      "from": "fsae_aero.workflows.highlift_wing_opt",
+      "to": "fsae_aero.geometry.ingest"
+    },
+    {
+      "from": "fsae_aero.workflows.highlift_wing_opt",
+      "to": "fsae_aero.geometry.sdf_field"
+    },
+    {
+      "from": "fsae_aero.workflows.highlift_wing_opt",
+      "to": "fsae_aero.optim"
+    },
+    {
+      "from": "fsae_aero.workflows.highlift_wing_opt",
+      "to": "fsae_aero.overset"
+    },
+    {
+      "from": "fsae_aero.workflows.highlift_wing_opt",
+      "to": "fsae_aero.physics"
+    },
+    {
+      "from": "fsae_aero.workflows.highlift_wing_opt",
+      "to": "fsae_aero.physics.ibm_ac_solver"
+    },
+    {
+      "from": "fsae_aero.workflows.highlift_wing_opt",
+      "to": "fsae_aero.physics.kernels"
+    },
+    {
+      "from": "fsae_aero.workflows.highlift_wing_opt",
+      "to": "fsae_aero.workflows.fastback"
+    },
+    {
+      "from": "fsae_aero.workflows.highlift_wing_opt",
+      "to": "fsae_aero.workflows.optimization"
+    },
+    {
       "from": "fsae_aero.workflows.hybrid_solver",
       "to": "fsae_aero.geometry"
     },
@@ -1175,6 +1220,7 @@
         "tests/test_gate1_cutcell_srd.py",
         "tests/test_gate3_fsi_adjoint_opt.py",
         "tests/test_gate3_optim_units.py",
+        "tests/test_highlift_overset_camber.py",
         "tests/test_hybrid_e2e.py",
         "tests/test_pipeline_gui_showcase.py",
         "tests/test_postprocessing_suite.py",
@@ -1288,6 +1334,7 @@
         "tests/test_gate0_foundation.py",
         "tests/test_gate2_fsi_aeromap.py",
         "tests/test_gate3_fsi_adjoint_opt.py",
+        "tests/test_highlift_overset_camber.py",
         "tests/test_hybrid_e2e.py",
         "tests/test_pipeline_gui_showcase.py",
         "tests/test_postprocessing_suite.py",
@@ -1428,6 +1475,7 @@
         "fsae_aero.physics.coupled_fsi",
         "fsae_aero.physics.ibm_ac_solver",
         "fsae_aero.workflows.fastback",
+        "fsae_aero.workflows.highlift_wing_opt",
         "fsae_aero.workflows.hybrid_solver",
         "fsae_aero.workflows.optimization",
         "fsae_aero.workflows.pipeline",
@@ -1619,6 +1667,7 @@
         "fsae_aero.workflows.report"
       ],
       "imported_by": [
+        "fsae_aero.workflows.highlift_wing_opt",
         "fsae_aero.workflows.hybrid_solver",
         "fsae_aero.workflows.pipeline"
       ],
@@ -1655,6 +1704,7 @@
         "fsae_aero.physics.ibm_ac_solver",
         "fsae_aero.workflows.cad_optimize",
         "fsae_aero.workflows.fastback",
+        "fsae_aero.workflows.highlift_wing_opt",
         "fsae_aero.workflows.hybrid_solver",
         "fsae_aero.workflows.optimization",
         "fsae_aero.workflows.pipeline",
@@ -1696,6 +1746,7 @@
         "fsae_aero.overset.coupled_solver",
         "fsae_aero.parallel.distributed_solver",
         "fsae_aero.physics.ibm_ac_solver",
+        "fsae_aero.workflows.highlift_wing_opt",
         "fsae_aero.workflows.hybrid_solver",
         "fsae_aero.workflows.pipeline"
       ],
@@ -2059,6 +2110,7 @@
       ],
       "imported_by": [
         "fsae_aero.workflows.cad_optimize",
+        "fsae_aero.workflows.highlift_wing_opt",
         "fsae_aero.workflows.optimization"
       ],
       "related_tests": [
@@ -2173,6 +2225,7 @@
         "fsae_aero.overset.interpolation"
       ],
       "imported_by": [
+        "fsae_aero.workflows.highlift_wing_opt",
         "fsae_aero.workflows.hybrid_solver"
       ],
       "related_tests": [
@@ -2212,7 +2265,7 @@
       "id": "fsae_aero.overset.coupled_solver",
       "path": "src/fsae_aero/overset/coupled_solver.py",
       "layer": "L3_parallel_overset",
-      "lines": 613,
+      "lines": 629,
       "docstring": "Multi-zone coupled AC solver & differentiable adjoint with exact dW/dx_r.",
       "classes": [
         "OversetCoupledACSolver"
@@ -2463,6 +2516,7 @@
         "fsae_aero.colab.verify",
         "fsae_aero.overset.coupled_solver",
         "fsae_aero.parallel.distributed_solver",
+        "fsae_aero.workflows.highlift_wing_opt",
         "fsae_aero.workflows.hybrid_solver"
       ],
       "related_tests": [
@@ -2608,6 +2662,7 @@
         "fsae_aero.cli",
         "fsae_aero.parallel.distributed_solver",
         "fsae_aero.physics.ibm_adjoint",
+        "fsae_aero.workflows.highlift_wing_opt",
         "fsae_aero.workflows.hybrid_solver",
         "fsae_aero.workflows.pipeline"
       ],
@@ -2678,6 +2733,7 @@
         "fsae_aero.physics.cutcell_ac_solver",
         "fsae_aero.physics.ibm_ac_solver",
         "fsae_aero.physics.steady_ac",
+        "fsae_aero.workflows.highlift_wing_opt",
         "fsae_aero.workflows.hybrid_solver"
       ],
       "related_tests": [
@@ -3158,6 +3214,7 @@
       "imported_by": [
         "fsae_aero.colab.verify",
         "fsae_aero.physics.coupled_fsi",
+        "fsae_aero.workflows.highlift_wing_opt",
         "fsae_aero.workflows.optimization",
         "fsae_aero.workflows.showcase"
       ],
@@ -3166,6 +3223,38 @@
         "tests/test_cad_component_adjoint.py",
         "tests/test_dynamic_fsae.py",
         "tests/test_gate1_cutcell_srd.py"
+      ]
+    },
+    {
+      "id": "fsae_aero.workflows.highlift_wing_opt",
+      "path": "src/fsae_aero/workflows/highlift_wing_opt.py",
+      "layer": "L5_workflows",
+      "lines": 343,
+      "docstring": "Unified-envelope Katz Fig. 4-50 multi-element high-lift 2D wing optimization & Strand Hex-BL Overset verification.",
+      "classes": [
+        "UnifiedWingSetup"
+      ],
+      "public_functions": [
+        "build_unified_envelope_wing",
+        "solve_multi_zone_overset_bl",
+        "run_highlift_2d_overset_opt"
+      ],
+      "imports_internal": [
+        "fsae_aero.geometry",
+        "fsae_aero.geometry.hex_bl_gen",
+        "fsae_aero.geometry.ingest",
+        "fsae_aero.geometry.sdf_field",
+        "fsae_aero.optim",
+        "fsae_aero.overset",
+        "fsae_aero.physics",
+        "fsae_aero.physics.ibm_ac_solver",
+        "fsae_aero.physics.kernels",
+        "fsae_aero.workflows.fastback",
+        "fsae_aero.workflows.optimization"
+      ],
+      "imported_by": [],
+      "related_tests": [
+        "tests/test_highlift_overset_camber.py"
       ]
     },
     {
@@ -3229,6 +3318,7 @@
       ],
       "imported_by": [
         "fsae_aero.cli",
+        "fsae_aero.workflows.highlift_wing_opt",
         "fsae_aero.workflows.pipeline",
         "fsae_aero.workflows.showcase",
         "fsae_aero.workflows.tolerance"
@@ -3545,7 +3635,7 @@
     },
     {
       "path": "src/fsae_aero/overset/coupled_solver.py",
-      "lines": 613
+      "lines": 629
     }
   ],
   "tests": [
@@ -3567,6 +3657,7 @@
     "tests/test_gate3_fsi_adjoint_opt.py",
     "tests/test_gate3_optim_units.py",
     "tests/test_hex_bl_strand.py",
+    "tests/test_highlift_overset_camber.py",
     "tests/test_hybrid_e2e.py",
     "tests/test_ibm_wm_adjoint.py",
     "tests/test_mpi_m1_partition_comm.py",

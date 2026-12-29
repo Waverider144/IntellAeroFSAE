@@ -28,6 +28,7 @@ class OversetCoupledACSolver:
         solid_sdfs: list[SignedDistanceField] | None = None,
         double_fringe: bool = True,
         flux_correction: bool = True,
+        local_timestep: bool = False,
         backend: str = "native_cpu",
     ) -> None:
         if backend not in ("native_cpu", "cpu", "cuda"):
@@ -66,10 +67,25 @@ class OversetCoupledACSolver:
         self.faces_packed: list[np.ndarray] = []
         self.scales: list[np.ndarray] = []
         self.fringe_normals: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+        cfl_num = float(cfg.get("cfl", 0.55))
         for zi, z in enumerate(zones):
-            fi, fj, dir_axis, _ = z.faces
+            fi, fj, dir_axis, f_area = z.faces
             self.faces_packed.append(np.column_stack([fi, fj, dir_axis]).astype(np.int32))
-            self.scales.append(self.dt / np.maximum(z.volumes, 1e-30))
+            if local_timestep:
+                # Per-cell pseudo-time stepping stabilizes anisotropic thin boundary layers & skewed TE prisms
+                area_sum = (
+                    np.bincount(fi, weights=f_area, minlength=z.n_cells).astype(float)
+                    + np.bincount(fj, weights=f_area, minlength=z.n_cells).astype(float)
+                )
+                if z.wall_faces is not None and len(z.wall_faces["cell"]):
+                    np.add.at(area_sum, z.wall_faces["cell"], z.wall_faces["area"])
+                dt_cell = cfl_num * np.maximum(z.volumes, 1e-30) / np.maximum(
+                    (self.c + self.speed) * area_sum, 1e-30
+                )
+                dt_cap = cfl_num * np.asarray(z.dx, dtype=float) / max(self.c + self.speed, 1e-12)
+                self.scales.append(np.minimum(dt_cell, dt_cap) / np.maximum(z.volumes, 1e-30))
+            else:
+                self.scales.append(self.dt / np.maximum(z.volumes, 1e-30))
             # Collect active<->receptor interface normals & areas for mass-flux correction
             act = self.assembly.iblank[zi] == ACTIVE
             rec = self.assembly.iblank[zi] == RECEPTOR
