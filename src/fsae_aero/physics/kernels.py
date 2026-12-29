@@ -178,3 +178,71 @@ def fsae_cutcell_geom_vjp(surface, mesh, *, cuda=False, precision="f64", **seeds
     from ..geometry.sensitivity import CutCellVJP
 
     return CutCellVJP(surface, mesh, cuda=cuda, precision=precision)(**seeds)
+
+
+def offwall_wall_model_cuda_dev(
+    d_rows, d_out, rho, mu, *, law="spalding", dp_ds=False, stream=0
+):
+    """Launch offwall64_kernel directly on CuPy device arrays with zero cudaMalloc/H2D."""
+    n = int(len(d_rows))
+    if not n:
+        return
+    lib = extension()
+    if not lib.fsae_cuda_enabled():
+        raise RuntimeError("Rebuild fsae_ext with FSAE_CUDA=ON")
+    fn = lib.fsae_offwall_wall_model_cuda_dev
+    fn.argtypes = [
+        ct.c_int,
+        ct.c_int,
+        ct.c_double,
+        ct.c_double,
+        ct.c_void_p,
+        ct.c_void_p,
+        ct.c_void_p,
+    ]
+    fn.restype = ct.c_int
+    mode = {"spalding": 0, "reichardt": 1}[law] + (2 if dp_ds else 0)
+    rc = fn(n, mode, float(rho), float(mu), int(d_rows.data.ptr), int(d_out.data.ptr), int(stream))
+    if rc:
+        raise RuntimeError(f"fsae_offwall_wall_model_cuda_dev failed with code {rc}")
+
+
+def ac_faces_cuda_dev(
+    d_faces, d_metrics, d_state, d_rhs, c, nu, dissipation, d_filter=None, *, stream=0
+):
+    """Launch fsae_ac_faces_cuda_dev directly on CuPy device arrays with zero H2D/D2H."""
+    nf = int(len(d_faces))
+    if not nf:
+        return
+    lib = extension()
+    if not lib.fsae_cuda_enabled():
+        raise RuntimeError("Rebuild fsae_ext with FSAE_CUDA=ON")
+    fn = lib.fsae_ac_faces_cuda_dev
+    fn.argtypes = [
+        ct.c_int,
+        ct.c_double,
+        ct.c_double,
+        ct.c_double,
+        ct.c_void_p,
+        ct.c_void_p,
+        ct.c_void_p,
+        ct.c_void_p,
+        ct.c_void_p,
+        ct.c_void_p,
+    ]
+    fn.restype = ct.c_int
+    flt_ptr = int(d_filter.data.ptr) if d_filter is not None else 0
+    rc = fn(
+        nf,
+        float(c),
+        float(nu),
+        float(dissipation),
+        int(d_faces.data.ptr),
+        int(d_metrics.data.ptr),
+        int(d_state.data.ptr),
+        int(d_rhs.data.ptr),
+        flt_ptr,
+        int(stream),
+    )
+    if rc:
+        raise RuntimeError(f"fsae_ac_faces_cuda_dev failed with code {rc}")

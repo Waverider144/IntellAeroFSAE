@@ -30,6 +30,10 @@ DECLARE_SRD(_f32, float)
 #ifdef FSAE_CUDA
 DECLARE_SRD(_cuda, double)
 DECLARE_SRD(_cuda_f32, float)
+int fsae_ac_faces_cuda_dev(int nf, double c, double nu, double dissipation,
+                           const int *d_faces, const double *d_metrics,
+                           const double *d_state, double *d_rhs,
+                           double *d_filter, void *stream);
 int fsae_srd_local_bytes(void);
 #endif
 #undef DECLARE_SRD

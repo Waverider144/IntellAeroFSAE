@@ -1,0 +1,43 @@
+{
+  "mode": "strong_cutcell",
+  "ranks": 8,
+  "gpu_device": 0,
+  "n_steps": 20,
+  "n_cells": 36548,
+  "n_owned_rank0": 4926,
+  "n_ghost_rank0": 1073,
+  "wall_rank0_s": 0.13682850496843457,
+  "wall_max_s": 0.136843787971884,
+  "exclusive_rank0_s": {
+    "ac_faces": 0.05303246155381203,
+    "boundary_and_wm_cuda": 0.041024911450222135,
+    "forward_total": 0.003571273759007454,
+    "mpi_halo_bcast": 0.01449701376259327,
+    "mpi_residual_allreduce": 0.00755564752034843,
+    "rk_stage_update": 0.005801276536658406,
+    "srd_redistribution": 0.011345920385792851
+  },
+  "exclusive_max_s": {
+    "ac_faces": 0.0650362994056195,
+    "boundary_and_wm_cuda": 0.04200650262646377,
+    "forward_total": 0.004983959719538689,
+    "mpi_halo_bcast": 0.02678155992180109,
+    "mpi_residual_allreduce": 0.0152431046590209,
+    "rk_stage_update": 0.006936059799045324,
+    "srd_redistribution": 0.013037830125540495
+  },
+  "calls_rank0": {
+    "ac_faces": 60,
+    "boundary_and_wm_cuda": 61,
+    "forward_total": 1,
+    "mpi_halo_bcast": 61,
+    "mpi_residual_allreduce": 20,
+    "rk_stage_update": 60,
+    "srd_redistribution": 180
+  },
+  "forces": [
+    90.39112737200972,
+    5.89408666393787e-05,
+    -149.54459793650733
+  ]
+}

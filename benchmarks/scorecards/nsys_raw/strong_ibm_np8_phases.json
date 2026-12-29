@@ -1,0 +1,40 @@
+{
+  "mode": "strong_ibm",
+  "ranks": 8,
+  "gpu_device": 0,
+  "n_steps": 20,
+  "n_cells": 34455,
+  "n_owned_rank0": 4338,
+  "n_ghost_rank0": 1116,
+  "wall_rank0_s": 0.2230369858443737,
+  "wall_max_s": 0.2230531710665673,
+  "exclusive_rank0_s": {
+    "ac_faces": 0.05785984545946121,
+    "boundary_and_wm_cuda": 0.09934664680622518,
+    "forward_total": 0.0027743957471102476,
+    "mpi_halo_bcast": 0.028750028926879168,
+    "mpi_residual_allreduce": 0.004604637855663896,
+    "rk_stage_update": 0.029701431049034
+  },
+  "exclusive_max_s": {
+    "ac_faces": 0.06113579450175166,
+    "boundary_and_wm_cuda": 0.09997366112656891,
+    "forward_total": 0.0030983712058514357,
+    "mpi_halo_bcast": 0.053647886496037245,
+    "mpi_residual_allreduce": 0.005859081167727709,
+    "rk_stage_update": 0.03259431687183678
+  },
+  "calls_rank0": {
+    "ac_faces": 60,
+    "boundary_and_wm_cuda": 121,
+    "forward_total": 1,
+    "mpi_halo_bcast": 101,
+    "mpi_residual_allreduce": 20,
+    "rk_stage_update": 120
+  },
+  "forces": [
+    473.0716787075693,
+    -0.04152583363401963,
+    -73.78307305145634
+  ]
+}

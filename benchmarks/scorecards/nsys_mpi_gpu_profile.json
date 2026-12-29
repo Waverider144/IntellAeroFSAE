@@ -1,0 +1,155 @@
+{
+  "host": "idc-node026 (8x NVIDIA GeForce RTX 4090 D, CUDA 12.9, Nsight Systems 2024.5.1.113)",
+  "profiler_command": "nsys profile --trace=cuda,nvtx --sample=none --cpuctxsw=none",
+  "cases": {
+    "strong_ibm_np1": {
+      "n_cells": 34455,
+      "n_owned_rank0": 34455,
+      "n_ghost_rank0": 0,
+      "n_steps": 20,
+      "wall_max_s": 0.5633846300188452,
+      "exclusive_max_s": {
+        "ac_faces": 0.3683875584974885,
+        "rk_stage_update": 0.13693648483604193,
+        "boundary_and_wm_cuda": 0.046810276340693235,
+        "forward_total_loop": 0.011065516853705049,
+        "mpi_halo_bcast": 0.00018479349091649055
+      },
+      "cuda_api": {
+        "cudaMalloc_calls": 140,
+        "cudaMalloc_ms": 14.350606,
+        "cudaFree_calls": 140,
+        "cudaFree_ms": 11.029954,
+        "cudaMemcpy_calls": 280,
+        "cudaMemcpy_ms": 9.57262,
+        "cudaLaunchKernel_calls": 140,
+        "cudaLaunchKernel_ms": 1.606258
+      },
+      "gpu_kernel": {
+        "name": "offwall64_kernel",
+        "instances": 140,
+        "total_ms": 2.343023,
+        "avg_us": 16.7359
+      },
+      "gpu_memcpy": {
+        "h2d_count": 140,
+        "h2d_ms": 1.774991,
+        "d2h_count": 140,
+        "d2h_ms": 0.935176
+      }
+    },
+    "strong_ibm_np8": {
+      "n_cells": 34455,
+      "n_owned_rank0": 4338,
+      "n_ghost_rank0": 1116,
+      "n_steps": 20,
+      "wall_max_s": 0.2230531710665673,
+      "speedup_vs_np1": 2.5258,
+      "exclusive_max_s": {
+        "boundary_and_wm_cuda": 0.09997366112656891,
+        "ac_faces": 0.06113579450175166,
+        "mpi_halo_bcast": 0.053647886496037245,
+        "rk_stage_update": 0.03259431687183678,
+        "mpi_residual_allreduce": 0.005859081167727709,
+        "forward_total_loop": 0.0030983712058514357
+      },
+      "exclusive_rank0_s": {
+        "boundary_and_wm_cuda": 0.09934664680622518,
+        "ac_faces": 0.05785984545946121,
+        "rk_stage_update": 0.029701431049034,
+        "mpi_halo_bcast": 0.028750028926879168,
+        "mpi_residual_allreduce": 0.004604637855663896,
+        "forward_total_loop": 0.0027743957471102476
+      },
+      "cuda_api_all_ranks": {
+        "cudaMalloc_calls": 1120,
+        "cudaMalloc_ms": 397.547604,
+        "cudaFree_calls": 1120,
+        "cudaFree_ms": 373.878693,
+        "cudaMemcpy_calls": 2240,
+        "cudaMemcpy_ms": 44.161139,
+        "cudaLaunchKernel_calls": 1120,
+        "cudaLaunchKernel_ms": 12.756621
+      },
+      "gpu_kernel_all_ranks": {
+        "name": "offwall64_kernel",
+        "instances": 1120,
+        "total_ms": 17.771972,
+        "avg_us": 15.8678
+      }
+    },
+    "strong_cutcell_np1": {
+      "n_cells": 36548,
+      "n_owned_rank0": 36548,
+      "n_ghost_rank0": 0,
+      "n_steps": 20,
+      "wall_max_s": 0.4931149911135435,
+      "exclusive_max_s": {
+        "ac_faces": 0.3576970538124442,
+        "srd_redistribution": 0.059261082438752055,
+        "boundary_and_wm_cuda": 0.035085580544546247,
+        "rk_stage_update": 0.025863533606752753,
+        "forward_total_loop": 0.015117887640371919,
+        "mpi_halo_bcast": 0.00008985307067632675
+      },
+      "cuda_api": {
+        "cudaMalloc_calls": 48,
+        "cudaMalloc_ms": 9.151891,
+        "cudaFree_calls": 48,
+        "cudaFree_ms": 7.218512,
+        "cudaMemcpy_calls": 96,
+        "cudaMemcpy_ms": 3.878064,
+        "cudaLaunchKernel_calls": 48,
+        "cudaLaunchKernel_ms": 0.806193
+      },
+      "gpu_kernel": {
+        "name": "offwall64_kernel",
+        "instances": 48,
+        "total_ms": 0.799015,
+        "avg_us": 16.6461
+      }
+    },
+    "strong_cutcell_np8": {
+      "n_cells": 36548,
+      "n_owned_rank0": 4926,
+      "n_ghost_rank0": 1073,
+      "n_steps": 20,
+      "wall_max_s": 0.136843787971884,
+      "speedup_vs_np1": 3.6035,
+      "exclusive_max_s": {
+        "ac_faces": 0.0650362994056195,
+        "boundary_and_wm_cuda": 0.04200650262646377,
+        "mpi_halo_bcast": 0.02678155992180109,
+        "mpi_residual_allreduce": 0.0152431046590209,
+        "srd_redistribution": 0.013037830125540495,
+        "rk_stage_update": 0.006936059799045324,
+        "forward_total_loop": 0.004983959719538689
+      },
+      "exclusive_rank0_s": {
+        "ac_faces": 0.05303246155381203,
+        "boundary_and_wm_cuda": 0.041024911450222135,
+        "mpi_halo_bcast": 0.01449701376259327,
+        "srd_redistribution": 0.011345920385792851,
+        "mpi_residual_allreduce": 0.00755564752034843,
+        "rk_stage_update": 0.005801276536658406,
+        "forward_total_loop": 0.003571273759007454
+      },
+      "cuda_api_all_ranks": {
+        "cudaMalloc_calls": 359,
+        "cudaMalloc_ms": 164.715824,
+        "cudaFree_calls": 359,
+        "cudaFree_ms": 141.242175,
+        "cudaMemcpy_calls": 718,
+        "cudaMemcpy_ms": 14.771906,
+        "cudaLaunchKernel_calls": 359,
+        "cudaLaunchKernel_ms": 5.354606
+      },
+      "gpu_kernel_all_ranks": {
+        "name": "offwall64_kernel",
+        "instances": 359,
+        "total_ms": 5.595256,
+        "avg_us": 15.5857
+      }
+    }
+  }
+}

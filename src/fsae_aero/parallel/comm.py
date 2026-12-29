@@ -119,36 +119,154 @@ class StarForestComm:
         self.n_owned = int(n_owned)
         self.n_ghost = int(n_ghost)
         self.tag_base = int(tag_base)
+        self._gpu_cache: dict[tuple[int, ...], dict[str, Any]] = {}
 
-    def bcast(self, arr: np.ndarray) -> np.ndarray:
-        """Forward owner -> ghost overwrite using non-blocking Isend/Irecv."""
+    def bcast_begin(self, arr: np.ndarray) -> tuple[np.ndarray, list[Any], list[tuple[np.ndarray, np.ndarray]], list[np.ndarray]]:
+        """Post non-blocking owner -> ghost MPI Irecv/Isend; call bcast_end to complete."""
         out = np.ascontiguousarray(arr, dtype=np.float64)
         if self.size <= 1:
-            return out
+            return out, [], [], []
         from mpi4py import MPI  # type: ignore
 
         shape_tail = out.shape[1:]
-        reqs = []
+        reqs: list[Any] = []
         recv_bufs: list[tuple[np.ndarray, np.ndarray]] = []
         for peer, r_slots in sorted(self.recv_map.items()):
             if not len(r_slots):
                 continue
             buf = np.empty((len(r_slots), *shape_tail), dtype=np.float64)
-            req = self.comm.Irecv([buf, MPI.DOUBLE], source=peer, tag=self.tag_base)
-            reqs.append(req)
+            reqs.append(self.comm.Irecv([buf, MPI.DOUBLE], source=peer, tag=self.tag_base))
             recv_bufs.append((r_slots, buf))
-        send_bufs = []
+        send_bufs: list[np.ndarray] = []
         for peer, s_idx in sorted(self.send_map.items()):
             if not len(s_idx):
                 continue
             sbuf = np.ascontiguousarray(out[s_idx], dtype=np.float64)
             send_bufs.append(sbuf)
             reqs.append(self.comm.Isend([sbuf, MPI.DOUBLE], dest=peer, tag=self.tag_base))
+        return out, reqs, recv_bufs, send_bufs
+
+    def bcast_end(
+        self,
+        handle: tuple[np.ndarray, list[Any], list[tuple[np.ndarray, np.ndarray]], list[np.ndarray]],
+    ) -> np.ndarray:
+        """Complete non-blocking bcast_begin and unpack ghost slices."""
+        out, reqs, recv_bufs, _ = handle
+        if self.size <= 1:
+            return out
         if reqs:
+            from mpi4py import MPI  # type: ignore
+
             MPI.Request.Waitall(reqs)
         for r_slots, buf in recv_bufs:
             out[r_slots] = buf
         return out
+
+    def bcast(self, arr: np.ndarray) -> np.ndarray:
+        """Forward owner -> ghost overwrite using non-blocking Isend/Irecv."""
+        return self.bcast_end(self.bcast_begin(arr))
+
+    def _get_gpu_cache(self, shape_tail: tuple[int, ...]) -> dict[str, Any]:
+        entry = self._gpu_cache.get(shape_tail)
+        if entry is not None:
+            return entry
+        import cupy as cp  # type: ignore
+
+        send_parts = []
+        send_slices: list[tuple[int, int, int]] = []
+        s_off = 0
+        for peer, s_idx in sorted(self.send_map.items()):
+            cnt = int(len(s_idx))
+            if cnt:
+                send_parts.append(s_idx)
+                send_slices.append((peer, s_off, cnt))
+                s_off += cnt
+
+        recv_parts = []
+        recv_slices: list[tuple[int, int, int]] = []
+        r_off = 0
+        for peer, r_slots in sorted(self.recv_map.items()):
+            cnt = int(len(r_slots))
+            if cnt:
+                recv_parts.append(r_slots)
+                recv_slices.append((peer, r_off, cnt))
+                r_off += cnt
+
+        elem_tail = int(np.prod(shape_tail)) if shape_tail else 1
+        d_send_idx = cp.asarray(np.concatenate(send_parts), dtype=cp.int32) if s_off else cp.empty(0, dtype=cp.int32)
+        d_recv_slots = cp.asarray(np.concatenate(recv_parts), dtype=cp.int32) if r_off else cp.empty(0, dtype=cp.int32)
+        d_send_tmp = cp.empty((s_off, *shape_tail), dtype=cp.float64) if s_off else cp.empty((0, *shape_tail), dtype=cp.float64)
+        d_recv_tmp = cp.empty((r_off, *shape_tail), dtype=cp.float64) if r_off else cp.empty((0, *shape_tail), dtype=cp.float64)
+
+        def _alloc_pinned(nrows: int) -> tuple[Any, np.ndarray]:
+            if nrows == 0:
+                return None, np.empty((0, *shape_tail), dtype=np.float64)
+            nbytes = nrows * elem_tail * 8
+            mem = cp.cuda.alloc_pinned_memory(nbytes)
+            arr = np.frombuffer(mem, dtype=np.float64, count=nrows * elem_tail).reshape((nrows, *shape_tail))
+            return mem, arr
+
+        pin_s, h_send = _alloc_pinned(s_off)
+        pin_r, h_recv = _alloc_pinned(r_off)
+        entry = {
+            "d_send_idx": d_send_idx,
+            "d_recv_slots": d_recv_slots,
+            "d_send_tmp": d_send_tmp,
+            "d_recv_tmp": d_recv_tmp,
+            "pin_s": pin_s,
+            "pin_r": pin_r,
+            "h_send": h_send,
+            "h_recv": h_recv,
+            "send_slices": send_slices,
+            "recv_slices": recv_slices,
+        }
+        self._gpu_cache[shape_tail] = entry
+        return entry
+
+    def bcast_device_begin(
+        self, d_arr: Any, comm_stream: Any, after_event: Any = None
+    ) -> list[Any] | None:
+        """Pack owned halo boundaries to pinned host and post non-blocking MPI Isend/Irecv."""
+        if self.size <= 1:
+            return None
+        from mpi4py import MPI  # type: ignore
+        import cupy as cp  # type: ignore
+
+        c = self._get_gpu_cache(tuple(int(x) for x in d_arr.shape[1:]))
+        with comm_stream:
+            if after_event is not None:
+                comm_stream.wait_event(after_event)
+            if len(c["d_send_idx"]):
+                cp.take(d_arr, c["d_send_idx"], axis=0, out=c["d_send_tmp"])
+                c["d_send_tmp"].get(stream=comm_stream, out=c["h_send"])
+        # Only wait for the compact boundary pack + DMA on comm_stream before MPI Isend
+        comm_stream.synchronize()
+
+        reqs: list[Any] = []
+        h_recv = c["h_recv"]
+        h_send = c["h_send"]
+        for peer, off, cnt in c["recv_slices"]:
+            reqs.append(self.comm.Irecv([h_recv[off : off + cnt], MPI.DOUBLE], source=peer, tag=self.tag_base))
+        for peer, off, cnt in c["send_slices"]:
+            reqs.append(self.comm.Isend([h_send[off : off + cnt], MPI.DOUBLE], dest=peer, tag=self.tag_base))
+        return reqs
+
+    def bcast_device_end(
+        self, handle: list[Any] | None, d_arr: Any, comm_stream: Any
+    ) -> Any:
+        """Wait for MPI halo transfers, H2D scatter into ghost slots on comm_stream, return event."""
+        if self.size <= 1:
+            return None
+        if handle:
+            from mpi4py import MPI  # type: ignore
+
+            MPI.Request.Waitall(handle)
+        c = self._get_gpu_cache(tuple(int(x) for x in d_arr.shape[1:]))
+        with comm_stream:
+            if len(c["d_recv_slots"]):
+                c["d_recv_tmp"].set(c["h_recv"], stream=comm_stream)
+                d_arr[c["d_recv_slots"]] = c["d_recv_tmp"]
+            return comm_stream.record()
 
     def reduce_add(self, ghost_bar: np.ndarray, owned_bar: np.ndarray) -> np.ndarray:
         """Adjoint transpose P^T: pack ghost sensitivities and scatter-add into owned_bar."""

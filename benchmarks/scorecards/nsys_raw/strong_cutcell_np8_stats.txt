@@ -1,0 +1,47 @@
+Generating SQLite file /data/rankyee/tanhuaye/Tmp/intellaero_reg/nsys_out/strong_cutcell_np8.sqlite from /data/rankyee/tanhuaye/Tmp/intellaero_reg/nsys_out/strong_cutcell_np8.nsys-rep
+Processing [/data/rankyee/tanhuaye/Tmp/intellaero_reg/nsys_out/strong_cutcell_np8.sqlite] with [/usr/local/cuda-12.6/nsight-systems-2024.5.1/host-linux-x64/reports/nvtx_sum.py]... 
+
+ ** NVTX Range Summary (nvtx_sum):
+
+ Time (%)  Total Time (ns)  Instances   Avg (ns)     Med (ns)    Min (ns)   Max (ns)   StdDev (ns)   Style            Range         
+ --------  ---------------  ---------  -----------  -----------  ---------  ---------  -----------  -------  -----------------------
+     33.2       1094683992          8  136835499.0  136833352.0  136824088  136847072       8052.1  PushPop  :forward_total         
+     17.9        592255886        467    1268213.9    1155041.0     332912    2346357     570016.6  PushPop  :boundary_and_wm_cuda  
+     16.7        551187309       1440     382769.0      26224.5      16665    1450566     521034.8  PushPop  :srd_redistribution    
+     13.3        439831878        480     916316.4     903997.5     695258    1234611     181213.7  PushPop  :rk_stage_update       
+     12.0        395460571        480     823876.2     817542.5     618963    1124705     170197.9  PushPop  :ac_faces              
+      4.3        142957545        488     292945.8     146361.0      71728     655618     215074.9  PushPop  :mpi_halo_bcast        
+      2.6         85820004        160     536375.0     521932.0      26279    1313409     349822.7  PushPop  :mpi_residual_allreduce
+
+Processing [/data/rankyee/tanhuaye/Tmp/intellaero_reg/nsys_out/strong_cutcell_np8.sqlite] with [/usr/local/cuda-12.6/nsight-systems-2024.5.1/host-linux-x64/reports/cuda_api_sum.py]... 
+
+ ** CUDA API Summary (cuda_api_sum):
+
+ Time (%)  Total Time (ns)  Num Calls  Avg (ns)  Med (ns)  Min (ns)  Max (ns)  StdDev (ns)           Name         
+ --------  ---------------  ---------  --------  --------  --------  --------  -----------  ----------------------
+     50.3        164715824        359  458818.5  452582.0     88303   1941045     245617.2  cudaMalloc            
+     43.1        141242175        359  393432.2  270677.0     68784   1428713     282741.3  cudaFree              
+      4.5         14771906        718   20573.7   19214.5     10066     43606       7955.4  cudaMemcpy            
+      1.6          5354606        359   14915.3    9885.0      8472    255956      30368.7  cudaLaunchKernel      
+      0.3           826928       3296     250.9     240.0        60      4176        193.7  cuGetProcAddress_v2   
+      0.2           803471          8  100433.9   92314.5     74342    176075      31465.9  cuLibraryUnload       
+      0.0            20731          8    2591.4    2684.0      2223      2965        256.8  cuInit                
+      0.0            11716         16     732.3     645.5       230      1352        505.2  cuModuleGetLoadingMode
+
+Processing [/data/rankyee/tanhuaye/Tmp/intellaero_reg/nsys_out/strong_cutcell_np8.sqlite] with [/usr/local/cuda-12.6/nsight-systems-2024.5.1/host-linux-x64/reports/cuda_gpu_kern_sum.py]... 
+
+ ** CUDA GPU Kernel Summary (cuda_gpu_kern_sum):
+
+ Time (%)  Total Time (ns)  Instances  Avg (ns)  Med (ns)  Min (ns)  Max (ns)  StdDev (ns)                                  Name                                
+ --------  ---------------  ---------  --------  --------  --------  --------  -----------  --------------------------------------------------------------------
+    100.0          5595256        359   15585.7   16640.0      4800     18272       2983.4  offwall64_kernel(int, int, double, double, const double *, double *)
+
+Processing [/data/rankyee/tanhuaye/Tmp/intellaero_reg/nsys_out/strong_cutcell_np8.sqlite] with [/usr/local/cuda-12.6/nsight-systems-2024.5.1/host-linux-x64/reports/cuda_gpu_mem_time_sum.py]... 
+
+ ** CUDA GPU MemOps Summary (by Time) (cuda_gpu_mem_time_sum):
+
+ Time (%)  Total Time (ns)  Count  Avg (ns)  Med (ns)  Min (ns)  Max (ns)  StdDev (ns)           Operation          
+ --------  ---------------  -----  --------  --------  --------  --------  -----------  ----------------------------
+     65.3          1239777    359    3453.4    3040.0      1503      6305       1659.0  [CUDA memcpy Host-to-Device]
+     34.7           659138    359    1836.0    1440.0      1087      3456        770.9  [CUDA memcpy Device-to-Host]
+

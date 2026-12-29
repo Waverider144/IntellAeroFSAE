@@ -20,6 +20,9 @@ FSAE_DECLARE(_f32, float)
 #ifdef FSAE_CUDA
 FSAE_DECLARE(_cuda, double)
 FSAE_DECLARE(_cuda_f32, float)
+int fsae_offwall_wall_model_cuda_dev(int n, int mode, double rho, double mu,
+                                     const double *d_in, double *d_out,
+                                     void *stream);
 int fsae_local_bytes(void);
 #endif
 #ifdef __cplusplus

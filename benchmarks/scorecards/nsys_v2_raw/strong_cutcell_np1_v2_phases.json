@@ -1,0 +1,28 @@
+{
+  "mode": "strong_cutcell",
+  "ranks": 1,
+  "gpu_device": 0,
+  "n_steps": 20,
+  "n_cells": 36548,
+  "n_owned_rank0": 36548,
+  "n_ghost_rank0": 0,
+  "wall_rank0_s": 0.06409114901907742,
+  "wall_max_s": 0.06409114901907742,
+  "exclusive_rank0_s": {
+    "boundary_and_wm_cuda": 0.0003403120208531618,
+    "forward_total": 0.06375083699822426
+  },
+  "exclusive_max_s": {
+    "boundary_and_wm_cuda": 0.0003403120208531618,
+    "forward_total": 0.06375083699822426
+  },
+  "calls_rank0": {
+    "boundary_and_wm_cuda": 1,
+    "forward_total": 1
+  },
+  "forces": [
+    90.39112737200938,
+    5.894086663401523e-05,
+    -149.54459793650688
+  ]
+}
