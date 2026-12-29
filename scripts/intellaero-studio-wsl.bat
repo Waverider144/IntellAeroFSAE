@@ -12,7 +12,7 @@ if "%WSL_ROOT%"=="" (
 )
 
 echo Launching IntellAero-FSAE Studio backend inside WSL2 (%WSL_ROOT%) on port %PORT%...
-start "IntellAero-FSAE WSL Backend" cmd /c wsl bash -lc "cd '%WSL_ROOT%' && PYTHONPATH='%WSL_ROOT%/src:${PYTHONPATH:-}' python3 -m fsae_aero.cli gui --host 127.0.0.1 --port %PORT% --no-browser %*"
+start "IntellAero-FSAE WSL Backend" wsl --cd "%WIN_ROOT%" -- env "PYTHONPATH=src" python3 -m fsae_aero.cli gui --host 127.0.0.1 --port %PORT% --no-browser %*
 
 timeout /t 2 /nobreak >nul
 set "URL=http://127.0.0.1:%PORT%/"

@@ -1,3 +1,5 @@
+"""End-to-end FSAE CFD, FSI-AD optimization, tolerance, LTS, and reporting workflows."""
+
 from .aeromap import AeroMapRunner
 from .pipeline import EngineeringPipeline
 from .report import ReportGenerator

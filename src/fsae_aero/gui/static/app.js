@@ -129,6 +129,15 @@
     return (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key;
   }
 
+  function escapeHtml(val) {
+    return String(val ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
   function themeColors() {
     if (state.dark || document.body.classList.contains("chrome-dark")) {
       return { text: "#e2e8f0", sub: "#94a3b8", grid: "#2a3242", axis: "#64748b" };
@@ -610,7 +619,7 @@
       const files = (p && p.files) || {};
       const entries = Object.entries(files);
       els.postExportsList.innerHTML = entries.length
-        ? entries.map(([k, v]) => `<div class="post-export-row"><span class="post-export-key">${k}:</span><br/>${v}</div>`).join("")
+        ? entries.map(([k, v]) => `<div class="post-export-row"><span class="post-export-key">${escapeHtml(k)}:</span><br/>${escapeHtml(v)}</div>`).join("")
         : `<div>${zh ? "暂无导出文件，运行后将生成 .car / .aer / .mat / .vtu。" : "No exported artifacts yet."}</div>`;
     }
   }
@@ -656,7 +665,7 @@
           </div>
           <h4>${zh ? "已生成车辆动力学格式交付物" : "Exported Vehicle-Dynamics Files"}</h4>
           <table class="data-table"><thead><tr><th>${zh ? "格式标识" : "Target"}</th><th>${zh ? "输出路径" : "File Path"}</th></tr></thead>
-            <tbody>${fileEntries.map(([k, v]) => `<tr><td><strong>${k}</strong></td><td>${v}</td></tr>`).join("")}</tbody>
+            <tbody>${fileEntries.map(([k, v]) => `<tr><td><strong>${escapeHtml(k)}</strong></td><td>${escapeHtml(v)}</td></tr>`).join("")}</tbody>
           </table>
         </section>`);
     }
@@ -708,7 +717,7 @@
           <span class="tabular-nums">${b.val.toFixed(1)}%</span>
         </div>`).join("");
       const comps = Object.entries(tp.component_breakdown || {}).map(([tag, c]) =>
-        `<tr><td><strong>${tag}</strong></td><td>${Number(c.CDA_total).toFixed(4)}</td><td>${Number(c.CDA_pressure).toFixed(4)}</td><td>${Number(c.CDA_viscous).toFixed(4)}</td><td>${Number(c.CLA_total).toFixed(4)}</td></tr>`
+        `<tr><td><strong>${escapeHtml(tag)}</strong></td><td>${Number(c.CDA_total).toFixed(4)}</td><td>${Number(c.CDA_pressure).toFixed(4)}</td><td>${Number(c.CDA_viscous).toFixed(4)}</td><td>${Number(c.CLA_total).toFixed(4)}</td></tr>`
       ).join("");
       cards.push(`
         <section class="post-card">
@@ -790,7 +799,7 @@
     if (showDelta) {
       const dr = state.pipeline?.delta_report;
       const wfRows = (dr?.waterfall || []).map((r) => `
-        <tr><td><strong>${r.part}</strong></td><td>${Number(r.delta_Cd_p).toFixed(5)}</td><td>${Number(r.delta_Cd_f).toFixed(5)}</td><td>${Number(r.delta_Cd).toFixed(5)}</td><td>${Number(r.delta_counts).toFixed(2)}</td></tr>`
+        <tr><td><strong>${escapeHtml(r.part)}</strong></td><td>${Number(r.delta_Cd_p).toFixed(5)}</td><td>${Number(r.delta_Cd_f).toFixed(5)}</td><td>${Number(r.delta_Cd).toFixed(5)}</td><td>${Number(r.delta_counts).toFixed(2)}</td></tr>`
       ).join("");
       cards.push(`
         <section class="post-card">
@@ -1036,11 +1045,11 @@
       const isCol = state.collapsed.has(n.id) && !query;
       const sel = state.selectedNodeId === n.id ? "selected" : "";
       return `<div class="tree-node">
-        <div class="tree-row ${sel}" data-node="${n.id}" data-label="${n.label}" data-stage="${n.stage}" data-tab="${n.tab || ""}">
-          <span class="tree-toggle ${kids.length ? "" : "leaf"}" data-tog="${n.id}">${isCol ? "+" : "−"}</span>
-          <span class="node-ico ${n.ico}"></span>
-          <span>${n.label}</span>
-          <span class="status-dot ${n.status || "idle"}"></span>
+        <div class="tree-row ${sel}" data-node="${escapeHtml(n.id)}" data-label="${escapeHtml(n.label)}" data-stage="${escapeHtml(n.stage)}" data-tab="${escapeHtml(n.tab || "")}">
+          <span class="tree-toggle ${kids.length ? "" : "leaf"}" data-tog="${escapeHtml(n.id)}">${isCol ? "+" : "−"}</span>
+          <span class="node-ico ${escapeHtml(n.ico)}"></span>
+          <span>${escapeHtml(n.label)}</span>
+          <span class="status-dot ${escapeHtml(n.status || "idle")}"></span>
         </div>
         ${kids.length && !isCol ? `<div class="tree-children">${kidsHtml}</div>` : ""}
       </div>`;
@@ -1129,11 +1138,11 @@
         : `<input id="prop-${sid}-${p.key}" name="${p.key}" class="prop-input" type="number" step="${p.step || "any"}" data-key="${p.key}" value="${p.value}" />`;
       return `<tr data-prop="${p.key}"><td>${lbl} (${p.unit})</td><td>${ctrl}</td></tr>`;
     }).join("");
-    let extra = st && st.summary ? Object.entries(st.summary).filter(([, v]) => typeof v !== "object").map(([k, v]) => `<tr><td>${k}</td><td class="tabular-nums">${v}</td></tr>`).join("") : "";
+    let extra = st && st.summary ? Object.entries(st.summary).filter(([, v]) => typeof v !== "object").map(([k, v]) => `<tr><td>${escapeHtml(k)}</td><td class="tabular-nums">${escapeHtml(v)}</td></tr>`).join("") : "";
     if (state.selectedNodeId === "phys_cooling" && state.pipeline?.cooling_summary) {
-      extra += Object.entries(state.pipeline.cooling_summary).map(([k, v]) => `<tr><td>[Cool] ${k}</td><td class="tabular-nums">${typeof v === "number" ? Number(v).toPrecision(4) : v}</td></tr>`).join("");
+      extra += Object.entries(state.pipeline.cooling_summary).map(([k, v]) => `<tr><td>[Cool] ${escapeHtml(k)}</td><td class="tabular-nums">${typeof v === "number" ? Number(v).toPrecision(4) : escapeHtml(v)}</td></tr>`).join("");
     } else if (state.selectedNodeId === "sol_hw" && state.pipeline?.blind_hardware) {
-      extra += Object.entries(state.pipeline.blind_hardware).map(([k, v]) => `<tr><td>[Blind] ${k}</td><td class="tabular-nums">${v}</td></tr>`).join("");
+      extra += Object.entries(state.pipeline.blind_hardware).map(([k, v]) => `<tr><td>[Blind] ${escapeHtml(k)}</td><td class="tabular-nums">${escapeHtml(v)}</td></tr>`).join("");
     }
     els.propBody.innerHTML = rows + extra;
     els.propBody.querySelectorAll("tr[data-prop]").forEach((tr) => {
@@ -1304,9 +1313,9 @@
     const pure = state.catalog.filter((c) => c.category === "pure_cfd");
     const opt = state.catalog.filter((c) => c.category === "optimization");
     els.caseSelector.innerHTML = `
-      <optgroup label="${tr("opt_group")}">${opt.map((c) => `<option value="${c.id}">${c.title}</option>`).join("")}</optgroup>
-      <optgroup label="${tr("pure_group")}">${pure.map((c) => `<option value="${c.id}">${c.title}</option>`).join("")}</optgroup>
-      <optgroup label="${tr("live_group")}"><option value="live_pipeline">${tr("live_label")}</option></optgroup>`;
+      <optgroup label="${escapeHtml(tr("opt_group"))}">${opt.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.title)}</option>`).join("")}</optgroup>
+      <optgroup label="${escapeHtml(tr("pure_group"))}">${pure.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.title)}</option>`).join("")}</optgroup>
+      <optgroup label="${escapeHtml(tr("live_group"))}"><option value="live_pipeline">${escapeHtml(tr("live_label"))}</option></optgroup>`;
     els.caseSelector.value = state.activeCaseId;
   }
 
@@ -1315,7 +1324,7 @@
     state.catalog = data.cases;
     state.pipeline = data.pipeline;
     populateCaseSelector();
-    els.menuShowcaseList.innerHTML = state.catalog.map((c) => `<button data-load-case="${c.id}">${c.title}</button>`).join("");
+    els.menuShowcaseList.innerHTML = state.catalog.map((c) => `<button data-load-case="${escapeHtml(c.id)}">${escapeHtml(c.title)}</button>`).join("");
     els.menuShowcaseList.querySelectorAll("[data-load-case]").forEach((btn) => {
       btn.addEventListener("click", () => {
         document.querySelectorAll(".menu-item").forEach((m) => m.classList.remove("open"));

@@ -9,7 +9,7 @@ import mimetypes
 from pathlib import Path
 import threading
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urlparse, urlsplit
 import webbrowser
 
 from .. import cli
@@ -203,6 +203,24 @@ class StudioHandler(BaseHTTPRequestHandler):
 
     server: StudioServer
 
+    @staticmethod
+    def _is_loopback_host(host_header: str | None) -> bool:
+        if not host_header:
+            return True
+        parsed = urlsplit(f"//{host_header.strip()}")
+        return parsed.hostname in ("127.0.0.1", "localhost", "::1")
+
+    @staticmethod
+    def _is_allowed_origin(origin_header: str | None) -> bool:
+        if not origin_header:
+            return True
+        parsed = urlsplit(origin_header.strip())
+        return parsed.scheme in ("http", "https") and parsed.hostname in (
+            "127.0.0.1",
+            "localhost",
+            "::1",
+        )
+
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         return
 
@@ -240,6 +258,12 @@ class StudioHandler(BaseHTTPRequestHandler):
         return data
 
     def do_GET(self) -> None:  # noqa: N802
+        if not self._is_loopback_host(self.headers.get("Host")):
+            self._send_json(
+                {"ok": False, "error": "Forbidden non-loopback Host header"},
+                HTTPStatus.FORBIDDEN,
+            )
+            return
         parsed = urlparse(self.path)
         path = unquote(parsed.path)
         if path in ("/", "/index.html"):
@@ -273,6 +297,14 @@ class StudioHandler(BaseHTTPRequestHandler):
         self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:  # noqa: N802
+        if not self._is_loopback_host(self.headers.get("Host")) or not self._is_allowed_origin(
+            self.headers.get("Origin")
+        ):
+            self._send_json(
+                {"ok": False, "error": "Forbidden Host or cross-origin request"},
+                HTTPStatus.FORBIDDEN,
+            )
+            return
         path = urlparse(self.path).path
         try:
             if path == "/api/pipeline/import":
