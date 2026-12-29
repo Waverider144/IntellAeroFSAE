@@ -69,6 +69,12 @@ int fsae_mrf_coriolis_cuda_dev(int n_mrf, const int *d_cell_ids,
                                const double *d_vol, const double *d_omega,
                                const double *d_state, double *d_rhs,
                                void *stream);
+int fsae_porous_implicit_cuda_dev(int n_por, const int *d_cell_ids,
+                                  const double *d_chi, const double *d_sigma,
+                                  const double *d_D, const double *d_F,
+                                  const double *d_body_vel,
+                                  const double *d_state_prev, double dt,
+                                  double nu, double *d_state_out, void *stream);
 int fsae_srd_local_bytes(void);
 #endif
 #undef DECLARE_SRD

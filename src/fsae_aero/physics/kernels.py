@@ -413,3 +413,26 @@ def mrf_coriolis_cuda_dev(d_cell_ids, d_vol, d_omega, d_state, d_rhs, *, stream=
     )
     if rc:
         raise RuntimeError(f"fsae_mrf_coriolis_cuda_dev failed with code {rc}")
+
+
+def porous_implicit_cuda_dev(
+    d_cell_ids, d_chi, d_sigma, d_D, d_F, d_body_vel, d_state_prev, dt, nu, d_state_out, *, stream=0
+):
+    """Exact cell-wise 3x3 analytical block-implicit Darcy-Forchheimer solve on device."""
+    n_por = int(len(d_cell_ids))
+    if not n_por:
+        return
+    lib = extension()
+    fn = lib.fsae_porous_implicit_cuda_dev
+    fn.argtypes = [
+        ct.c_int, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_void_p,
+        ct.c_void_p, ct.c_void_p, ct.c_double, ct.c_double, ct.c_void_p, ct.c_void_p,
+    ]
+    fn.restype = ct.c_int
+    rc = fn(
+        n_por, int(d_cell_ids.data.ptr), int(d_chi.data.ptr), int(d_sigma.data.ptr),
+        int(d_D.data.ptr), int(d_F.data.ptr), int(d_body_vel.data.ptr),
+        int(d_state_prev.data.ptr), float(dt), float(nu), int(d_state_out.data.ptr), int(stream),
+    )
+    if rc:
+        raise RuntimeError(f"fsae_porous_implicit_cuda_dev failed with code {rc}")

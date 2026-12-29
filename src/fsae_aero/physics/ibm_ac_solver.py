@@ -15,6 +15,15 @@ from ..geometry import cutcell_builder
 from ..geometry.ingest import Surface, from_triangles
 from ..geometry.sdf_field import SignedDistanceField
 from . import kernels
+from .porous_cooling import (
+    actuator_disk_fan_source,
+    build_porous_tensors,
+    coerce_fan_disks,
+    coerce_porous_cores,
+    evaluate_cooling_ntu,
+    point_implicit_porous_step,
+    porous_mask,
+)
 from .rotating_wheel import coerce_wheels, mrf_coriolis_source, wheel_wall_velocity
 
 
@@ -177,6 +186,30 @@ class IBMACSolver:
             w_vel, w_hit = wheel_wall_velocity(mesh.centers, self.wheels, self.speed)
             self.body_velocity[w_hit] = w_vel[w_hit]
 
+        self.porous_cores = coerce_porous_cores(cfg.get("porous_cores"))
+        self.fan_disks = coerce_fan_disks(cfg.get("fan_disks"))
+        self._has_porous = bool(self.porous_cores)
+        if self._has_porous:
+            n_c = len(mesh.dx)
+            self._porous_chi = np.zeros(n_c, dtype=float)
+            self._porous_D = np.zeros((n_c, 3, 3), dtype=float)
+            self._porous_F = np.zeros((n_c, 3, 3), dtype=float)
+            self._per_core_chi: list[tuple[Any, np.ndarray, np.ndarray, np.ndarray]] = []
+            for core in self.porous_cores:
+                chi_k = porous_mask(mesh.centers, core, dx=mesh.dx)
+                D_k, F_k, _ = build_porous_tensors(core)
+                self._porous_chi += chi_k
+                self._porous_D += chi_k[:, None, None] * D_k[None, :, :]
+                self._porous_F += chi_k[:, None, None] * F_k[None, :, :]
+                self._per_core_chi.append((core, chi_k, D_k, F_k))
+            # Avoid double-counting chi in weighted D/F where chi > 0
+            nz = self._porous_chi > 1e-12
+            self._porous_D[nz] /= self._porous_chi[nz, None, None]
+            self._porous_F[nz] /= self._porous_chi[nz, None, None]
+            self._porous_chi = np.clip(self._porous_chi, 0.0, 1.0)
+        else:
+            self._per_core_chi = []
+
         # Conservation-consistent Tamaki & Kawai (2021) WM-IBM off-wall reconstruction
         self.enable_wm = bool(cfg.get("ibm_wall_model", True))
         band = (phi > 0.0) & (phi <= 2.2 * mesh.dx)
@@ -300,6 +333,10 @@ class IBMACSolver:
             f_mrf = mrf_coriolis_source(self.mesh.centers, state, self.wheels, self.rho, self.speed)
             rhs[:, 1:] += (self.mesh.volume / self.rho)[:, None] * f_mrf
 
+        for fan in self.fan_disks:
+            f_fan = actuator_disk_fan_source(self.mesh.centers, state, fan, self.rho)
+            rhs[:, 1:] += (self.mesh.volume / self.rho)[:, None] * f_fan
+
         return rhs
 
     def balance_residual(self, state: np.ndarray) -> np.ndarray:
@@ -313,11 +350,25 @@ class IBMACSolver:
     def _implicit_stage(
         self, base: np.ndarray, state_eval: np.ndarray, substep: float
     ) -> np.ndarray:
-        """Pointwise-implicit Brinkman stage update (unconditionally stable for any eta > 0)."""
+        """Pointwise-implicit Brinkman + Darcy-Forchheimer porous stage update."""
         dt_sub = substep * self.dt
         rhs = self.explicit_rhs(state_eval) * self.scale[:, None]
         nxt = np.empty_like(base)
         nxt[:, 0] = base[:, 0] + substep * rhs[:, 0]
+        if self._has_porous:
+            u_star = base[:, 1:] + substep * rhs[:, 1:]
+            nxt[:, 1:] = point_implicit_porous_step(
+                u_star,
+                state_eval[:, 1:],
+                self._porous_D,
+                self._porous_F,
+                self._porous_chi,
+                dt_sub,
+                self.mu / self.rho,
+                sigma=self.sigma,
+                body_vel=self.body_velocity,
+            )
+            return nxt
         denom = 1.0 + dt_sub * self.sigma
         nxt[:, 1:] = (
             base[:, 1:]
@@ -330,8 +381,27 @@ class IBMACSolver:
         """Effective single-step pointwise-implicit increment (for residual check)."""
         return self._implicit_stage(state, state, 1.0) - state
 
+    def cooling_metrics(self, state: np.ndarray | None = None) -> list[dict[str, Any]]:
+        """Evaluate per-core epsilon-NTU heat rejection, Weltens gamma, and porous drag."""
+        st = self.state if state is None else state
+        if not self._has_porous:
+            return []
+        u = st[:, 1:]
+        umag = np.linalg.norm(u, axis=1)
+        out = []
+        for core, chi_k, D_k, F_k in self._per_core_chi:
+            ntu_rec = evaluate_cooling_ntu(
+                self.mesh.centers, st, core, volumes=self.mesh.volume, rho=self.rho
+            )
+            Du = u @ D_k.T
+            Fu = u @ F_k.T
+            f_core = chi_k[:, None] * (self.mu * Du + 0.5 * self.rho * umag[:, None] * Fu)
+            ntu_rec["porous_drag_N"] = float(np.sum(f_core[:, 0] * self.mesh.volume))
+            out.append(ntu_rec)
+        return out
+
     def forces(self, state: np.ndarray) -> np.ndarray:
-        """Total aerodynamic force vector (3,) from Brinkman + WM-IBM momentum integral."""
+        """Total aerodynamic force vector (3,) from Brinkman + WM-IBM + porous core sink."""
         f_brinkman = (
             self.rho
             * (self.mesh.volume * self.sigma)[:, None]
@@ -340,7 +410,16 @@ class IBMACSolver:
         f_wm = np.zeros(3, dtype=float)
         if self.enable_wm and len(self.band_ids):
             f_wm = -(self.wall_model_shear(state) * self.band_area[:, None]).sum(0)
-        return f_brinkman + f_wm
+        f_porous = np.zeros(3, dtype=float)
+        if self._has_porous:
+            u = state[:, 1:]
+            umag = np.linalg.norm(u, axis=1)[:, None]
+            f_sink = self._porous_chi[:, None] * (
+                self.mu * np.einsum("nij,nj->ni", self._porous_D, u)
+                + 0.5 * self.rho * umag * np.einsum("nij,nj->ni", self._porous_F, u)
+            )
+            f_porous = (f_sink * self.mesh.volume[:, None]).sum(0)
+        return f_brinkman + f_wm + f_porous
 
     def forward(
         self, max_wall_sec: float | None = None, *, history: list[dict[str, float]] | None = None

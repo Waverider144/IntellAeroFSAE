@@ -501,6 +501,77 @@ extern "C" int fsae_mrf_coriolis_cuda_dev(int n_mrf, const int *d_cell_ids,
   return (int)cudaGetLastError();
 }
 
+__global__ void __launch_bounds__(128)
+porous_implicit_kernel(int n_por, const int *cell_ids, const double *chi,
+                       const double *sigma, const double *D_arr,
+                       const double *F_arr, const double *body_vel,
+                       const double *state_prev, double dt, double nu,
+                       double *state_out) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n_por)
+    return;
+  int c = cell_ids[i];
+  int o = c * 4;
+  double ch = chi[i];
+  double sg = sigma[i];
+  double ux_p = state_prev[o + 1], uy_p = state_prev[o + 2], uz_p = state_prev[o + 3];
+  double umag = sqrt(ux_p * ux_p + uy_p * uy_p + uz_p * uz_p);
+  const double *D = D_arr + i * 9;
+  const double *F = F_arr + i * 9;
+  double w = dt * ch;
+  double diag = 1.0 + dt * sg;
+  double a00 = diag + w * (nu * D[0] + 0.5 * umag * F[0]);
+  double a01 = w * (nu * D[1] + 0.5 * umag * F[1]);
+  double a02 = w * (nu * D[2] + 0.5 * umag * F[2]);
+  double a10 = w * (nu * D[3] + 0.5 * umag * F[3]);
+  double a11 = diag + w * (nu * D[4] + 0.5 * umag * F[4]);
+  double a12 = w * (nu * D[5] + 0.5 * umag * F[5]);
+  double a20 = w * (nu * D[6] + 0.5 * umag * F[6]);
+  double a21 = w * (nu * D[7] + 0.5 * umag * F[7]);
+  double a22 = diag + w * (nu * D[8] + 0.5 * umag * F[8]);
+
+  double b0 = state_out[o + 1] + dt * sg * body_vel[c * 3 + 0];
+  double b1 = state_out[o + 2] + dt * sg * body_vel[c * 3 + 1];
+  double b2 = state_out[o + 3] + dt * sg * body_vel[c * 3 + 2];
+
+  double c00 = a11 * a22 - a12 * a21;
+  double c01 = -(a10 * a22 - a12 * a20);
+  double c02 = a10 * a21 - a11 * a20;
+  double det = a00 * c00 + a01 * c01 + a02 * c02;
+  if (fabs(det) < 1e-30)
+    return;
+  double inv = 1.0 / det;
+  double c10 = -(a01 * a22 - a02 * a21);
+  double c11 = a00 * a22 - a02 * a20;
+  double c12 = -(a00 * a21 - a01 * a20);
+  double c20 = a01 * a12 - a02 * a11;
+  double c21 = -(a00 * a12 - a02 * a10);
+  double c22 = a00 * a11 - a01 * a10;
+
+  state_out[o + 1] = inv * (c00 * b0 + c10 * b1 + c20 * b2);
+  state_out[o + 2] = inv * (c01 * b0 + c11 * b1 + c21 * b2);
+  state_out[o + 3] = inv * (c02 * b0 + c12 * b1 + c22 * b2);
+}
+
+extern "C" int fsae_porous_implicit_cuda_dev(
+    int n_por, const int *d_cell_ids, const double *d_chi,
+    const double *d_sigma, const double *d_D, const double *d_F,
+    const double *d_body_vel, const double *d_state_prev, double dt, double nu,
+    double *d_state_out, void *stream) {
+  if (n_por < 0)
+    return -1;
+  if (n_por == 0)
+    return 0;
+  if (!d_cell_ids || !d_chi || !d_sigma || !d_D || !d_F || !d_body_vel ||
+      !d_state_prev || !d_state_out)
+    return -1;
+  porous_implicit_kernel<<<(n_por + 127u) / 128, 128, 0,
+                           (cudaStream_t)stream>>>(
+      n_por, d_cell_ids, d_chi, d_sigma, d_D, d_F, d_body_vel, d_state_prev,
+      dt, nu, d_state_out);
+  return (int)cudaGetLastError();
+}
+
 extern "C" int fsae_srd_local_bytes(void) {
   cudaFuncAttributes a, b;
   if (cudaFuncGetAttributes(&a, gather64_kernel) ||
