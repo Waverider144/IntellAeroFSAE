@@ -34,6 +34,37 @@ int fsae_ac_faces_cuda_dev(int nf, double c, double nu, double dissipation,
                            const int *d_faces, const double *d_metrics,
                            const double *d_state, double *d_rhs,
                            double *d_filter, void *stream);
+int fsae_ac_boundary_cuda_dev(int nb, int farfield, double speed, double c,
+                              const int *d_bnd_ids, const double *d_bnd_area,
+                              const int *d_bnd_fcode, const double *d_state,
+                              double *d_rhs, void *stream);
+int fsae_wm_gather_cuda_dev(int n, int k_nn, const int *d_ref_cells,
+                            const double *d_ref_weights, const double *d_state,
+                            double *d_wm_in, double ground_speed, void *stream);
+int fsae_wm_scatter_cuda_dev(int n, const int *d_cell_ids,
+                             const double *d_scale, const double *d_out,
+                             double *d_rhs, void *stream);
+int fsae_ibm_rk3_stage_cuda_dev(int n_own, const double *d_base,
+                                const double *d_rhs, const double *d_scale,
+                                const double *d_denom_inv,
+                                const double *d_brink_target,
+                                const double *d_blend_state, double blend_alpha,
+                                double *d_out, void *stream);
+int fsae_cutcell_wall_scale_cuda_dev(int n_tot, const double *d_state,
+                                     const double *d_wall,
+                                     const double *d_wall_an,
+                                     const double *d_scale,
+                                     const double *d_srd_w, double *d_rhs,
+                                     double *d_weighted, void *stream);
+int fsae_cutcell_srd_post_cuda_dev(int n_tot, int q_row_stride, int q_col_stride,
+                                   const double *d_vhat_inv, double *d_q_buf,
+                                   void *stream);
+int fsae_cutcell_rk3_update_cuda_dev(int n_own, int inc_row_stride,
+                                     int inc_col_stride, const double *d_state,
+                                     const double *d_s_prev,
+                                     const double *d_inc, const double *d_n_inv,
+                                     int stage_mode, double *d_out,
+                                     void *stream);
 int fsae_srd_local_bytes(void);
 #endif
 #undef DECLARE_SRD

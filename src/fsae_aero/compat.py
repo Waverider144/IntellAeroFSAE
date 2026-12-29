@@ -14,7 +14,7 @@ try:
         octree,
         transfer as amr_transfer,
     )
-    from intellfoam.autotune import colab_pack, cost_model, hw_probe, profiles
+    from intellfoam.autotune import blind_probe, colab_pack, cost_model, hw_probe, profiles
     from intellfoam.case.check import _estimate_submesh_dofs_vram
     from intellfoam.case import post
     from intellfoam.case.function_objects import (

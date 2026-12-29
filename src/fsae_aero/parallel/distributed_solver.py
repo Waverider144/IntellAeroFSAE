@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 
+from .. import compat
 from ..budget import BudgetExceededError
 from ..geometry.sdf_field import SignedDistanceField
 from ..physics import kernels
@@ -14,6 +15,17 @@ from ..physics.ibm_ac_solver import IBMMesh
 from .comm import get_mpi_comm, select_local_gpu
 from .domain_mesh import DistributedSubdomain, decompose_cutcell_mesh, decompose_ibm_mesh
 from .partition import compute_cell_weights, weighted_sfc_partition
+
+
+def _resolve_residual_interval(cfg: dict[str, Any], n_cells_global: int, comm: Any) -> int:
+    val = cfg.get("residual_interval", 1)
+    if val != "auto":
+        return max(1, int(val))
+    bp = compat.blind_probe.calibrate_blind(comm=comm, use_cache=True)
+    sp = compat.blind_probe.BlindRuntimeScheduler(bp).strong_scaling_plan(
+        n_cells_global, int(comm.Get_size())
+    )
+    return int(sp["residual_interval"])
 
 
 class DistributedIBMACSolver:
@@ -159,44 +171,51 @@ class DistributedIBMACSolver:
         self._d_s1 = cp.zeros((n_tot, 4), dtype=cp.float64)
         self._d_s2 = cp.zeros((n_tot, 4), dtype=cp.float64)
         self._d_rhs = cp.zeros((n_tot, 4), dtype=cp.float64)
-        self._d_scale_own = cp.asarray(self.local_scale[:n_own, None], dtype=cp.float64)
+        self._d_scale_own = cp.asarray(self.local_scale[:n_own], dtype=cp.float64)
         sig = self.local_sigma[:n_own]
-        self._d_denom_inv = cp.asarray((1.0 / (1.0 + self.dt * sig))[:, None], dtype=cp.float64)
+        self._d_denom_inv = cp.asarray(1.0 / (1.0 + self.dt * sig), dtype=cp.float64)
         self._d_brink_target = cp.asarray((self.dt * sig)[:, None] * self.local_body_vel[:n_own], dtype=cp.float64)
-        self._d_far_v = cp.asarray([self.speed, 0.0, 0.0], dtype=cp.float64)
 
         ground_active = abs(float(self.mesh.origin[2])) < 1e-12
-        g_speed = float(self.cfg.get("ground_speed", 0.0))
-        self._d_ground_v = cp.asarray([g_speed, 0.0, 0.0], dtype=cp.float64)
-        self._d_bnd = []
+        self._ground_speed = float(self.cfg.get("ground_speed", 0.0))
+        bnd_ids_list: list[np.ndarray] = []
+        bnd_area_list: list[np.ndarray] = []
+        bnd_fcode_list: list[np.ndarray] = []
+        self._d_ground_wm = None
         for f, (ids, area) in enumerate(self.sub.boundary):
             if not len(ids):
                 continue
-            d_ids = cp.asarray(ids, dtype=cp.int32)
-            d_area = cp.asarray(area, dtype=cp.float64)
-            d_gin = None
-            d_gout = None
-            d_a_rho = None
+            bnd_ids_list.append(np.asarray(ids, dtype=np.int32))
+            bnd_area_list.append(np.asarray(area, dtype=np.float64))
+            bnd_fcode_list.append(np.full(len(ids), f, dtype=np.int32))
             if f == 4 and ground_active:
+                d_ids = cp.asarray(ids, dtype=cp.int32)
                 gin_host = np.zeros((len(ids), 8), dtype=np.float64)
                 gin_host[:, 3:6] = np.array([0.0, 0.0, -1.0], dtype=np.float64)
                 gin_host[:, 6] = 0.5 * self.local_dx[ids]
-                d_gin = cp.asarray(gin_host, dtype=cp.float64)
+                d_gin = cp.asarray(gin_host, dtype=np.float64)
                 d_gout = cp.empty((len(ids), 4), dtype=cp.float64)
-                d_a_rho = cp.asarray((area / self.rho)[:, None], dtype=cp.float64)
-            self._d_bnd.append((f, d_ids, d_area, d_gin, d_gout, d_a_rho))
+                d_a_rho = cp.asarray(area / self.rho, dtype=cp.float64)
+                self._d_ground_wm = (d_ids, d_gin, d_gout, d_a_rho)
+
+        self._has_bnd_gpu = bool(bnd_ids_list)
+        if self._has_bnd_gpu:
+            self._d_bnd_ids = cp.asarray(np.concatenate(bnd_ids_list), dtype=cp.int32)
+            self._d_bnd_area = cp.asarray(np.concatenate(bnd_area_list), dtype=cp.float64)
+            self._d_bnd_fcode = cp.asarray(np.concatenate(bnd_fcode_list), dtype=cp.int32)
 
         self._has_wm_gpu = bool(self.enable_wm and len(self.owned_band_l))
         if self._has_wm_gpu:
             self._d_band_l = cp.asarray(self.owned_band_l, dtype=cp.int32)
-            self._d_band_ref_l = cp.asarray(self.band_ref_l, dtype=cp.int32)
-            self._d_band_ref_w = cp.asarray(self.band_ref_weights[:, :, None], dtype=cp.float64)
+            self._d_band_ref_l = cp.asarray(np.ascontiguousarray(self.band_ref_l), dtype=cp.int32)
+            self._d_band_ref_w = cp.asarray(np.ascontiguousarray(self.band_ref_weights), dtype=cp.float64)
+            self._k_nn = int(self.band_ref_l.shape[1]) if self.band_ref_l.ndim == 2 else 1
             wmin_host = np.zeros((len(self.owned_band_l), 8), dtype=np.float64)
             wmin_host[:, 3:6] = self.band_normals
             wmin_host[:, 6] = self.band_h_wm
             self._d_wm_in = cp.asarray(wmin_host, dtype=cp.float64)
             self._d_wm_out = cp.empty((len(self.owned_band_l), 4), dtype=cp.float64)
-            self._d_wm_a_rho = cp.asarray((self.band_area / self.rho)[:, None], dtype=cp.float64)
+            self._d_wm_a_rho = cp.asarray(self.band_area / self.rho, dtype=cp.float64)
         self._cuda_ready = True
 
     def _gpu_stage(
@@ -209,8 +228,6 @@ class DistributedIBMACSolver:
         blend_alpha: float = 1.0,
         overlap_bcast: tuple[Any, Any] | None = None,
     ) -> None:
-        import cupy as cp  # type: ignore
-
         n_own = self.sub.n_owned
         nu = self.mu / self.rho
         farfield = bool(self.cfg.get("farfield", True))
@@ -255,58 +272,41 @@ class DistributedIBMACSolver:
                     )
 
         with self._c_stream:
-            for f, d_ids, d_area, d_gin, d_gout, d_a_rho in self._d_bnd:
-                axis = f // 2
-                sign = 2 * (f % 2) - 1
-                if farfield and f != 4:
-                    ev_ids = d_eval[d_ids]
-                    vel_ids = ev_ids[:, 1:]
-                    p_ids = ev_ids[:, 0]
-                    normal = vel_ids[:, axis] * sign
-                    target = self.speed * sign if axis == 0 else 0.0
-                    un = 0.5 * (normal + target + p_ids / self.c)
-                    p = 0.5 * (p_ids + self.c * (normal - target))
-                    v = cp.where((un > 0)[:, None], vel_ids, self._d_far_v)
-                    v[:, axis] = un * sign
-                    self._d_rhs[d_ids, 0] -= d_area * (self.c**2) * un
-                    self._d_rhs[d_ids, 1:] -= (d_area * un)[:, None] * v
-                    self._d_rhs[d_ids, axis + 1] -= sign * d_area * p
-                elif f == 0:
-                    self._d_rhs[d_ids, 0] += d_area * (self.c**2) * self.speed
-                    self._d_rhs[d_ids, 1] += d_area * (self.speed**2 + d_eval[d_ids, 0])
-                elif f == 1:
-                    vel_ids = d_eval[d_ids, 1:]
-                    q = d_area * vel_ids[:, 0]
-                    self._d_rhs[d_ids, 0] -= q * (self.c**2)
-                    self._d_rhs[d_ids, 1:] -= q[:, None] * vel_ids
-                else:
-                    self._d_rhs[d_ids, axis + 1] -= sign * d_area * d_eval[d_ids, 0]
-
-                if d_gin is not None:
-                    d_gin[:, :3] = d_eval[d_ids, 1:] - self._d_ground_v
-                    kernels.offwall_wall_model_cuda_dev(
-                        d_gin, d_gout, self.rho, self.mu, law=self.law, stream=self._c_stream.ptr
-                    )
-                    self._d_rhs[d_ids, 1:] += d_gout[:, :3] * d_a_rho
-
-            if self._has_wm_gpu:
-                self._d_wm_in[:, :3] = (self._d_band_ref_w * d_eval[self._d_band_ref_l, 1:]).sum(1)
-                kernels.offwall_wall_model_cuda_dev(
-                    self._d_wm_in, self._d_wm_out, self.rho, self.mu, law=self.law, stream=self._c_stream.ptr
+            if self._has_bnd_gpu:
+                kernels.ac_boundary_cuda_dev(
+                    self._d_bnd_ids, self._d_bnd_area, self._d_bnd_fcode,
+                    d_eval, self._d_rhs, farfield, self.speed, self.c,
+                    stream=self._c_stream.ptr,
                 )
-                self._d_rhs[self._d_band_l, 1:] += self._d_wm_out[:, :3] * self._d_wm_a_rho
-
+            if self._d_ground_wm is not None:
+                d_ids, d_gin, d_gout, d_a_rho = self._d_ground_wm
+                kernels.wm_gather_cuda_dev(
+                    d_ids, None, d_eval, d_gin,
+                    k_nn=0, ground_speed=self._ground_speed, stream=self._c_stream.ptr,
+                )
+                kernels.offwall_wall_model_cuda_dev(
+                    d_gin, d_gout, self.rho, self.mu, law=self.law, stream=self._c_stream.ptr,
+                )
+                kernels.wm_scatter_cuda_dev(
+                    d_ids, d_a_rho, d_gout, self._d_rhs, stream=self._c_stream.ptr,
+                )
+            if self._has_wm_gpu:
+                kernels.wm_gather_cuda_dev(
+                    self._d_band_ref_l, self._d_band_ref_w, d_eval, self._d_wm_in,
+                    k_nn=self._k_nn, stream=self._c_stream.ptr,
+                )
+                kernels.offwall_wall_model_cuda_dev(
+                    self._d_wm_in, self._d_wm_out, self.rho, self.mu, law=self.law, stream=self._c_stream.ptr,
+                )
+                kernels.wm_scatter_cuda_dev(
+                    self._d_band_l, self._d_wm_a_rho, self._d_wm_out, self._d_rhs, stream=self._c_stream.ptr,
+                )
             if n_own:
-                rhs_own = self._d_rhs[:n_own] * self._d_scale_own
-                nxt0 = d_base[:n_own, 0] + rhs_own[:, 0]
-                nxtv = (d_base[:n_own, 1:] + rhs_own[:, 1:] + self._d_brink_target) * self._d_denom_inv
-                if blend_state is None:
-                    d_out[:n_own, 0] = nxt0
-                    d_out[:n_own, 1:] = nxtv
-                else:
-                    c1 = 1.0 - blend_alpha
-                    d_out[:n_own, 0] = c1 * blend_state[:n_own, 0] + blend_alpha * nxt0
-                    d_out[:n_own, 1:] = c1 * blend_state[:n_own, 1:] + blend_alpha * nxtv
+                kernels.ibm_rk3_stage_cuda_dev(
+                    n_own, d_base, self._d_rhs, self._d_scale_own, self._d_denom_inv,
+                    self._d_brink_target, d_out,
+                    d_blend_state=blend_state, blend_alpha=blend_alpha, stream=self._c_stream.ptr,
+                )
 
     def _forward_cuda(self, max_wall_sec: float | None = None) -> dict[str, Any]:
         import cupy as cp  # type: ignore
@@ -321,7 +321,7 @@ class DistributedIBMACSolver:
 
         tol = float(self.cfg.get("tolerance", 1e-6))
         steps = int(self.cfg.get("steps", 500))
-        res_interval = max(1, int(self.cfg.get("residual_interval", 1)))
+        res_interval = _resolve_residual_interval(self.cfg, len(self.mesh.dx), self.comm)
         n_own = self.sub.n_owned
         residual = np.inf
         step = 0
@@ -473,7 +473,7 @@ class DistributedIBMACSolver:
         state = self.sub.sf_comm.bcast(self.state.copy())
         tol = float(self.cfg.get("tolerance", 1e-6))
         steps = int(self.cfg.get("steps", 500))
-        res_interval = max(1, int(self.cfg.get("residual_interval", 1)))
+        res_interval = _resolve_residual_interval(self.cfg, len(self.mesh.dx), self.comm)
         n_own = self.sub.n_owned
         residual = np.inf
         step = 0
@@ -641,83 +641,97 @@ class DistributedCutCellACSolver:
         self._d_s2 = cp.zeros((n_tot, 4), dtype=cp.float64)
         self._d_rhs = cp.zeros((n_tot, 4), dtype=cp.float64)
         self._d_wall = cp.zeros((n_tot, 4), dtype=cp.float64)
-        self._d_scale_full = cp.asarray(self.local_scale[:, None], dtype=cp.float64)
+        self._d_weighted = cp.zeros((n_tot, 4), dtype=cp.float64)
+        self._d_d0 = cp.zeros((max(n_own, 1), 4), dtype=cp.float64)
+        self._d_scale_full = cp.asarray(self.local_scale, dtype=cp.float64)
 
         ground_active = abs(float(self.mesh.origin[2])) < 1e-12
-        g_speed = float(self.cfg.get("ground_speed", 0.0))
-        self._d_ground_v = cp.asarray([g_speed, 0.0, 0.0], dtype=cp.float64)
-        self._d_far_v = cp.asarray([self.speed, 0.0, 0.0], dtype=cp.float64)
-        self._d_bnd = []
-        self._d_ground_bnd = None
+        self._ground_speed = float(self.cfg.get("ground_speed", 0.0))
+        bnd_ids_list: list[np.ndarray] = []
+        bnd_area_list: list[np.ndarray] = []
+        bnd_fcode_list: list[np.ndarray] = []
+        self._d_ground_wm = None
         for f, (ids, area) in enumerate(self.sub.boundary):
             if not len(ids):
                 continue
-            d_ids = cp.asarray(ids, dtype=cp.int32)
-            d_area = cp.asarray(area, dtype=cp.float64)
-            self._d_bnd.append((f, d_ids, d_area))
+            bnd_ids_list.append(np.asarray(ids, dtype=np.int32))
+            bnd_area_list.append(np.asarray(area, dtype=np.float64))
+            bnd_fcode_list.append(np.full(len(ids), f, dtype=np.int32))
             if f == 4 and ground_active:
+                d_ids = cp.asarray(ids, dtype=cp.int32)
                 gin_host = np.zeros((len(ids), 8), dtype=np.float64)
                 gin_host[:, 3:6] = np.array([0.0, 0.0, -1.0], dtype=np.float64)
                 gin_host[:, 6] = 0.5 * self.local_dx[ids]
-                d_gin = cp.asarray(gin_host, dtype=cp.float64)
+                d_gin = cp.asarray(gin_host, dtype=np.float64)
                 d_gout = cp.empty((len(ids), 4), dtype=cp.float64)
-                d_a_rho = cp.asarray((area / self.rho)[:, None], dtype=cp.float64)
-                self._d_ground_bnd = (d_ids, d_gin, d_gout, d_a_rho)
+                d_a_rho = cp.asarray(area / self.rho, dtype=cp.float64)
+                self._d_ground_wm = (d_ids, d_gin, d_gout, d_a_rho)
+
+        self._has_bnd_gpu = bool(bnd_ids_list)
+        if self._has_bnd_gpu:
+            self._d_bnd_ids = cp.asarray(np.concatenate(bnd_ids_list), dtype=cp.int32)
+            self._d_bnd_area = cp.asarray(np.concatenate(bnd_area_list), dtype=cp.float64)
+            self._d_bnd_fcode = cp.asarray(np.concatenate(bnd_fcode_list), dtype=cp.int32)
 
         self._has_raw_facets = bool(len(self.raw_facet_cell_l))
         if self._has_raw_facets:
+            self._d_raw_cell_l = cp.asarray(self.raw_facet_cell_l, dtype=cp.int32)
             self._d_raw_sampler = cp.asarray(self.raw_facet_sampler_l, dtype=cp.int32)
+            self._d_raw_a_rho = cp.asarray(self.raw_facet_area / self.rho, dtype=cp.float64)
             rin = np.zeros((len(self.raw_facet_cell_l), 8), dtype=np.float64)
             rin[:, 3:6] = self.raw_facet_normal
             rin[:, 6] = self.raw_facet_distance
             self._d_raw_in = cp.asarray(rin, dtype=cp.float64)
             self._d_raw_out = cp.empty((len(self.raw_facet_cell_l), 4), dtype=cp.float64)
-            cols = np.arange(len(self.raw_facet_cell_l), dtype=np.int32)
-            vals = self.raw_facet_area / self.rho
-            fg_host = csr_matrix((vals, (self.raw_facet_cell_l, cols)), shape=(n_tot, len(cols)))
-            self._d_facet_gather = cpx_sp.csr_matrix(fg_host)
 
-        self._has_wall_ids = bool(len(self.wall_ids))
-        if self._has_wall_ids:
-            self._d_wall_ids = cp.asarray(self.wall_ids, dtype=cp.int32)
-            self._d_wall_An = cp.asarray(
-                self.local_A_wall[self.wall_ids, None] * self.local_n_wall[self.wall_ids],
-                dtype=cp.float64,
+        wall_an_host = np.zeros((n_tot, 3), dtype=np.float64)
+        if len(self.wall_ids):
+            wall_an_host[self.wall_ids] = (
+                self.local_A_wall[self.wall_ids, None] * self.local_n_wall[self.wall_ids]
             )
+        self._d_wall_an_full = cp.asarray(wall_an_host, dtype=cp.float64)
 
         assert self.sub.srd_M_local is not None and self.sub.srd_MT_local is not None
         assert self.sub.srd_weights is not None and self.sub.srd_V_hat is not None and self.sub.srd_N is not None
         self._d_srd_M = cpx_sp.csr_matrix(self.sub.srd_M_local)
         self._d_srd_MT = cpx_sp.csr_matrix(self.sub.srd_MT_local)
-        self._d_srd_w = cp.asarray(self.sub.srd_weights[:, None], dtype=cp.float64)
+        self._d_srd_w = cp.asarray(self.sub.srd_weights, dtype=cp.float64)
         vhat = self.sub.srd_V_hat
         vhat_inv = np.divide(1.0, vhat, out=np.zeros_like(vhat), where=vhat > 0)
-        self._d_srd_vhat_inv = cp.asarray(vhat_inv[:, None], dtype=cp.float64)
-        self._d_srd_n_inv = cp.asarray((1.0 / self.sub.srd_N)[:, None], dtype=cp.float64)
+        self._d_srd_vhat_inv = cp.asarray(vhat_inv, dtype=cp.float64)
+        self._d_srd_n_inv = cp.asarray(1.0 / self.sub.srd_N, dtype=cp.float64)
         self._cuda_ready = True
 
     def _wall_source_gpu(self, d_eval: Any) -> None:
         with self._c_stream:
             self._d_wall.fill(0.0)
-            if self._d_ground_bnd is not None:
-                d_ids, d_gin, d_gout, d_a_rho = self._d_ground_bnd
-                d_gin[:, :3] = d_eval[d_ids, 1:] - self._d_ground_v
-                kernels.offwall_wall_model_cuda_dev(
-                    d_gin, d_gout, self.rho, self.mu, law=self.law, stream=self._c_stream.ptr
+            if self._d_ground_wm is not None:
+                d_ids, d_gin, d_gout, d_a_rho = self._d_ground_wm
+                kernels.wm_gather_cuda_dev(
+                    d_ids, None, d_eval, d_gin,
+                    k_nn=0, ground_speed=self._ground_speed, stream=self._c_stream.ptr,
                 )
-                self._d_wall[d_ids, 1:] += d_gout[:, :3] * d_a_rho
+                kernels.offwall_wall_model_cuda_dev(
+                    d_gin, d_gout, self.rho, self.mu, law=self.law, stream=self._c_stream.ptr,
+                )
+                kernels.wm_scatter_cuda_dev(
+                    d_ids, d_a_rho, d_gout, self._d_wall, stream=self._c_stream.ptr,
+                )
             if self._has_raw_facets:
-                self._d_raw_in[:, :3] = d_eval[self._d_raw_sampler, 1:]
-                kernels.offwall_wall_model_cuda_dev(
-                    self._d_raw_in, self._d_raw_out, self.rho, self.mu, law=self.law, stream=self._c_stream.ptr
+                kernels.wm_gather_cuda_dev(
+                    self._d_raw_sampler, None, d_eval, self._d_raw_in,
+                    k_nn=0, stream=self._c_stream.ptr,
                 )
-                self._d_wall[:, 1:] += self._d_facet_gather @ self._d_raw_out[:, :3]
+                kernels.offwall_wall_model_cuda_dev(
+                    self._d_raw_in, self._d_raw_out, self.rho, self.mu, law=self.law, stream=self._c_stream.ptr,
+                )
+                kernels.wm_scatter_cuda_dev(
+                    self._d_raw_cell_l, self._d_raw_a_rho, self._d_raw_out, self._d_wall, stream=self._c_stream.ptr,
+                )
 
-    def _increment_owned_gpu(
+    def _increment_raw_gpu(
         self, d_eval: Any, *, overlap_bcast: tuple[Any, Any] | None = None
     ) -> Any:
-        import cupy as cp  # type: ignore
-
         nu = self.mu / self.rho
         farfield = bool(self.cfg.get("farfield", False))
 
@@ -761,40 +775,22 @@ class DistributedCutCellACSolver:
                     )
 
         with self._c_stream:
-            for f, d_ids, d_area in self._d_bnd:
-                axis = f // 2
-                sign = 2 * (f % 2) - 1
-                if farfield and f != 4:
-                    ev_ids = d_eval[d_ids]
-                    vel_ids = ev_ids[:, 1:]
-                    p_ids = ev_ids[:, 0]
-                    normal = vel_ids[:, axis] * sign
-                    target = self.speed * sign if axis == 0 else 0.0
-                    un = 0.5 * (normal + target + p_ids / self.c)
-                    p = 0.5 * (p_ids + self.c * (normal - target))
-                    v = cp.where((un > 0)[:, None], vel_ids, self._d_far_v)
-                    v[:, axis] = un * sign
-                    self._d_rhs[d_ids, 0] -= d_area * (self.c**2) * un
-                    self._d_rhs[d_ids, 1:] -= (d_area * un)[:, None] * v
-                    self._d_rhs[d_ids, axis + 1] -= sign * d_area * p
-                elif f == 0:
-                    self._d_rhs[d_ids, 0] += d_area * (self.c**2) * self.speed
-                    self._d_rhs[d_ids, 1] += d_area * (self.speed**2 + d_eval[d_ids, 0])
-                elif f == 1:
-                    vel_ids = d_eval[d_ids, 1:]
-                    q = d_area * vel_ids[:, 0]
-                    self._d_rhs[d_ids, 0] -= q * (self.c**2)
-                    self._d_rhs[d_ids, 1:] -= q[:, None] * vel_ids
-                else:
-                    self._d_rhs[d_ids, axis + 1] -= sign * d_area * d_eval[d_ids, 0]
-
-            self._d_rhs += self._d_wall
-            if self._has_wall_ids:
-                self._d_rhs[self._d_wall_ids, 1:] -= d_eval[self._d_wall_ids, 0:1] * self._d_wall_An
-            raw = self._d_rhs * self._d_scale_full
-            q_buf = self._d_srd_M @ (raw * self._d_srd_w)
-            q_buf *= self._d_srd_vhat_inv
-            return (self._d_srd_MT @ q_buf) * self._d_srd_n_inv
+            if self._has_bnd_gpu:
+                kernels.ac_boundary_cuda_dev(
+                    self._d_bnd_ids, self._d_bnd_area, self._d_bnd_fcode,
+                    d_eval, self._d_rhs, farfield, self.speed, self.c,
+                    stream=self._c_stream.ptr,
+                )
+            kernels.cutcell_wall_scale_cuda_dev(
+                d_eval, self._d_wall, self._d_wall_an_full,
+                self._d_scale_full, self._d_srd_w, self._d_rhs, self._d_weighted,
+                stream=self._c_stream.ptr,
+            )
+            q_buf = self._d_srd_M @ self._d_weighted
+            kernels.cutcell_srd_post_cuda_dev(
+                self._d_srd_vhat_inv, q_buf, stream=self._c_stream.ptr,
+            )
+            return self._d_srd_MT @ q_buf
 
     def _forward_cuda(self, max_wall_sec: float | None = None) -> dict[str, Any]:
         import cupy as cp  # type: ignore
@@ -809,7 +805,7 @@ class DistributedCutCellACSolver:
 
         tol = float(self.cfg.get("tolerance", 1e-6))
         steps = int(self.cfg.get("steps", 500))
-        res_interval = max(1, int(self.cfg.get("residual_interval", 1)))
+        res_interval = _resolve_residual_interval(self.cfg, len(self.mesh.dx), self.comm)
         wall_interval = int(self.cfg.get("wall_interval", 1))
         n_own = self.sub.n_owned
         residual = np.inf
@@ -819,12 +815,16 @@ class DistributedCutCellACSolver:
             if not wall_computed or (step - 1) % wall_interval == 0:
                 self._wall_source_gpu(self._d_state)
                 wall_computed = True
-            d0 = self._increment_owned_gpu(self._d_state)
+            inc0 = self._increment_raw_gpu(self._d_state)
             if (step - 1) % res_interval == 0 or step == steps:
                 with self._c_stream:
                     if n_own:
-                        max_p = float(cp.max(cp.abs(d0[:, 0])).item()) / self.c
-                        max_u = float(cp.max(cp.abs(d0[:, 1:])).item())
+                        kernels.cutcell_rk3_update_cuda_dev(
+                            n_own, None, None, inc0, self._d_srd_n_inv, 0, self._d_d0,
+                            stream=self._c_stream.ptr,
+                        )
+                        max_p = float(cp.max(cp.abs(self._d_d0[:n_own, 0])).item()) / self.c
+                        max_u = float(cp.max(cp.abs(self._d_d0[:n_own, 1:])).item())
                         loc_res = max(max_p, max_u) / self.speed
                     else:
                         loc_res = 0.0
@@ -834,21 +834,30 @@ class DistributedCutCellACSolver:
 
             with self._c_stream:
                 if n_own:
-                    self._d_s1[:n_own] = self._d_state[:n_own] + d0
+                    kernels.cutcell_rk3_update_cuda_dev(
+                        n_own, self._d_state, None, inc0, self._d_srd_n_inv, 1, self._d_s1,
+                        stream=self._c_stream.ptr,
+                    )
                 ev1 = self._c_stream.record()
             h1 = self.sub.sf_comm.bcast_device_begin(self._d_s1, self._x_stream, ev1)
-            d1 = self._increment_owned_gpu(self._d_s1, overlap_bcast=(h1, self._d_s1))
+            inc1 = self._increment_raw_gpu(self._d_s1, overlap_bcast=(h1, self._d_s1))
 
             with self._c_stream:
                 if n_own:
-                    self._d_s2[:n_own] = 0.75 * self._d_state[:n_own] + 0.25 * (self._d_s1[:n_own] + d1)
+                    kernels.cutcell_rk3_update_cuda_dev(
+                        n_own, self._d_state, self._d_s1, inc1, self._d_srd_n_inv, 2, self._d_s2,
+                        stream=self._c_stream.ptr,
+                    )
                 ev2 = self._c_stream.record()
             h2 = self.sub.sf_comm.bcast_device_begin(self._d_s2, self._x_stream, ev2)
-            d2 = self._increment_owned_gpu(self._d_s2, overlap_bcast=(h2, self._d_s2))
+            inc2 = self._increment_raw_gpu(self._d_s2, overlap_bcast=(h2, self._d_s2))
 
             with self._c_stream:
                 if n_own:
-                    self._d_state[:n_own] = (self._d_state[:n_own] + 2.0 * (self._d_s2[:n_own] + d2)) / 3.0
+                    kernels.cutcell_rk3_update_cuda_dev(
+                        n_own, self._d_state, self._d_s2, inc2, self._d_srd_n_inv, 3, self._d_state,
+                        stream=self._c_stream.ptr,
+                    )
                 ev3 = self._c_stream.record()
             h3 = self.sub.sf_comm.bcast_device_begin(self._d_state, self._x_stream, ev3)
             ev3_end = self.sub.sf_comm.bcast_device_end(h3, self._d_state, self._x_stream)
@@ -989,7 +998,7 @@ class DistributedCutCellACSolver:
         state = self.sub.sf_comm.bcast(self.state.copy())
         tol = float(self.cfg.get("tolerance", 1e-6))
         steps = int(self.cfg.get("steps", 500))
-        res_interval = max(1, int(self.cfg.get("residual_interval", 1)))
+        res_interval = _resolve_residual_interval(self.cfg, len(self.mesh.dx), self.comm)
         n_own = self.sub.n_owned
         residual = np.inf
         step = 0

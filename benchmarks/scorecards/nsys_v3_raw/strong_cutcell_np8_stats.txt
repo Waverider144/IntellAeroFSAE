@@ -1,0 +1,81 @@
+Generating SQLite file /data/rankyee/tanhuaye/Tmp/intellaero_reg/nsys_v3_out/strong_cutcell_np8.sqlite from /data/rankyee/tanhuaye/Tmp/intellaero_reg/nsys_v3_out/strong_cutcell_np8.nsys-rep
+Processing [/data/rankyee/tanhuaye/Tmp/intellaero_reg/nsys_v3_out/strong_cutcell_np8.sqlite] with [/usr/local/cuda-12.6/nsight-systems-2024.5.1/host-linux-x64/reports/nvtx_sum.py]... 
+
+ ** NVTX Range Summary (nvtx_sum):
+
+ Time (%)  Total Time (ns)  Instances   Avg (ns)    Med (ns)   Min (ns)  Max (ns)  StdDev (ns)   Style               Range             
+ --------  ---------------  ---------  ----------  ----------  --------  --------  -----------  -------  ------------------------------
+     97.9        228033296          8  28504162.0  28504018.5  28502716  28505841       1133.0  PushPop  :measure_20_steps             
+      2.1          4793849        368     13026.8     11237.0      9625     93672       9322.7  PushPop  CCCL:cub::DeviceReduce::Reduce
+
+Processing [/data/rankyee/tanhuaye/Tmp/intellaero_reg/nsys_v3_out/strong_cutcell_np8.sqlite] with [/usr/local/cuda-12.6/nsight-systems-2024.5.1/host-linux-x64/reports/cuda_api_sum.py]... 
+
+ ** CUDA API Summary (cuda_api_sum):
+
+ Time (%)  Total Time (ns)  Num Calls  Avg (ns)   Med (ns)   Min (ns)  Max (ns)  StdDev (ns)               Name             
+ --------  ---------------  ---------  ---------  ---------  --------  --------  -----------  ------------------------------
+     31.7        109633992       9145    11988.4     3205.0      2394  10205131     251008.8  cudaLaunchKernel              
+     24.5         84997413         56  1517810.9   118895.0     67021   8415722    2326996.5  cuModuleLoadData              
+     12.2         42179395         32  1318106.1  1238770.5     61623   2789424    1264653.8  cuModuleUnload                
+      8.8         30534112         40   763352.8   183653.0      2173   3133725    1013929.9  cudaFree                      
+      4.0         13810449        394    35051.9     2939.5      1412   1446530     169584.3  cudaMalloc                    
+      3.6         12490934       1772     7049.1     5158.0      2494    101734       7812.5  cudaMemcpyAsync               
+      2.6          8975907       1888     4754.2     4627.0      2794     42795       2164.8  cudaMemsetAsync               
+      2.6          8864203         48   184670.9    95028.5     18468    764487     217470.3  cuLibraryUnload               
+      2.1          7383212       1552     4757.2     4171.5      2774     24257       2183.2  cuLaunchKernel                
+      2.0          6846000         71    96422.5     3015.0      2234   1074867     270587.3  cudaHostAlloc                 
+      1.3          4440917      20288      218.9      190.0        60     19219        207.5  cuGetProcAddress_v2           
+      1.0          3553454       1552     2289.6     1092.0       480      6069       2000.9  cudaStreamSynchronize         
+      0.9          3131607       1356     2309.4     2294.0      1282      8573        449.0  cudaEventRecord               
+      0.8          2773012         16   173313.3   114563.5     18448    574660     180983.6  cudaStreamCreateWithPriority  
+      0.5          1791312       1500     1194.2     1282.0       181      8283        571.8  cudaEventCreateWithFlags      
+      0.3          1171081       3428      341.6      310.0       190      7211        260.5  cudaStreamIsCapturing_v10000  
+      0.3          1082870       1136      953.2      921.0       741      3776        208.4  cudaStreamWaitEvent           
+      0.3          1056610       1500      704.4      651.0       170      5959        439.9  cudaEventDestroy              
+      0.2           655049         28    23394.6    21307.5      9023     47742      11303.5  cudaMemcpy                    
+      0.1           341424        434      786.7      581.0       301      9044        862.5  cudaEventQuery                
+      0.1           325592          8    40699.0    39239.0     28383     55584       9938.1  cudaMemGetInfo                
+      0.0           112870         32     3527.2     1597.5       571     15964       4111.9  cudaDeviceSynchronize         
+      0.0           105271         16     6579.4     5143.0      2023     17586       5010.9  cudaStreamDestroy             
+      0.0            50339         48     1048.7      997.0       430      2033        405.1  cuInit                        
+      0.0            14242         16      890.1      676.0       180      2554        640.3  cudaGetDriverEntryPoint_v11030
+      0.0            13286         48      276.8      110.0        80      1262        360.5  cuModuleGetLoadingMode        
+
+Processing [/data/rankyee/tanhuaye/Tmp/intellaero_reg/nsys_v3_out/strong_cutcell_np8.sqlite] with [/usr/local/cuda-12.6/nsight-systems-2024.5.1/host-linux-x64/reports/cuda_gpu_kern_sum.py]... 
+
+ ** CUDA GPU Kernel Summary (cuda_gpu_kern_sum):
+
+ Time (%)  Total Time (ns)  Instances  Avg (ns)  Med (ns)  Min (ns)  Max (ns)  StdDev (ns)                                                  Name                                                
+ --------  ---------------  ---------  --------  --------  --------  --------  -----------  ----------------------------------------------------------------------------------------------------
+     18.9          5613728        359   15637.1   16640.0      4736     18112       2738.4  offwall64_kernel(int, int, double, double, const double *, double *)                                
+     17.9          5332980       1104    4830.6    4639.5      4032      8512        874.9  ac_faces_kernel(int, double, double, double, const int *, const double *, const double *, double *,…
+     14.0          4158515       1104    3766.8    3680.5      3616      4320        151.4  void cusparse::load_balancing_kernel<(unsigned int)256, (unsigned int)1, (unsigned long)0, int, int…
+      9.2          2738017       1104    2480.1    2496.0      2304      2624         65.3  void cusparse::binary_search_partition_kernel<(int)256, (int)256, int, int, cusparse::CsrLoadBalanc…
+      5.9          1766665        736    2400.4    1983.5      1600      4224        952.2  cutcell_rk3_update_kernel(int, int, int, const double *, const double *, const double *, const doub…
+      5.6          1656989        368    4502.7    4495.5      4352      4704        102.9  void cub::_V_300500_SM_500_520_600_610_700_750_800_860_890_900_1000_1200::detail::reduce::DeviceRed…
+      3.3           987215        552    1788.4    1792.0      1728      1889         31.5  cutcell_wall_scale_kernel(int, const double *, const double *, const double *, const double *, cons…
+      3.2           942979        552    1708.3    1696.0      1663      1760         16.8  void transpose_readWrite_alignment_kernel<double, double, (int)1, (bool)0, (int)6, (int)4, (int)4>(…
+      2.8           833038        552    1509.1    1408.0      1312      1984        199.4  ac_boundary_kernel(int, int, double, double, const int *, const double *, const int *, const double…
+      2.8           826560        552    1497.4    1504.0      1471      1568         17.8  cutcell_srd_post_kernel(int, int, int, const double *, double *)                                    
+      2.8           826065        568    1454.3    1440.0      1408      1856         44.5  cupy_take                                                                                           
+      2.6           759811        568    1337.7    1344.0      1311      1568         29.3  cupy_scatter_update                                                                                 
+      2.3           672822        368    1828.3    1824.0      1728      2081         57.7  void cub::_V_300500_SM_500_520_600_610_700_750_800_860_890_900_1000_1200::detail::reduce::DeviceRed…
+      2.2           650527        621    1047.5    1056.0       993      1089         16.7  void cusparse::matrix_scalar_multiply_kernel<cusparse::MatrixWiseMulPolicy, (bool)1, long, double, …
+      1.8           523815        483    1084.5    1088.0      1024      1153         23.9  void cusparse::matrix_scalar_multiply_kernel<cusparse::MatrixWiseMulPolicy, (bool)0, long, double, …
+      1.7           502529        345    1456.6    1440.0      1375      1824         45.8  wm_gather_kernel(int, int, const int *, const double *, const double *, double *, double)           
+      1.5           438172        345    1270.1    1280.0      1184      1344         30.5  wm_scatter_kernel(int, const int *, const double *, const double *, double *)                       
+      1.4           424102        368    1152.5    1152.0      1087      1249         45.0  cupy_absolute__float64_float64                                                                      
+      0.1            21055         16    1315.9    1312.0      1280      1344         15.9  cupy_cub_all_pass1                                                                                  
+      0.1            20993         16    1312.1    1296.0      1248      1440         70.1  cupy_cub_all_pass2                                                                                  
+      0.1            20926         16    1307.9    1312.0      1152      1472         86.6  cupyx_scipy_sparse_has_canonical_format                                                             
+
+Processing [/data/rankyee/tanhuaye/Tmp/intellaero_reg/nsys_v3_out/strong_cutcell_np8.sqlite] with [/usr/local/cuda-12.6/nsight-systems-2024.5.1/host-linux-x64/reports/cuda_gpu_mem_time_sum.py]... 
+
+ ** CUDA GPU MemOps Summary (by Time) (cuda_gpu_mem_time_sum):
+
+ Time (%)  Total Time (ns)  Count  Avg (ns)  Med (ns)  Min (ns)  Max (ns)  StdDev (ns)           Operation          
+ --------  ---------------  -----  --------  --------  --------  --------  -----------  ----------------------------
+     41.9          2746249    818    3357.3    3136.0       383     18656       1907.6  [CUDA memcpy Host-to-Device]
+     29.4          1926076   1888    1020.2    1024.0       991      1408         32.1  [CUDA memset]               
+     28.7          1884943    982    1919.5    2080.0       863      9792       1097.9  [CUDA memcpy Device-to-Host]
+

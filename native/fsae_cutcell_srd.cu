@@ -174,6 +174,301 @@ extern "C" int fsae_ac_faces_cuda_dev(int nf, double c, double nu,
   return (int)cudaGetLastError();
 }
 
+__global__ void __launch_bounds__(128)
+ac_boundary_kernel(int nb, int farfield, double speed, double c,
+                   const int *bnd_ids, const double *bnd_area,
+                   const int *bnd_fcode, const double *state, double *rhs) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= nb)
+    return;
+  int cell = bnd_ids[i];
+  double area = bnd_area[i];
+  int f = bnd_fcode[i];
+  int axis = f / 2;
+  double sign = (f & 1) ? 1.0 : -1.0;
+  const double *st = state + cell * 4;
+  if (farfield && f != 4) {
+    double normal = st[axis + 1] * sign;
+    double target = (axis == 0) ? (speed * sign) : 0.0;
+    double un = 0.5 * (normal + target + st[0] / c);
+    double p = 0.5 * (st[0] + c * (normal - target));
+    double v0 = (un > 0.0) ? st[1] : speed;
+    double v1 = (un > 0.0) ? st[2] : 0.0;
+    double v2 = (un > 0.0) ? st[3] : 0.0;
+    if (axis == 0)
+      v0 = un * sign;
+    else if (axis == 1)
+      v1 = un * sign;
+    else
+      v2 = un * sign;
+    atomicAdd(&rhs[cell * 4 + 0], -area * (c * c) * un);
+    atomicAdd(&rhs[cell * 4 + 1], -area * un * v0);
+    atomicAdd(&rhs[cell * 4 + 2], -area * un * v1);
+    atomicAdd(&rhs[cell * 4 + 3], -area * un * v2);
+    atomicAdd(&rhs[cell * 4 + axis + 1], -sign * area * p);
+  } else if (f == 0) {
+    atomicAdd(&rhs[cell * 4 + 0], area * (c * c) * speed);
+    atomicAdd(&rhs[cell * 4 + 1], area * (speed * speed + st[0]));
+  } else if (f == 1) {
+    double q = area * st[1];
+    atomicAdd(&rhs[cell * 4 + 0], -q * (c * c));
+    atomicAdd(&rhs[cell * 4 + 1], -q * st[1]);
+    atomicAdd(&rhs[cell * 4 + 2], -q * st[2]);
+    atomicAdd(&rhs[cell * 4 + 3], -q * st[3]);
+  } else {
+    atomicAdd(&rhs[cell * 4 + axis + 1], -sign * area * st[0]);
+  }
+}
+
+extern "C" int fsae_ac_boundary_cuda_dev(int nb, int farfield, double speed,
+                                         double c, const int *d_bnd_ids,
+                                         const double *d_bnd_area,
+                                         const int *d_bnd_fcode,
+                                         const double *d_state, double *d_rhs,
+                                         void *stream) {
+  if (nb < 0)
+    return -1;
+  if (nb == 0)
+    return 0;
+  if (!d_bnd_ids || !d_bnd_area || !d_bnd_fcode || !d_state || !d_rhs)
+    return -1;
+  ac_boundary_kernel<<<(nb + 127u) / 128, 128, 0, (cudaStream_t)stream>>>(
+      nb, farfield, speed, c, d_bnd_ids, d_bnd_area, d_bnd_fcode, d_state,
+      d_rhs);
+  return (int)cudaGetLastError();
+}
+
+__global__ void __launch_bounds__(128)
+wm_gather_kernel(int n, int k_nn, const int *ref_cells,
+                 const double *ref_weights, const double *state, double *wm_in,
+                 double ground_speed) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n)
+    return;
+  if (k_nn <= 0) {
+    int c = ref_cells[i];
+    wm_in[i * 8 + 0] = state[c * 4 + 1] - ground_speed;
+    wm_in[i * 8 + 1] = state[c * 4 + 2];
+    wm_in[i * 8 + 2] = state[c * 4 + 3];
+  } else {
+    double u0 = 0.0, u1 = 0.0, u2 = 0.0;
+    int base = i * k_nn;
+    for (int k = 0; k < k_nn; ++k) {
+      int c = ref_cells[base + k];
+      double w = ref_weights[base + k];
+      u0 += w * state[c * 4 + 1];
+      u1 += w * state[c * 4 + 2];
+      u2 += w * state[c * 4 + 3];
+    }
+    wm_in[i * 8 + 0] = u0;
+    wm_in[i * 8 + 1] = u1;
+    wm_in[i * 8 + 2] = u2;
+  }
+}
+
+extern "C" int fsae_wm_gather_cuda_dev(int n, int k_nn, const int *d_ref_cells,
+                                       const double *d_ref_weights,
+                                       const double *d_state, double *d_wm_in,
+                                       double ground_speed, void *stream) {
+  if (n < 0)
+    return -1;
+  if (n == 0)
+    return 0;
+  if (!d_ref_cells || !d_state || !d_wm_in || (k_nn > 0 && !d_ref_weights))
+    return -1;
+  wm_gather_kernel<<<(n + 127u) / 128, 128, 0, (cudaStream_t)stream>>>(
+      n, k_nn, d_ref_cells, d_ref_weights, d_state, d_wm_in, ground_speed);
+  return (int)cudaGetLastError();
+}
+
+__global__ void __launch_bounds__(128)
+wm_scatter_kernel(int n, const int *cell_ids, const double *scale,
+                  const double *out_arr, double *rhs) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n)
+    return;
+  int c = cell_ids[i];
+  double s = scale[i];
+  atomicAdd(&rhs[c * 4 + 1], out_arr[i * 4 + 0] * s);
+  atomicAdd(&rhs[c * 4 + 2], out_arr[i * 4 + 1] * s);
+  atomicAdd(&rhs[c * 4 + 3], out_arr[i * 4 + 2] * s);
+}
+
+extern "C" int fsae_wm_scatter_cuda_dev(int n, const int *d_cell_ids,
+                                        const double *d_scale,
+                                        const double *d_out, double *d_rhs,
+                                        void *stream) {
+  if (n < 0)
+    return -1;
+  if (n == 0)
+    return 0;
+  if (!d_cell_ids || !d_scale || !d_out || !d_rhs)
+    return -1;
+  wm_scatter_kernel<<<(n + 127u) / 128, 128, 0, (cudaStream_t)stream>>>(
+      n, d_cell_ids, d_scale, d_out, d_rhs);
+  return (int)cudaGetLastError();
+}
+
+__global__ void __launch_bounds__(128)
+ibm_rk3_stage_kernel(int n_own, const double *base, const double *rhs,
+                     const double *scale, const double *denom_inv,
+                     const double *brink_target, const double *blend_state,
+                     double blend_alpha, double *out) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n_own)
+    return;
+  double sc = scale[i];
+  double dinv = denom_inv[i];
+  int o = i * 4;
+  double nxt0 = base[o + 0] + rhs[o + 0] * sc;
+  double nxt1 = (base[o + 1] + rhs[o + 1] * sc + brink_target[i * 3 + 0]) * dinv;
+  double nxt2 = (base[o + 2] + rhs[o + 2] * sc + brink_target[i * 3 + 1]) * dinv;
+  double nxt3 = (base[o + 3] + rhs[o + 3] * sc + brink_target[i * 3 + 2]) * dinv;
+  if (blend_state) {
+    double c1 = 1.0 - blend_alpha;
+    out[o + 0] = c1 * blend_state[o + 0] + blend_alpha * nxt0;
+    out[o + 1] = c1 * blend_state[o + 1] + blend_alpha * nxt1;
+    out[o + 2] = c1 * blend_state[o + 2] + blend_alpha * nxt2;
+    out[o + 3] = c1 * blend_state[o + 3] + blend_alpha * nxt3;
+  } else {
+    out[o + 0] = nxt0;
+    out[o + 1] = nxt1;
+    out[o + 2] = nxt2;
+    out[o + 3] = nxt3;
+  }
+}
+
+extern "C" int fsae_ibm_rk3_stage_cuda_dev(int n_own, const double *d_base,
+                                           const double *d_rhs,
+                                           const double *d_scale,
+                                           const double *d_denom_inv,
+                                           const double *d_brink_target,
+                                           const double *d_blend_state,
+                                           double blend_alpha, double *d_out,
+                                           void *stream) {
+  if (n_own < 0)
+    return -1;
+  if (n_own == 0)
+    return 0;
+  if (!d_base || !d_rhs || !d_scale || !d_denom_inv || !d_brink_target ||
+      !d_out)
+    return -1;
+  ibm_rk3_stage_kernel<<<(n_own + 127u) / 128, 128, 0, (cudaStream_t)stream>>>(
+      n_own, d_base, d_rhs, d_scale, d_denom_inv, d_brink_target, d_blend_state,
+      blend_alpha, d_out);
+  return (int)cudaGetLastError();
+}
+
+__global__ void __launch_bounds__(128)
+cutcell_wall_scale_kernel(int n_tot, const double *state, const double *wall,
+                          const double *wall_an, const double *scale,
+                          const double *srd_w, double *rhs, double *weighted) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n_tot)
+    return;
+  int o = i * 4;
+  double p = state[o + 0];
+  double factor = scale[i] * srd_w[i];
+  double r0 = rhs[o + 0] + wall[o + 0];
+  double r1 = rhs[o + 1] + wall[o + 1] - p * wall_an[i * 3 + 0];
+  double r2 = rhs[o + 2] + wall[o + 2] - p * wall_an[i * 3 + 1];
+  double r3 = rhs[o + 3] + wall[o + 3] - p * wall_an[i * 3 + 2];
+  weighted[o + 0] = r0 * factor;
+  weighted[o + 1] = r1 * factor;
+  weighted[o + 2] = r2 * factor;
+  weighted[o + 3] = r3 * factor;
+}
+
+extern "C" int fsae_cutcell_wall_scale_cuda_dev(
+    int n_tot, const double *d_state, const double *d_wall,
+    const double *d_wall_an, const double *d_scale, const double *d_srd_w,
+    double *d_rhs, double *d_weighted, void *stream) {
+  if (n_tot < 0)
+    return -1;
+  if (n_tot == 0)
+    return 0;
+  if (!d_state || !d_wall || !d_wall_an || !d_scale || !d_srd_w || !d_rhs ||
+      !d_weighted)
+    return -1;
+  cutcell_wall_scale_kernel<<<(n_tot + 127u) / 128, 128, 0,
+                              (cudaStream_t)stream>>>(
+      n_tot, d_state, d_wall, d_wall_an, d_scale, d_srd_w, d_rhs, d_weighted);
+  return (int)cudaGetLastError();
+}
+
+__global__ void __launch_bounds__(128)
+cutcell_srd_post_kernel(int n_tot, int q_row_stride, int q_col_stride,
+                        const double *vhat_inv, double *q_buf) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n_tot)
+    return;
+  double v = vhat_inv[i];
+  long long base = (long long)i * q_row_stride;
+  for (int j = 0; j < 4; ++j)
+    q_buf[base + (long long)j * q_col_stride] *= v;
+}
+
+extern "C" int fsae_cutcell_srd_post_cuda_dev(int n_tot, int q_row_stride,
+                                              int q_col_stride,
+                                              const double *d_vhat_inv,
+                                              double *d_q_buf, void *stream) {
+  if (n_tot < 0)
+    return -1;
+  if (n_tot == 0)
+    return 0;
+  if (!d_vhat_inv || !d_q_buf)
+    return -1;
+  cutcell_srd_post_kernel<<<(n_tot + 127u) / 128, 128, 0,
+                            (cudaStream_t)stream>>>(
+      n_tot, q_row_stride, q_col_stride, d_vhat_inv, d_q_buf);
+  return (int)cudaGetLastError();
+}
+
+__global__ void __launch_bounds__(128)
+cutcell_rk3_update_kernel(int n_own, int inc_row_stride, int inc_col_stride,
+                          const double *state, const double *s_prev,
+                          const double *inc, const double *n_inv,
+                          int stage_mode, double *out) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n_own)
+    return;
+  double ni = n_inv[i];
+  int o = i * 4;
+  long long ibase = (long long)i * inc_row_stride;
+  for (int j = 0; j < 4; ++j) {
+    double d = inc[ibase + (long long)j * inc_col_stride] * ni;
+    if (stage_mode == 0)
+      out[o + j] = d;
+    else if (stage_mode == 1)
+      out[o + j] = state[o + j] + d;
+    else if (stage_mode == 2)
+      out[o + j] = 0.75 * state[o + j] + 0.25 * (s_prev[o + j] + d);
+    else
+      out[o + j] = (state[o + j] + 2.0 * (s_prev[o + j] + d)) / 3.0;
+  }
+}
+
+extern "C" int fsae_cutcell_rk3_update_cuda_dev(
+    int n_own, int inc_row_stride, int inc_col_stride, const double *d_state,
+    const double *d_s_prev, const double *d_inc, const double *d_n_inv,
+    int stage_mode, double *d_out, void *stream) {
+  if (n_own < 0)
+    return -1;
+  if (n_own == 0)
+    return 0;
+  if (!d_inc || !d_n_inv || !d_out)
+    return -1;
+  if (stage_mode >= 1 && !d_state)
+    return -1;
+  if (stage_mode >= 2 && !d_s_prev)
+    return -1;
+  cutcell_rk3_update_kernel<<<(n_own + 127u) / 128, 128, 0,
+                              (cudaStream_t)stream>>>(
+      n_own, inc_row_stride, inc_col_stride, d_state, d_s_prev, d_inc, d_n_inv,
+      stage_mode, d_out);
+  return (int)cudaGetLastError();
+}
+
 extern "C" int fsae_srd_local_bytes(void) {
   cudaFuncAttributes a, b;
   if (cudaFuncGetAttributes(&a, gather64_kernel) ||

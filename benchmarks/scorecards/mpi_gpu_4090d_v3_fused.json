@@ -1,0 +1,756 @@
+{
+  "host": {
+    "node": "idc-node026",
+    "gpu": "8x NVIDIA GeForce RTX 4090 (24107 MiB)",
+    "python": "3.12.16"
+  },
+  "blind_probe": {
+    "hw_fingerprint": "x86_64_avx512f_c192_l3_32768k__cuda_sm89_nvidia_geforce_rtx_4090_24564m",
+    "mpi_size": 8,
+    "gpu_available": true,
+    "gpu_name": "NVIDIA GeForce RTX 4090",
+    "gpu_vram_mib": 24107.0625,
+    "cpu_triad_gb_s": 23.269631472617473,
+    "cpu_peak_gflops_f64": 2.994897652756083,
+    "cpu_omp_overhead_s": 1.7120037227869034e-06,
+    "gpu_triad_gb_s": 3640.8888827508363,
+    "gpu_peak_gflops_f64": 1154.8193994778353,
+    "gpu_peak_gflops_f32": 37449.14234348219,
+    "gpu_fp64_to_fp32_ratio": 0.030837005261318755,
+    "gpu_launch_latency_s": 0.00011998601257801056,
+    "pcie_h2d_alpha_s": 8.164429255853407e-06,
+    "pcie_h2d_gb_s": 26.755648490809577,
+    "pcie_d2h_alpha_s": 8.597827909818261e-06,
+    "pcie_d2h_gb_s": 26.774617960807625,
+    "mpi_alpha_s": 2.084330426421904e-06,
+    "mpi_beta_s_per_byte": 3.266870931943304e-10,
+    "mpi_bw_gb_s": 3.0610330828256753,
+    "mpi_allreduce_s": 1.368112862110138e-05,
+    "calibration_wall_s": 2.0057592750526965,
+    "policy": {
+      "device": "NVIDIA GeForce RTX 4090",
+      "precision": "mixed",
+      "extension_precision": "f32",
+      "ac_precision": "f64",
+      "total_vram_mib": 24107.0625,
+      "vram_budget_mib": 19285.65,
+      "ram_budget_mib": 96377.32187500001,
+      "scheduler_source": "blind_test",
+      "fp64_to_fp32_ratio": 0.035714287261045426,
+      "gpu_triad_gb_s": 3530.5589093991853,
+      "cpu_triad_gb_s": 23.278647337477334
+    },
+    "plan_dense": {
+      "device": "NVIDIA GeForce RTX 4090",
+      "precision": "mixed",
+      "extension_precision": "f32",
+      "ac_precision": "f64",
+      "total_vram_mib": 24107.0625,
+      "vram_budget_mib": 19285.65,
+      "ram_budget_mib": 96377.32187500001,
+      "scheduler_source": "blind_test",
+      "fp64_to_fp32_ratio": 0.035714287261045426,
+      "gpu_triad_gb_s": 3530.5589093991853,
+      "cpu_triad_gb_s": 23.278647337477334,
+      "p": 1,
+      "level": 0,
+      "cells": 300000,
+      "dofs": 9600000,
+      "estimated_vram_mib": 3955.0785,
+      "estimated_ram_mib": 5126.9535,
+      "estimated_wall_sec": 153.7,
+      "downgraded": false
+    },
+    "plan_small": {
+      "device": "NVIDIA GeForce RTX 4090",
+      "precision": "mixed",
+      "extension_precision": "f32",
+      "ac_precision": "f64",
+      "total_vram_mib": 24107.0625,
+      "vram_budget_mib": 19285.65,
+      "ram_budget_mib": 96377.32187500001,
+      "scheduler_source": "blind_test",
+      "fp64_to_fp32_ratio": 0.035714287261045426,
+      "gpu_triad_gb_s": 3530.5589093991853,
+      "cpu_triad_gb_s": 23.278647337477334,
+      "p": 1,
+      "level": 0,
+      "cells": 8000,
+      "dofs": 256000,
+      "estimated_vram_mib": 105.469,
+      "estimated_ram_mib": 136.719,
+      "estimated_wall_sec": 4.196,
+      "downgraded": false
+    }
+  },
+  "parity": {
+    "devices": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "cpu_ibm_diff": 1.7053025658242404e-13,
+    "cpu_cc_diff": 1.1368683772161603e-13,
+    "ibm_1vs4_force_rel": 6.967093222541388e-16,
+    "ibm_1vs4_state_rel": 0.0,
+    "cc_1vs4_force_rel": 4.13992857943878e-16,
+    "cc_1vs4_state_rel": 0.0
+  },
+  "rank_counts": [
+    1,
+    2,
+    4,
+    8
+  ],
+  "l7_ibm": [
+    {
+      "mode": "l7_ibm",
+      "ranks": 1,
+      "gpu_devices": [
+        0
+      ],
+      "n_steps": 20,
+      "n_cells": 34455,
+      "cells_per_rank_avg": 34455.0,
+      "owned_min": 34455,
+      "owned_max": 34455,
+      "ghost_total": 0,
+      "load_imbalance": 1.0,
+      "wall_s": 0.008589037926867604,
+      "step_ms": 0.4294518963433802,
+      "cells_per_s": 80230173.14248985,
+      "forces": [
+        473.07167870756876,
+        -0.04152583363402003,
+        -73.783073051456
+      ],
+      "speedup": 1.0,
+      "efficiency": 1.0
+    },
+    {
+      "mode": "l7_ibm",
+      "ranks": 2,
+      "gpu_devices": [
+        0,
+        1
+      ],
+      "n_steps": 20,
+      "n_cells": 34455,
+      "cells_per_rank_avg": 17227.5,
+      "owned_min": 16945,
+      "owned_max": 17510,
+      "ghost_total": 2414,
+      "load_imbalance": 1.0000721101843617,
+      "wall_s": 0.01381835900247097,
+      "step_ms": 0.6909179501235485,
+      "cells_per_s": 49868439.506946996,
+      "forces": [
+        473.0716787075686,
+        -0.04152583363401963,
+        -73.78307305145603
+      ],
+      "speedup": 0.6216,
+      "efficiency": 0.3108
+    },
+    {
+      "mode": "l7_ibm",
+      "ranks": 4,
+      "gpu_devices": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "n_steps": 20,
+      "n_cells": 34455,
+      "cells_per_rank_avg": 8613.75,
+      "owned_min": 8025,
+      "owned_max": 9485,
+      "ghost_total": 6833,
+      "load_imbalance": 1.0001201836406028,
+      "wall_s": 0.01480720704421401,
+      "step_ms": 0.7403603522107005,
+      "cells_per_s": 46538148.48015306,
+      "forces": [
+        473.07167870756916,
+        -0.04152583363401874,
+        -73.7830730514563
+      ],
+      "speedup": 0.5801,
+      "efficiency": 0.145
+    },
+    {
+      "mode": "l7_ibm",
+      "ranks": 8,
+      "gpu_devices": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "n_steps": 20,
+      "n_cells": 34455,
+      "cells_per_rank_avg": 4306.875,
+      "owned_min": 3895,
+      "owned_max": 5115,
+      "ghost_total": 10949,
+      "load_imbalance": 1.0003124774655674,
+      "wall_s": 0.01664646598510444,
+      "step_ms": 0.8323232992552221,
+      "cells_per_s": 41396173.85555704,
+      "forces": [
+        473.0716787075693,
+        -0.04152583363402007,
+        -73.78307305145634
+      ],
+      "speedup": 0.516,
+      "efficiency": 0.0645
+    }
+  ],
+  "l7_cutcell": [
+    {
+      "mode": "l7_cutcell",
+      "ranks": 1,
+      "gpu_devices": [
+        0
+      ],
+      "n_steps": 20,
+      "n_cells": 36548,
+      "cells_per_rank_avg": 36548.0,
+      "owned_min": 36548,
+      "owned_max": 36548,
+      "ghost_total": 0,
+      "load_imbalance": 1.0,
+      "wall_s": 0.012003093957901001,
+      "step_ms": 0.60015469789505,
+      "cells_per_s": 60897632.10749906,
+      "forces": [
+        90.39112737200938,
+        5.894086663408634e-05,
+        -149.5445979365069
+      ],
+      "speedup": 1.0,
+      "efficiency": 1.0
+    },
+    {
+      "mode": "l7_cutcell",
+      "ranks": 2,
+      "gpu_devices": [
+        0,
+        1
+      ],
+      "n_steps": 20,
+      "n_cells": 36548,
+      "cells_per_rank_avg": 18274.0,
+      "owned_min": 18099,
+      "owned_max": 18449,
+      "ghost_total": 2199,
+      "load_imbalance": 1.0000438692695766,
+      "wall_s": 0.02100734179839492,
+      "step_ms": 1.050367089919746,
+      "cells_per_s": 34795454.22809513,
+      "forces": [
+        90.39112737200956,
+        5.894086662117104e-05,
+        -149.54459793650733
+      ],
+      "speedup": 0.5714,
+      "efficiency": 0.2857
+    },
+    {
+      "mode": "l7_cutcell",
+      "ranks": 4,
+      "gpu_devices": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "n_steps": 20,
+      "n_cells": 36548,
+      "cells_per_rank_avg": 9137.0,
+      "owned_min": 7858,
+      "owned_max": 10591,
+      "ghost_total": 6619,
+      "load_imbalance": 1.0000438692695766,
+      "wall_s": 0.024974595056846738,
+      "step_ms": 1.248729752842337,
+      "cells_per_s": 29268142.219571594,
+      "forces": [
+        90.39112737200966,
+        5.89408666433755e-05,
+        -149.54459793650756
+      ],
+      "speedup": 0.4806,
+      "efficiency": 0.1202
+    },
+    {
+      "mode": "l7_cutcell",
+      "ranks": 8,
+      "gpu_devices": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "n_steps": 20,
+      "n_cells": 36548,
+      "cells_per_rank_avg": 4568.5,
+      "owned_min": 3816,
+      "owned_max": 5700,
+      "ghost_total": 10335,
+      "load_imbalance": 1.0002193463478832,
+      "wall_s": 0.026516717858612537,
+      "step_ms": 1.3258358929306269,
+      "cells_per_s": 27566005.864582773,
+      "forces": [
+        90.39112737200972,
+        5.894086663804643e-05,
+        -149.5445979365073
+      ],
+      "speedup": 0.4527,
+      "efficiency": 0.0566
+    }
+  ],
+  "dense_ibm": [
+    {
+      "mode": "dense_ibm",
+      "ranks": 1,
+      "gpu_devices": [
+        0
+      ],
+      "n_steps": 40,
+      "n_cells": 284369,
+      "cells_per_rank_avg": 284369.0,
+      "owned_min": 284369,
+      "owned_max": 284369,
+      "ghost_total": 0,
+      "load_imbalance": 1.0,
+      "wall_s": 0.0752359030302614,
+      "step_ms": 1.880897575756535,
+      "cells_per_s": 151187924.14075023,
+      "forces": [
+        395.65030455573526,
+        -0.06268590309142208,
+        -97.31884132722548
+      ],
+      "speedup": 1.0,
+      "efficiency": 1.0
+    },
+    {
+      "mode": "dense_ibm",
+      "ranks": 2,
+      "gpu_devices": [
+        0,
+        1
+      ],
+      "n_steps": 40,
+      "n_cells": 284369,
+      "cells_per_rank_avg": 142184.5,
+      "owned_min": 138610,
+      "owned_max": 145759,
+      "ghost_total": 9967,
+      "load_imbalance": 1.0000034303316787,
+      "wall_s": 0.0738117378205061,
+      "step_ms": 1.8452934455126524,
+      "cells_per_s": 154105029.03563812,
+      "forces": [
+        395.6503045557352,
+        -0.06268590309142297,
+        -97.31884132722547
+      ],
+      "speedup": 1.0193,
+      "efficiency": 0.5096
+    },
+    {
+      "mode": "dense_ibm",
+      "ranks": 4,
+      "gpu_devices": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "n_steps": 40,
+      "n_cells": 284369,
+      "cells_per_rank_avg": 71092.25,
+      "owned_min": 69304,
+      "owned_max": 72880,
+      "ghost_total": 23548,
+      "load_imbalance": 1.0000102909950364,
+      "wall_s": 0.07862179214134812,
+      "step_ms": 1.965544803533703,
+      "cells_per_s": 144676936.12923738,
+      "forces": [
+        395.65030455573276,
+        -0.06268590309141953,
+        -97.3188413272244
+      ],
+      "speedup": 0.9569,
+      "efficiency": 0.2392
+    },
+    {
+      "mode": "dense_ibm",
+      "ranks": 8,
+      "gpu_devices": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "n_steps": 40,
+      "n_cells": 284369,
+      "cells_per_rank_avg": 35546.125,
+      "owned_min": 32951,
+      "owned_max": 36441,
+      "ghost_total": 39567,
+      "load_imbalance": 1.0000377336484665,
+      "wall_s": 0.08734366507269442,
+      "step_ms": 2.1835916268173605,
+      "cells_per_s": 130229937.00267799,
+      "forces": [
+        395.6503045557334,
+        -0.0626859030914213,
+        -97.31884132722429
+      ],
+      "speedup": 0.8614,
+      "efficiency": 0.1077
+    }
+  ],
+  "dense_cutcell": [
+    {
+      "mode": "dense_cutcell",
+      "ranks": 1,
+      "gpu_devices": [
+        0
+      ],
+      "n_steps": 40,
+      "n_cells": 277572,
+      "cells_per_rank_avg": 277572.0,
+      "owned_min": 277572,
+      "owned_max": 277572,
+      "ghost_total": 0,
+      "load_imbalance": 1.0,
+      "wall_s": 0.07947697211056948,
+      "step_ms": 1.986924302764237,
+      "cells_per_s": 139699333.09177303,
+      "forces": [
+        59.38028370924126,
+        0.0001519240989749514,
+        -103.06348052934803
+      ],
+      "speedup": 1.0,
+      "efficiency": 1.0
+    },
+    {
+      "mode": "dense_cutcell",
+      "ranks": 2,
+      "gpu_devices": [
+        0,
+        1
+      ],
+      "n_steps": 40,
+      "n_cells": 277572,
+      "cells_per_rank_avg": 138786.0,
+      "owned_min": 134264,
+      "owned_max": 143308,
+      "ghost_total": 10036,
+      "load_imbalance": 1.0000069780261955,
+      "wall_s": 0.0887000048533082,
+      "step_ms": 2.217500121332705,
+      "cells_per_s": 125173386.61211924,
+      "forces": [
+        59.380283709241255,
+        0.00015192409897499102,
+        -103.06348052934806
+      ],
+      "speedup": 0.896,
+      "efficiency": 0.448
+    },
+    {
+      "mode": "dense_cutcell",
+      "ranks": 4,
+      "gpu_devices": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "n_steps": 40,
+      "n_cells": 277572,
+      "cells_per_rank_avg": 69393.0,
+      "owned_min": 67132,
+      "owned_max": 71654,
+      "ghost_total": 22895,
+      "load_imbalance": 1.0000069780261955,
+      "wall_s": 0.0941766700707376,
+      "step_ms": 2.35441675176844,
+      "cells_per_s": 117894166.26920924,
+      "forces": [
+        59.380283709241425,
+        0.00015192409897846204,
+        -103.06348052934851
+      ],
+      "speedup": 0.8439,
+      "efficiency": 0.211
+    },
+    {
+      "mode": "dense_cutcell",
+      "ranks": 8,
+      "gpu_devices": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "n_steps": 40,
+      "n_cells": 277572,
+      "cells_per_rank_avg": 34696.5,
+      "owned_min": 31305,
+      "owned_max": 35828,
+      "ghost_total": 38421,
+      "load_imbalance": 1.0000348901309775,
+      "wall_s": 0.11390585801564157,
+      "step_ms": 2.8476464503910393,
+      "cells_per_s": 97474179.05824783,
+      "forces": [
+        59.380283709241425,
+        0.00015192409897846204,
+        -103.06348052934851
+      ],
+      "speedup": 0.6977,
+      "efficiency": 0.0872
+    }
+  ],
+  "sat_ibm": [
+    {
+      "mode": "sat_ibm",
+      "ranks": 1,
+      "gpu_devices": [
+        0
+      ],
+      "n_steps": 40,
+      "n_cells": 459460,
+      "cells_per_rank_avg": 459460.0,
+      "owned_min": 459460,
+      "owned_max": 459460,
+      "ghost_total": 0,
+      "load_imbalance": 1.0,
+      "wall_s": 0.10240838606841862,
+      "step_ms": 2.5602096517104656,
+      "cells_per_s": 179461865.43474543,
+      "forces": [
+        4130.483784688073,
+        0.000871562699452764,
+        1.1214992779530824
+      ],
+      "speedup": 1.0,
+      "efficiency": 1.0
+    },
+    {
+      "mode": "sat_ibm",
+      "ranks": 2,
+      "gpu_devices": [
+        0,
+        1
+      ],
+      "n_steps": 40,
+      "n_cells": 459460,
+      "cells_per_rank_avg": 229730.0,
+      "owned_min": 222054,
+      "owned_max": 237406,
+      "ghost_total": 10839,
+      "load_imbalance": 1.0000100071050446,
+      "wall_s": 0.08850773400627077,
+      "step_ms": 2.212693350156769,
+      "cells_per_s": 207647390.43819484,
+      "forces": [
+        4130.483784688018,
+        0.0008715626994173498,
+        1.1214992779530162
+      ],
+      "speedup": 1.1571,
+      "efficiency": 0.5785
+    },
+    {
+      "mode": "sat_ibm",
+      "ranks": 4,
+      "gpu_devices": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "n_steps": 40,
+      "n_cells": 459460,
+      "cells_per_rank_avg": 114865.0,
+      "owned_min": 110289,
+      "owned_max": 124912,
+      "ghost_total": 24372,
+      "load_imbalance": 1.0000140099470625,
+      "wall_s": 0.08898704103194177,
+      "step_ms": 2.2246760257985443,
+      "cells_per_s": 206528948.33757985,
+      "forces": [
+        4130.483784687978,
+        0.0008715626994586501,
+        1.1214992779529895
+      ],
+      "speedup": 1.1508,
+      "efficiency": 0.2877
+    },
+    {
+      "mode": "sat_ibm",
+      "ranks": 8,
+      "gpu_devices": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "n_steps": 40,
+      "n_cells": 459460,
+      "cells_per_rank_avg": 57432.5,
+      "owned_min": 55061,
+      "owned_max": 62457,
+      "ghost_total": 41970,
+      "load_imbalance": 1.0000220156310982,
+      "wall_s": 0.0905914178583771,
+      "step_ms": 2.2647854464594275,
+      "cells_per_s": 202871314.24227428,
+      "forces": [
+        4130.483784687969,
+        0.0008715626994124648,
+        1.1214992779529203
+      ],
+      "speedup": 1.1304,
+      "efficiency": 0.1413
+    }
+  ],
+  "weak_dense_ibm": [
+    {
+      "mode": "weak_dense_ibm",
+      "ranks": 1,
+      "gpu_devices": [
+        0
+      ],
+      "n_steps": 40,
+      "n_cells": 16388,
+      "cells_per_rank_avg": 16388.0,
+      "owned_min": 16388,
+      "owned_max": 16388,
+      "ghost_total": 0,
+      "load_imbalance": 1.0,
+      "wall_s": 0.046170406974852085,
+      "step_ms": 1.1542601743713021,
+      "cells_per_s": 14197838.896179669,
+      "forces": [
+        193.90886502699058,
+        1.805176267187886e-09,
+        0.8250592982299237
+      ],
+      "weak_efficiency": 1.0
+    },
+    {
+      "mode": "weak_dense_ibm",
+      "ranks": 2,
+      "gpu_devices": [
+        0,
+        1
+      ],
+      "n_steps": 40,
+      "n_cells": 28680,
+      "cells_per_rank_avg": 14340.0,
+      "owned_min": 14305,
+      "owned_max": 14375,
+      "ghost_total": 1622,
+      "load_imbalance": 1.0000605180343742,
+      "wall_s": 0.059892743127420545,
+      "step_ms": 1.4973185781855136,
+      "cells_per_s": 19154240.398696654,
+      "forces": [
+        387.81773004865704,
+        2.343021554551683e-09,
+        1.6501185916784038
+      ],
+      "weak_efficiency": 0.7709
+    },
+    {
+      "mode": "weak_dense_ibm",
+      "ranks": 4,
+      "gpu_devices": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "n_steps": 40,
+      "n_cells": 52760,
+      "cells_per_rank_avg": 13190.0,
+      "owned_min": 12935,
+      "owned_max": 13480,
+      "ghost_total": 4816,
+      "load_imbalance": 1.0001300897619356,
+      "wall_s": 0.06749633001163602,
+      "step_ms": 1.6874082502909005,
+      "cells_per_s": 31266885.171922352,
+      "forces": [
+        775.6354344258481,
+        1.1714329506418153e-09,
+        3.3002370381013124
+      ],
+      "weak_efficiency": 0.684
+    },
+    {
+      "mode": "weak_dense_ibm",
+      "ranks": 8,
+      "gpu_devices": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "n_steps": 40,
+      "n_cells": 106912,
+      "cells_per_rank_avg": 13364.0,
+      "owned_min": 13025,
+      "owned_max": 14246,
+      "ghost_total": 18900,
+      "load_imbalance": 1.000128633907898,
+      "wall_s": 0.08282611798495054,
+      "step_ms": 2.0706529496237636,
+      "cells_per_s": 51632022.65228746,
+      "forces": [
+        1555.473141487515,
+        4.0784819965722363e-10,
+        2.9389060152946342
+      ],
+      "weak_efficiency": 0.5574
+    }
+  ]
+}

@@ -42,7 +42,9 @@ idx = np.array([
     [2,3,7],[2,7,6],[0,4,7],[0,7,3],[1,2,6],[1,6,5],
 ])
 surf = ingest.from_triangles(v[idx], tags="front_wing", units="m", orient=False)
-plan = BudgetManager("auto").plan(n_cells=64, level=3, p=1)
+# Pin FP64 extension precision for exact <1e-12 comparison against FP64 serial SRD
+# when Blind Test selects f32 extension_precision on consumer GPUs (e.g. RTX 4090).
+plan = {**BudgetManager("auto").plan(n_cells=64, level=3, p=1), "extension_precision": "f64"}
 cfg_ibm = {"speed": 20.0, "ground_speed": 20.0, "rho": 1.225, "mu": 1.81e-5, "steps": 20, "farfield": True, "cfl": 0.6, "tolerance": 1e-12, "ibm_eta": 1e-8, "ibm_wall_model": True}
 cfg_cc = {"speed": 20.0, "ground_speed": 20.0, "rho": 1.225, "mu": 1.81e-5, "steps": 20, "farfield": False, "cfl": 0.6, "tolerance": 1e-12}
 

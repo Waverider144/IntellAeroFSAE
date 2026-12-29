@@ -246,3 +246,151 @@ def ac_faces_cuda_dev(
     )
     if rc:
         raise RuntimeError(f"fsae_ac_faces_cuda_dev failed with code {rc}")
+
+
+def ac_boundary_cuda_dev(
+    d_bnd_ids, d_bnd_area, d_bnd_fcode, d_state, d_rhs, farfield, speed, c, *, stream=0
+):
+    """Fused boundary flux kernel across all 6 faces on device pointers."""
+    nb = int(len(d_bnd_ids))
+    if not nb:
+        return
+    lib = extension()
+    fn = lib.fsae_ac_boundary_cuda_dev
+    fn.argtypes = [
+        ct.c_int, ct.c_int, ct.c_double, ct.c_double,
+        ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_void_p,
+    ]
+    fn.restype = ct.c_int
+    rc = fn(
+        nb, int(bool(farfield)), float(speed), float(c),
+        int(d_bnd_ids.data.ptr), int(d_bnd_area.data.ptr), int(d_bnd_fcode.data.ptr),
+        int(d_state.data.ptr), int(d_rhs.data.ptr), int(stream),
+    )
+    if rc:
+        raise RuntimeError(f"fsae_ac_boundary_cuda_dev failed with code {rc}")
+
+
+def wm_gather_cuda_dev(
+    d_ref_cells, d_ref_weights, d_state, d_wm_in, *, k_nn=0, ground_speed=0.0, stream=0
+):
+    """Gather WM-IBM reference velocities or ground slip directly into d_wm_in[:, :3]."""
+    n = int(len(d_wm_in))
+    if not n:
+        return
+    lib = extension()
+    fn = lib.fsae_wm_gather_cuda_dev
+    fn.argtypes = [
+        ct.c_int, ct.c_int, ct.c_void_p, ct.c_void_p, ct.c_void_p,
+        ct.c_void_p, ct.c_double, ct.c_void_p,
+    ]
+    fn.restype = ct.c_int
+    rw_ptr = int(d_ref_weights.data.ptr) if d_ref_weights is not None else 0
+    rc = fn(
+        n, int(k_nn), int(d_ref_cells.data.ptr), rw_ptr,
+        int(d_state.data.ptr), int(d_wm_in.data.ptr), float(ground_speed), int(stream),
+    )
+    if rc:
+        raise RuntimeError(f"fsae_wm_gather_cuda_dev failed with code {rc}")
+
+
+def wm_scatter_cuda_dev(d_cell_ids, d_scale, d_out, d_rhs, *, stream=0):
+    """Scatter-add offwall shear * scale directly into d_rhs[cell_ids, 1:4]."""
+    n = int(len(d_cell_ids))
+    if not n:
+        return
+    lib = extension()
+    fn = lib.fsae_wm_scatter_cuda_dev
+    fn.argtypes = [ct.c_int, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_void_p]
+    fn.restype = ct.c_int
+    rc = fn(
+        n, int(d_cell_ids.data.ptr), int(d_scale.data.ptr),
+        int(d_out.data.ptr), int(d_rhs.data.ptr), int(stream),
+    )
+    if rc:
+        raise RuntimeError(f"fsae_wm_scatter_cuda_dev failed with code {rc}")
+
+
+def ibm_rk3_stage_cuda_dev(
+    n_own, d_base, d_rhs, d_scale, d_denom_inv, d_brink_target, d_out,
+    *, d_blend_state=None, blend_alpha=1.0, stream=0,
+):
+    """Fused implicit Brinkman + RK3 stage update on owned cells."""
+    if not n_own:
+        return
+    lib = extension()
+    fn = lib.fsae_ibm_rk3_stage_cuda_dev
+    fn.argtypes = [
+        ct.c_int, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_void_p,
+        ct.c_void_p, ct.c_void_p, ct.c_double, ct.c_void_p, ct.c_void_p,
+    ]
+    fn.restype = ct.c_int
+    b_ptr = int(d_blend_state.data.ptr) if d_blend_state is not None else 0
+    rc = fn(
+        int(n_own), int(d_base.data.ptr), int(d_rhs.data.ptr), int(d_scale.data.ptr),
+        int(d_denom_inv.data.ptr), int(d_brink_target.data.ptr),
+        b_ptr, float(blend_alpha), int(d_out.data.ptr), int(stream),
+    )
+    if rc:
+        raise RuntimeError(f"fsae_ibm_rk3_stage_cuda_dev failed with code {rc}")
+
+
+def cutcell_wall_scale_cuda_dev(
+    d_state, d_wall, d_wall_an, d_scale, d_srd_w, d_rhs, d_weighted, *, stream=0
+):
+    """Fused CutCell wall add, wall-pressure force, scale, and SRD weight pre-multiply."""
+    n_tot = int(len(d_state))
+    if not n_tot:
+        return
+    lib = extension()
+    fn = lib.fsae_cutcell_wall_scale_cuda_dev
+    fn.argtypes = [ct.c_int] + [ct.c_void_p] * 8
+    fn.restype = ct.c_int
+    rc = fn(
+        n_tot, int(d_state.data.ptr), int(d_wall.data.ptr), int(d_wall_an.data.ptr),
+        int(d_scale.data.ptr), int(d_srd_w.data.ptr), int(d_rhs.data.ptr),
+        int(d_weighted.data.ptr), int(stream),
+    )
+    if rc:
+        raise RuntimeError(f"fsae_cutcell_wall_scale_cuda_dev failed with code {rc}")
+
+
+def cutcell_srd_post_cuda_dev(d_vhat_inv, d_q_buf, *, stream=0):
+    """In-place V_hat inverse scaling between M and M^T SRD passes (handles C or F layout)."""
+    n_tot = int(len(d_q_buf))
+    if not n_tot:
+        return
+    rs = int(d_q_buf.strides[0] // d_q_buf.itemsize)
+    cs = int(d_q_buf.strides[1] // d_q_buf.itemsize)
+    lib = extension()
+    fn = lib.fsae_cutcell_srd_post_cuda_dev
+    fn.argtypes = [ct.c_int, ct.c_int, ct.c_int, ct.c_void_p, ct.c_void_p, ct.c_void_p]
+    fn.restype = ct.c_int
+    rc = fn(n_tot, rs, cs, int(d_vhat_inv.data.ptr), int(d_q_buf.data.ptr), int(stream))
+    if rc:
+        raise RuntimeError(f"fsae_cutcell_srd_post_cuda_dev failed with code {rc}")
+
+
+def cutcell_rk3_update_cuda_dev(
+    n_own, d_state, d_s_prev, d_inc, d_n_inv, stage_mode, d_out, *, stream=0
+):
+    """Fused CutCell N_inv scaling + RK3 stage update on owned cells (handles C or F inc)."""
+    if not n_own:
+        return
+    rs = int(d_inc.strides[0] // d_inc.itemsize)
+    cs = int(d_inc.strides[1] // d_inc.itemsize)
+    lib = extension()
+    fn = lib.fsae_cutcell_rk3_update_cuda_dev
+    fn.argtypes = [
+        ct.c_int, ct.c_int, ct.c_int, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_void_p,
+        ct.c_int, ct.c_void_p, ct.c_void_p,
+    ]
+    fn.restype = ct.c_int
+    s_ptr = int(d_state.data.ptr) if d_state is not None else 0
+    sp_ptr = int(d_s_prev.data.ptr) if d_s_prev is not None else 0
+    rc = fn(
+        int(n_own), rs, cs, s_ptr, sp_ptr, int(d_inc.data.ptr), int(d_n_inv.data.ptr),
+        int(stage_mode), int(d_out.data.ptr), int(stream),
+    )
+    if rc:
+        raise RuntimeError(f"fsae_cutcell_rk3_update_cuda_dev failed with code {rc}")

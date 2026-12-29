@@ -39,6 +39,37 @@ def host_memory():
 
 class BudgetManager:
     def __init__(self, profile="auto", *, total_vram_mib=None, ram_budget_mib=None):
+        self.scheduler = None
+        if isinstance(profile, str) and profile == "auto":
+            bp = compat.blind_probe.calibrate_blind(use_cache=True)
+            self.scheduler = compat.blind_probe.BlindRuntimeScheduler(bp)
+            name = bp.gpu_name if bp.gpu_available else "CPU"
+            ratio = float(bp.gpu_fp64_to_fp32_ratio)
+            explicit, precision = self.scheduler.precision_decision()
+            if total_vram_mib is None:
+                total_vram_mib = bp.gpu_vram_mib
+            ram = 0.8 * host_memory()
+            if ram_budget_mib is not None:
+                ram = min(ram, positive(ram_budget_mib, "ram_budget_mib"))
+            self.policy = dict(
+                device=name,
+                precision=precision,
+                extension_precision=explicit,
+                ac_precision="f64",
+                total_vram_mib=total_vram_mib,
+                vram_budget_mib=(
+                    None
+                    if total_vram_mib is None
+                    else 0.80 * positive(total_vram_mib, "total_vram_mib")
+                ),
+                ram_budget_mib=ram,
+                scheduler_source="blind_test",
+                fp64_to_fp32_ratio=ratio,
+                gpu_triad_gb_s=bp.gpu_triad_gb_s,
+                cpu_triad_gb_s=bp.cpu_triad_gb_s,
+            )
+            return
+
         hw = compat.hw_probe.probe_hardware()
         gpu = hw["gpu"] or {}
         if isinstance(profile, dict):
@@ -50,10 +81,6 @@ class BudgetManager:
             gpu = {"name": profile}
         elif profile == "cpu":
             gpu = {}
-        elif profile == "auto":
-            detected = compat.profiles.load_profile("auto")["hardware"].get("gpu")
-            if detected:
-                gpu = {**detected, **gpu}
         else:
             raise ValueError("Unknown hardware profile")
         name = gpu.get("name", "CPU")
@@ -89,6 +116,7 @@ class BudgetManager:
                 else 0.80 * positive(total_vram_mib, "total_vram_mib")
             ),
             ram_budget_mib=ram,
+            scheduler_source="explicit_profile",
         )
 
     def plan(
