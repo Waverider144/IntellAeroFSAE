@@ -318,13 +318,15 @@ class StudioMainWindow(QMainWindow):
         self.addDockWidget(Qt.LeftDockWidgetArea, self.dock_props)
         self.splitDockWidget(self.dock_tree, self.dock_props, Qt.Vertical)
 
-        # Dock 3: Output Console (Bottom)
+        # Dock 3: Output Console (Bottom-Right only; left Worktree owns BottomLeftCorner)
         self.dock_console = QDockWidget(tr(self._lang, "dock_console"), self)
         self.dock_console.setObjectName("dock_output_console")
         self.console = QPlainTextEdit()
         self.console.setReadOnly(True)
         self.dock_console.setWidget(self.console)
         self.addDockWidget(Qt.BottomDockWidgetArea, self.dock_console)
+        self.setCorner(Qt.BottomLeftCorner, Qt.LeftDockWidgetArea)
+        self.resizeDocks([self.dock_console], [175], Qt.Vertical)
 
         # Status Bar
         sb = QStatusBar()
@@ -739,16 +741,17 @@ class StudioMainWindow(QMainWindow):
     def _restore_layout_settings(self) -> None:
         s = self._settings()
         geom = s.value("geometry")
-        st = s.value("windowState")
+        st = s.value("windowState_v2")
         if isinstance(geom, QByteArray) and not geom.isEmpty():
             self.restoreGeometry(geom)
         if isinstance(st, QByteArray) and not st.isEmpty():
             self.restoreState(st)
+        self.setCorner(Qt.BottomLeftCorner, Qt.LeftDockWidgetArea)
 
     def closeEvent(self, event: Any) -> None:  # noqa: N802
         s = self._settings()
         s.setValue("geometry", self.saveGeometry())
-        s.setValue("windowState", self.saveState())
+        s.setValue("windowState_v2", self.saveState())
         if self._worker is not None and self._worker.isRunning():
             self._worker.wait(2000)
         if self._detached_post_win is not None:

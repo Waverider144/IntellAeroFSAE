@@ -43,12 +43,14 @@ def test_mainwindow_blank_start_tree_filter_validation_i18n_and_theme(qtbot, tmp
     win.show()
     qtbot.waitExposed(win)
 
-    # 1. Clean blank startup (no auto-loaded case or mesh)
+    # 1. Clean blank startup (no auto-loaded case or mesh) & ANSYS-style dock corner
     assert win._active_case_id == "live_pipeline"
     assert win.gl_viewport._vertex_count == 0
     assert win.dock_tree.isVisible()
     assert win.dock_props.isVisible()
     assert win.dock_console.isVisible()
+    assert win.corner(Qt.BottomLeftCorner) == Qt.LeftDockWidgetArea
+    assert win.dock_console.geometry().left() >= win.dock_tree.geometry().right() - 4
 
     # 2. Tutorials menu excludes CI-only cases
     tut_ids = {t["id"] for t in win.tutorials}

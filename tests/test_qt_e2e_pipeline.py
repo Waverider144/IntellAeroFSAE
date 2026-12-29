@@ -73,7 +73,7 @@ def test_qt_e2e_init_run_post_studio_liutex_detach_and_macro(qtbot, tmp_path: Pa
     assert "Mode=single" in win.post_studio.lbl_coast_result.text()
 
     win.post_studio.cmb_coast_mode.setCurrentText("pots")
-    assert win.post_studio.grp_pots.isVisible()
+    qtbot.waitUntil(win.post_studio.grp_pots.isVisible, timeout=2000)
     _run_and_wait(qtbot, win, win.post_studio._emit_coastdown)
     assert not win.post_studio.lbl_coast_err.isVisible()
     assert "Mode=pots" in win.post_studio.lbl_coast_result.text()
