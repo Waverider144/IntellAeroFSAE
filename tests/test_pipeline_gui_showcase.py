@@ -82,10 +82,15 @@ def test_cli_pipeline_with_adjoint_and_gui_server(tmp_path, capsys):
         assert "IntellAero-FSAE Studio" in html
         assert "btnLangToggle" in html and "btnThemeToggle" in html
         assert "切割体网格" in html and "标量场" in html
+        assert 'id="solverPage"' in html and 'id="postStudioPage"' in html
+        assert 'id="btnOpenPostPage"' in html and 'id="btnBackToSolver"' in html
+        assert 'data-open-tab="post"' not in html
         css = urlopen(f"{base}/static/style.css").read().decode("utf-8")
-        assert "body.chrome-dark" in css and "--plot-bg" in css
+        assert "body.chrome-dark" in css and "--plot-bg" in css and ".post-page" in css
         js = urlopen(f"{base}/static/app.js").read().decode("utf-8")
         assert "I18N" in js and "applyTheme" in js and "标量场景" in js
+        assert "switchPage" in js and "renderPostStudioPage" in js
+        assert 'id: "post"' not in js
 
         cat = json.loads(urlopen(f"{base}/api/catalog").read().decode("utf-8"))
         assert cat["ok"] and len(cat["cases"]) == 6

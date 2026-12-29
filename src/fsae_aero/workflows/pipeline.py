@@ -1019,7 +1019,11 @@ class EngineeringPipeline:
         return self.snapshot()
 
     def run_postprocessing(
-        self, log_cb: Callable[[str, str], None] | None = None
+        self,
+        log_cb: Callable[[str, str], None] | None = None,
+        *,
+        post_mode: str = "all",
+        vd_format: str = "all",
     ) -> dict[str, Any]:
         """Run Phase 1-3 OEM post-processing (VD exports, cumulative drag, Liutex, Onorato, POD/DMD/Curle)."""
         if self._solve_result is None:
@@ -1035,16 +1039,25 @@ class EngineeringPipeline:
             ac,
             kpis=self._solve_result.get("kpis"),
             output_dir=self.output_dir / "postprocessing",
+            post_mode=post_mode,
+            vd_format=vd_format,
         )
         self._post_result = summary
-        v_sum = summary["advanced_vortex"]
-        wk = summary["wake_drag_exergy"]
-        ma = summary["modal_acoustics"]
-        self._log(
-            "info",
-            f"[post] Liutex cores={v_sum['core_cells']} (peak={v_sum['peak_liutex_1_s']:.2f} 1/s), Onorato Dp={wk['D_profile_N']} N / Dv={wk['D_induced_N']} N, Exergy={wk['total_exergy_W']} W, Curle_peak={ma['curle_peak_Lw_db']} dB.",
-            log_cb,
-        )
+        v_sum = summary.get("advanced_vortex")
+        wk = summary.get("wake_drag_exergy")
+        ma = summary.get("modal_acoustics")
+        if v_sum and wk and ma:
+            self._log(
+                "info",
+                f"[post] Liutex cores={v_sum['core_cells']} (peak={v_sum['peak_liutex_1_s']:.2f} 1/s), Onorato Dp={wk['D_profile_N']} N / Dv={wk['D_induced_N']} N, Exergy={wk['total_exergy_W']} W, Curle_peak={ma['curle_peak_Lw_db']} dB.",
+                log_cb,
+            )
+        else:
+            self._log(
+                "info",
+                f"[post] Completed mode={post_mode} (vd_format={vd_format}).",
+                log_cb,
+            )
         return self.snapshot()
 
     def snapshot(self) -> dict[str, Any]:

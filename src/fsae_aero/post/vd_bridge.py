@@ -333,16 +333,26 @@ def export_simulink_mat(table: AeroMapTable, path: Path | str) -> Path:
     return out
 
 
-def export_vd_bundle(table: AeroMapTable, output_dir: Path | str) -> dict[str, str]:
-    """Export CarMaker (.car), VI-Grade (.aer), Adams (.aer), Simulink (.mat), and JSON."""
+_VALID_VD_FORMATS = ("all", "carmaker", "vigrade", "adams", "mat")
+
+
+def export_vd_bundle(
+    table: AeroMapTable, output_dir: Path | str, fmt: str = "all"
+) -> dict[str, str]:
+    """Export ISO 8855 JSON plus selected CarMaker (.car), VI-Grade (.aer), Adams (.aer), and Simulink (.mat) files."""
+    if fmt not in _VALID_VD_FORMATS:
+        raise ValueError(f"Unsupported VD format {fmt!r}; expected one of {_VALID_VD_FORMATS}")
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     json_path = out / "aeromap_iso8855.json"
     json_path.write_text(json.dumps(table.to_json_dict(), indent=2) + "\n", encoding="utf-8")
-    return {
-        "json": str(json_path),
-        "carmaker": str(export_carmaker(table, out / "carmaker_aero.car")),
-        "vigrade": str(export_vigrade_aer(table, out / "vigrade_aero.aer")),
-        "adams": str(export_adams_aer(table, out / "adams_car_aero.aer")),
-        "simulink_mat": str(export_simulink_mat(table, out / "simulink_aeromap.mat")),
-    }
+    exported: dict[str, str] = {"json": str(json_path)}
+    if fmt in ("all", "carmaker"):
+        exported["carmaker"] = str(export_carmaker(table, out / "carmaker_aero.car"))
+    if fmt in ("all", "vigrade"):
+        exported["vigrade"] = str(export_vigrade_aer(table, out / "vigrade_aero.aer"))
+    if fmt in ("all", "adams"):
+        exported["adams"] = str(export_adams_aer(table, out / "adams_car_aero.aer"))
+    if fmt in ("all", "mat"):
+        exported["simulink_mat"] = str(export_simulink_mat(table, out / "simulink_aeromap.mat"))
+    return exported

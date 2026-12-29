@@ -214,6 +214,8 @@ def execute(args):
                 ac,
                 kpis=(pipe._solve_result or {}).get("kpis"),
                 output_dir=args.output or "build/post",
+                post_mode=args.post_mode,
+                vd_format=args.vd_format,
             )
         )
         return result
@@ -427,6 +429,16 @@ def main(argv=None):
         "--linear-solver",
         choices=("auto", "direct", "gmres", "bicgstab"),
         default="auto",
+    )
+    parser.add_argument(
+        "--post-mode",
+        choices=("all", "vd", "trad", "vortex", "modal"),
+        default="all",
+    )
+    parser.add_argument(
+        "--vd-format",
+        choices=("all", "carmaker", "vigrade", "adams", "mat"),
+        default="all",
     )
     parser.add_argument("--perf-budget-pct", type=float, default=1.0)
     parser.add_argument("--verify-top-k", type=int, default=2)

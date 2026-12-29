@@ -121,14 +121,16 @@ class StudioAppState:
             with self.lock:
                 self.running = False
 
-    def run_postprocessing(self) -> dict[str, Any]:
+    def run_postprocessing(
+        self, *, post_mode: str = "all", vd_format: str = "all"
+    ) -> dict[str, Any]:
         with self.lock:
             if self.running:
                 raise RuntimeError("Cannot run post-processing while a pipeline run is active")
             self.running = True
             pipe = self.pipeline
         try:
-            return pipe.run_postprocessing()
+            return pipe.run_postprocessing(post_mode=post_mode, vd_format=vd_format)
         finally:
             with self.lock:
                 self.running = False
@@ -264,7 +266,11 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "pipeline": snap})
                 return
             if path == "/api/pipeline/post":
-                snap = self.server.app.run_postprocessing()
+                body = self._read_json() if int(self.headers.get("Content-Length", "0")) else {}
+                snap = self.server.app.run_postprocessing(
+                    post_mode=str(body.get("post_mode", "all")),
+                    vd_format=str(body.get("vd_format", "all")),
+                )
                 self._send_json({"ok": True, "pipeline": snap})
                 return
             self.send_error(HTTPStatus.NOT_FOUND)

@@ -123,6 +123,47 @@ def test_post_cli_and_gui_endpoint_e2e(tmp_path: Path, capsys) -> None:
     assert Path(data["files"]["simulink_mat"]).is_file()
     assert Path(data["files"]["vortex_vtu"]).is_file()
 
+    # Filtered CLI modes: VD CarMaker-only and Vortex-only
+    rc_vd = cli.main(
+        [
+            "post",
+            "--post-mode",
+            "vd",
+            "--vd-format",
+            "carmaker",
+            "--output",
+            str(tmp_path / "cli_vd_car"),
+            "--json",
+        ]
+    )
+    vd_out = json.loads(capsys.readouterr().out)
+    assert rc_vd == 0 and vd_out["ok"]
+    vd_data = vd_out["data"]
+    assert vd_data["post_mode"] == "vd" and vd_data["vd_format"] == "carmaker"
+    assert "vd_bridge" in vd_data
+    assert "advanced_vortex" not in vd_data and "trad_post" not in vd_data
+    assert Path(vd_data["files"]["carmaker"]).is_file()
+    assert Path(vd_data["files"]["json"]).is_file()
+    assert "simulink_mat" not in vd_data["files"] and "vortex_vtu" not in vd_data["files"]
+
+    rc_vx = cli.main(
+        [
+            "post",
+            "--post-mode",
+            "vortex",
+            "--output",
+            str(tmp_path / "cli_vortex"),
+            "--json",
+        ]
+    )
+    vx_out = json.loads(capsys.readouterr().out)
+    assert rc_vx == 0 and vx_out["ok"]
+    vx_data = vx_out["data"]
+    assert vx_data["post_mode"] == "vortex"
+    assert "advanced_vortex" in vx_data and "wake_drag_exergy" in vx_data
+    assert "vd_bridge" not in vx_data and "modal_acoustics" not in vx_data
+    assert Path(vx_data["files"]["vortex_vtu"]).is_file()
+
     server = create_server("127.0.0.1", 0, preset_path="presets/fsae_pipeline.yaml")
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -130,7 +171,7 @@ def test_post_cli_and_gui_endpoint_e2e(tmp_path: Path, capsys) -> None:
     try:
         req = Request(
             f"http://127.0.0.1:{port}/api/pipeline/post",
-            data=b"{}",
+            data=json.dumps({"post_mode": "all", "vd_format": "all"}).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
