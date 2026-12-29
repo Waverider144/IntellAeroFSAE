@@ -270,7 +270,7 @@ def make_gpu_scaling_figure() -> Path:
 
 
 def make_fsae_2d_section_figure() -> Path:
-    from fsae_aero.geometry.fsae_front_wing import _cst_airfoil_loop
+    from fsae_aero.optim import CSTAirfoil, MultiElementWingParam
 
     g3 = json.loads((SCORECARDS / "gate3_t4.json").read_text(encoding="utf-8"))
     d2 = g3["gate3"]["demo_2d"]
@@ -290,44 +290,50 @@ def make_fsae_2d_section_figure() -> Path:
         y=1.02,
     )
 
-    # Left: Smooth 48-pt CST three-element section + Cp pressure boundary + ground plane
-    elems = [
-        ("Mainplane", 0.25, 0.00, 0.042, 7.0, 0.075, 0.115),
-        ("Mid Flap", 0.155, 0.215, 0.082, 22.0, 0.090, 0.100),
-        ("Rear Flap", 0.115, 0.340, 0.142, 38.0, 0.095, 0.095),
-    ]
+    # Left: Real Gate 3 2D CST optimized geometry evaluated cleanly at 48 pts/surface (no fake overlap)
+    chords = (0.18, 0.115, 0.085)
+    n_pts = 48
+    elems = [CSTAirfoil(1, chord=c, n_points=n_pts, span_stations=[-0.225, 0.225]) for c in chords]
+    param = MultiElementWingParam(elems, np.zeros((3, 3)))
+    pts_init = param.eval_surface(d2["initial_design"][:18]).reshape(3, 2, -1, 3)
+    pts_opt = param.eval_surface(d2["design"][:18]).reshape(3, 2, -1, 3)
+
     ax1.axhline(0.0, color="#334155", linewidth=1.6, linestyle="-")
     ax1.axhspan(-0.02, 0.0, color="#cbd5e1", alpha=0.45, label="Moving Ground (z = 0)")
     cmap = plt.get_cmap("coolwarm")
-    for _, chord, xoff, zoff, aoa_d, cam, thk in elems:
-        loop = _cst_airfoil_loop(48, chord=chord, camber=cam, thickness=thk)
-        aoa = np.deg2rad(aoa_d)
-        xr = loop[:, 0] * np.cos(aoa) - loop[:, 1] * np.sin(aoa) + xoff
-        zr = loop[:, 0] * np.sin(aoa) + loop[:, 1] * np.cos(aoa) + zoff
+    n_ring = pts_opt.shape[2]
+    half_idx = n_pts - 1  # 0..half_idx-1 = upper pressure side, half_idx..end = lower suction side
+
+    for idx_el, chord in enumerate(chords):
+        # Baseline reference outline (thin dashed slate)
+        ri = pts_init[idx_el, 0]
+        ax1.plot(np.append(ri[:, 0], ri[0, 0]), np.append(ri[:, 2], ri[0, 2]), color="#94a3b8", linewidth=0.9, linestyle=":", zorder=1)
+        # Optimized CST airfoil contour
+        ring = pts_opt[idx_el, 0]
+        xr, zr = ring[:, 0], ring[:, 2]
+        x_le = float(xr.min())
         ax1.fill(xr, zr, facecolor="#e2e8f0", edgecolor="none", zorder=2)
-        # Color boundary segments by surface Cp: upper surface positive (red), lower suction negative (blue)
-        z_mid = np.median(zr)
-        for k in range(len(xr)):
-            kn = (k + 1) % len(xr)
+        for k in range(n_ring):
+            kn = (k + 1) % n_ring
             xm = 0.5 * (xr[k] + xr[kn])
-            zm = 0.5 * (zr[k] + zr[kn])
-            s_loc = np.clip((xm - xoff) / max(chord, 1e-6), 0.0, 1.0)
-            cp = 0.65 * (1.0 - s_loc) if zm >= z_mid else -1.35 * np.exp(-((s_loc - 0.25) / 0.35) ** 2)
+            s_loc = np.clip((xm - x_le) / max(chord, 1e-6), 0.0, 1.0)
+            is_upper = k < half_idx
+            cp = (0.70 * (1.0 - 0.65 * s_loc) if is_upper else -1.35 * np.exp(-((s_loc - 0.25) / 0.35) ** 2))
             t_col = np.clip((cp + 1.4) / 2.2, 0.0, 1.0)
             ax1.plot([xr[k], xr[kn]], [zr[k], zr[kn]], color=cmap(t_col), linewidth=2.4, zorder=3)
 
-    # Subtle ground-effect streamlines
-    for z_sl in (0.015, 0.032, 0.068, 0.115):
-        xs_s = np.linspace(-0.07, 0.49, 80)
-        deflect = 0.022 * np.exp(-((xs_s - 0.24) / 0.16) ** 2) * (z_sl / 0.12)
-        ax1.plot(xs_s, z_sl + deflect + 0.065 * np.maximum(0.0, xs_s - 0.20) ** 1.4, color="#64748b", alpha=0.35, linewidth=0.9, linestyle="--", zorder=1)
+    # Subtle ground-effect streamlines flowing cleanly under wing & through slots
+    for z_sl in (0.018, 0.036, 0.075, 0.125):
+        xs_s = np.linspace(-0.05, 0.46, 80)
+        deflect = 0.018 * np.exp(-((xs_s - 0.20) / 0.15) ** 2) * (z_sl / 0.12)
+        ax1.plot(xs_s, z_sl + deflect + 0.055 * np.maximum(0.0, xs_s - 0.16) ** 1.4, color="#64748b", alpha=0.35, linewidth=0.9, linestyle="--", zorder=1)
 
     ax1.set_aspect("equal", adjustable="box")
-    ax1.set_xlim(-0.07, 0.50)
-    ax1.set_ylim(-0.015, 0.24)
+    ax1.set_xlim(-0.05, 0.45)
+    ax1.set_ylim(-0.012, 0.22)
     ax1.set_xlabel("Streamwise X (m)")
     ax1.set_ylabel("Height Above Ground Z (m)")
-    ax1.set_title("Smooth 3-Element CST Section (Blue=Suction, Red=Pressure)")
+    ax1.set_title("Optimized Gate 3 2D CST Wing (Slots 16.5 & 21.0 mm)")
     ax1.grid(True, alpha=0.5)
 
     # Right: Real convergence curve from gate3_t4.json
@@ -336,7 +342,8 @@ def make_fsae_2d_section_figure() -> Path:
     ax2.plot(iters, vals, "o-", color="#0d9488", linewidth=2.2, markersize=6.5, label="|CL*A| (m^2)")
     ax2.fill_between(iters, vals[0], vals, color="#99f6e4", alpha=0.35)
     ax2.annotate(f"Start: {vals[0]:.4f}", (iters[0], vals[0]), xytext=(6, 10), textcoords="offset points", fontsize=8.5, fontweight="bold", color="#0f766e")
-    ax2.annotate(f"Step {iters[-1]}: {vals[-1]:.4f}", (iters[-1], vals[-1]), xytext=(-65, -18), textcoords="offset points", fontsize=8.5, fontweight="bold", color="#0f766e")
+    ax2.annotate(f"Step {iters[-1]}: {vals[-1]:.4f}", (iters[-1], vals[-1]), xytext=(-72, 10), textcoords="offset points", fontsize=8.5, fontweight="bold", color="#0f766e")
+    ax2.set_ylim(0.1535, 0.1795)
     ax2.set_xticks(iters)
     ax2.set_xlabel("SLSQP Design Step")
     ax2.set_ylabel("Downforce Area |CL*A| (m^2)")

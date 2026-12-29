@@ -25,6 +25,16 @@ def test_parametric_fsae_front_wing_geometry_and_sdf():
     assert np.isclose(float(tris[:, :, 1].min()), -float(tris[:, :, 1].max()), atol=1e-6)
     assert set(surf.tags.tolist()) == {"mainplane", "flap1", "flap2", "endplate", "vane"}
 
+    # Verify non-pinched, non-intersecting slot clearances across multi-element gaps
+    tags = np.asarray(surf.tags)
+    m_pts = tris[tags == "mainplane"].reshape(-1, 3)
+    f1_pts = tris[tags == "flap1"].reshape(-1, 3)
+    f2_pts = tris[tags == "flap2"].reshape(-1, 3)
+    d12 = float(np.linalg.norm(m_pts[::3, None, :] - f1_pts[None, ::3, :], axis=-1).min())
+    d23 = float(np.linalg.norm(f1_pts[::3, None, :] - f2_pts[None, ::3, :], axis=-1).min())
+    assert 0.008 <= d12 <= 0.030
+    assert 0.008 <= d23 <= 0.030
+
     sdf = SignedDistanceField(surf)
     q = sdf.query(np.array([[0.15, 0.0, 0.05], [0.5, 0.70, 0.15]]))
     assert "phi" in q and np.isfinite(q["phi"]).all()

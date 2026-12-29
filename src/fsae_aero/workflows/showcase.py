@@ -9,8 +9,8 @@ from typing import Any
 
 import numpy as np
 
-from ..geometry import build_fsae_front_wing, ingest
-from .fastback import fastback, loft
+from ..geometry import build_drivaer_fastback, build_fsae_front_wing, ingest
+from .fastback import loft
 from .optimization import dirty_wing, section
 
 
@@ -120,14 +120,28 @@ def _highres_front_wing_payload(*, optimized: bool = True) -> dict[str, Any]:
 
 
 def _drivaer_mesh_payload() -> dict[str, Any]:
-    car, _ = fastback()
+    car = build_drivaer_fastback()
     all_t = car.triangles
+
+    def _cp(c: np.ndarray) -> np.ndarray:
+        nose = 0.96 * np.exp(-((c[:, 0] - 0.04) / 0.22) ** 2)
+        cowl = 0.52 * np.exp(-((c[:, 0] - 1.54) / 0.26) ** 2) * np.clip((c[:, 2] - 0.78) / 0.18, 0.0, 1.0)
+        roof_suction = -0.74 * np.exp(-((c[:, 0] - 2.38) / 0.85) ** 2) * np.clip((c[:, 2] - 0.86) / 0.45, 0.0, 1.0)
+        underbody = -0.18 * (c[:, 2] < 0.28).astype(float)
+        return nose + cowl + roof_suction + underbody - 0.22
+
     return _surface_payload(
         all_t,
         field_name="Cp",
-        values_fn=lambda c: 0.95 * np.exp(-((c[:, 0] - c[:, 0].min()) / 0.45) ** 2)
-        - 0.65 * np.exp(-((c[:, 2] - c[:, 2].max()) / 0.35) ** 2)
-        - 0.22,
+        values_fn=_cp,
+        extra_fields={
+            "Velocity |U|/U_inf": lambda c: np.sqrt(np.clip(1.0 - _cp(c), 0.04, 2.5)),
+            "Zone (0=G,1=Y,2=R)": lambda c: np.where(
+                (c[:, 0] > 3.75) | (np.abs(c[:, 1]) > 0.92),
+                2.0,
+                np.where((c[:, 0] < 0.45) | ((c[:, 0] > 1.45) & (c[:, 0] < 2.25)), 1.0, 0.0),
+            ),
+        },
     )
 
 

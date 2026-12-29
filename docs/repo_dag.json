@@ -2,10 +2,10 @@
   "schema_version": "intellaero-fsae.repo-dag/1",
   "meta": {
     "project": "IntellAero-FSAE",
-    "python_module_count": 85,
-    "internal_edge_count": 252,
+    "python_module_count": 86,
+    "internal_edge_count": 254,
     "cycle_count": 2,
-    "test_file_count": 38,
+    "test_file_count": 39,
     "hard_invariants": [
       "Approach 2A boundary: ONLY src/fsae_aero/compat.py may import intellfoam (enforced by tests/test_repo_hygiene_2a.py).",
       "Zero-overhead AD switch: --diff off bypasses adjoint allocations and solves completely.",
@@ -50,6 +50,7 @@
       "fsae_aero.geometry.amr_adapter",
       "fsae_aero.geometry.components",
       "fsae_aero.geometry.cutcell_builder",
+      "fsae_aero.geometry.drivaer_fastback",
       "fsae_aero.geometry.fsae_front_wing",
       "fsae_aero.geometry.fsi_mapper",
       "fsae_aero.geometry.hex_bl_gen",
@@ -312,6 +313,10 @@
     },
     {
       "from": "fsae_aero.geometry",
+      "to": "fsae_aero.geometry.drivaer_fastback"
+    },
+    {
+      "from": "fsae_aero.geometry",
       "to": "fsae_aero.geometry.fsae_front_wing"
     },
     {
@@ -340,6 +345,10 @@
     },
     {
       "from": "fsae_aero.geometry.cutcell_builder",
+      "to": "fsae_aero.geometry.ingest"
+    },
+    {
+      "from": "fsae_aero.geometry.drivaer_fastback",
       "to": "fsae_aero.geometry.ingest"
     },
     {
@@ -1400,13 +1409,14 @@
       "id": "fsae_aero.geometry",
       "path": "src/fsae_aero/geometry/__init__.py",
       "layer": "L1_geometry",
-      "lines": 13,
+      "lines": 16,
       "docstring": "CAD ingest, Cut-Cell 2:1 octree meshing, SDF, Hex-BL, and FSI mapping.",
       "classes": [],
       "public_functions": [],
       "imports_internal": [
         "fsae_aero.geometry.amr_adapter",
         "fsae_aero.geometry.cutcell_builder",
+        "fsae_aero.geometry.drivaer_fastback",
         "fsae_aero.geometry.fsae_front_wing",
         "fsae_aero.geometry.fsi_mapper",
         "fsae_aero.geometry.ingest"
@@ -1429,6 +1439,7 @@
         "tests/test_blind_scheduler.py",
         "tests/test_cad_component_adjoint.py",
         "tests/test_catpart_e2e.py",
+        "tests/test_drivaer_highres_geometry.py",
         "tests/test_dynamic_fsae.py",
         "tests/test_fsae_front_wing_geometry.py",
         "tests/test_gate1_cutcell_srd.py",
@@ -1533,6 +1544,24 @@
       ]
     },
     {
+      "id": "fsae_aero.geometry.drivaer_fastback",
+      "path": "src/fsae_aero/geometry/drivaer_fastback.py",
+      "layer": "L1_geometry",
+      "lines": 211,
+      "docstring": "High-resolution parametric TUM DrivAer Fastback Smooth-Underbody geometry (~5,500 tris).",
+      "classes": [],
+      "public_functions": [
+        "build_drivaer_fastback"
+      ],
+      "imports_internal": [
+        "fsae_aero.geometry.ingest"
+      ],
+      "imported_by": [
+        "fsae_aero.geometry"
+      ],
+      "related_tests": []
+    },
+    {
       "id": "fsae_aero.geometry.fsae_front_wing",
       "path": "src/fsae_aero/geometry/fsae_front_wing.py",
       "layer": "L1_geometry",
@@ -1617,6 +1646,7 @@
         "fsae_aero.colab.verify",
         "fsae_aero.geometry",
         "fsae_aero.geometry.cutcell_builder",
+        "fsae_aero.geometry.drivaer_fastback",
         "fsae_aero.geometry.fsae_front_wing",
         "fsae_aero.geometry.hex_bl_gen",
         "fsae_aero.geometry.sdf_field",
@@ -3035,6 +3065,7 @@
         "fsae_aero.cli"
       ],
       "related_tests": [
+        "tests/test_drivaer_highres_geometry.py",
         "tests/test_fsae_front_wing_geometry.py",
         "tests/test_hybrid_e2e.py",
         "tests/test_pipeline_gui_showcase.py",
@@ -3285,7 +3316,7 @@
       "id": "fsae_aero.workflows.showcase",
       "path": "src/fsae_aero/workflows/showcase.py",
       "layer": "L5_workflows",
-      "lines": 503,
+      "lines": 517,
       "docstring": "Curated showcase library covering both Pure CFD and FSI-AD Optimization cases.",
       "classes": [],
       "public_functions": [
@@ -3307,6 +3338,7 @@
         "fsae_aero.workflows"
       ],
       "related_tests": [
+        "tests/test_drivaer_highres_geometry.py",
         "tests/test_fsae_front_wing_geometry.py",
         "tests/test_pipeline_gui_showcase.py",
         "tests/test_qt_mainwindow.py",
@@ -3522,6 +3554,7 @@
     "tests/test_catpart_e2e.py",
     "tests/test_cli_gui_r1_r4_parity.py",
     "tests/test_desktop_client.py",
+    "tests/test_drivaer_highres_geometry.py",
     "tests/test_dynamic_fsae.py",
     "tests/test_fsae_front_wing_geometry.py",
     "tests/test_gate0_foundation.py",
