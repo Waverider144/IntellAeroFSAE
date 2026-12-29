@@ -1,5 +1,33 @@
 # IntellAero-FSAE
 
+**Differentiable Cut-Cell / WM-IBM / Overset FSAE & Automotive CFD, FSI-AD Optimization, and OEM Post-Processing Workstation.**
+
+```mermaid
+flowchart LR
+  CAD["CAD / Dirty STL<br/>(.CATPart / .cgr / .stl / .obj)"] --> Mesh["2:1 Octree + Cut-Cell / WM-IBM<br/>+ Strand Hex-BL / Overset"]
+  Mesh --> Physics["Physics & R1-R2<br/>(Rotating Wheel / MRF · Radiator / AGS / Fan)"]
+  Physics --> Solver["Blind-Test CUDA / MPI Solver<br/>(65.6x Fused .cu Kernels)"]
+  Solver --> Opt["FSI-AD & Sobolev H1<br/>Shape + Tolerance Opt"]
+  Solver --> Post["Studio GUI & R3-R4<br/>(Liutex / Onorato / Coastdown / WLTC-FSAE)"]
+```
+
+## Visual Benchmark Highlights
+
+### 1. DrivAer Fastback V&V (Mesh Independence, Moving Ground & h/p AMR)
+![DrivAer Fastback V&V Benchmark](docs/figures/drivaer_vv_benchmark.svg)
+
+### 2. High-Precision FSAE Front Wing Adjoint Optimization (+223.8% Downforce, L/D 0.82 -> 2.20)
+![FSAE Front Wing Adjoint Optimization E2E](docs/figures/front_wing_opt_e2e.svg)
+
+| Gate 3 2D Three-Element CST FSI-AD | Gate 3 3D Embedded Wing FSI-AD |
+| :---: | :---: |
+| ![Gate 3 2D Optimization](benchmarks/reports/gate3_2d.svg) | ![Gate 3 3D Optimization](benchmarks/reports/gate3_3d.svg) |
+
+### 3. Multi-GPU MPI + Fused CUDA Kernels & Zero-Hardcoding Blind Scheduler (8×RTX 4090 D)
+![8x RTX 4090 D Fused CUDA Scaling](docs/figures/gpu_v3_scaling_speedup.svg)
+
+---
+
 Gate 0 exercises an artificial-compressibility flux reconstruction (AC-FR)
 solver on a two-dimensional, unit-span wing section. The three inclined
 elements have explicit solid boundaries on a body-fitted hex mesh. The case
