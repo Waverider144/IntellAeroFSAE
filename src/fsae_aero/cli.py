@@ -277,7 +277,7 @@ def main(argv=None):
     parser = Parser(prog="fsae-aero")
     parser.add_argument(
         "command",
-        choices="doctor check prep solve aeromap opt report tolerance pipeline gui".split(),
+        choices="doctor check prep solve aeromap opt report tolerance pipeline gui desktop".split(),
     )
     parser.add_argument("case", nargs="?")
     parser.add_argument("--json", action="store_true")
@@ -298,10 +298,28 @@ def main(argv=None):
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument(
+        "--window",
+        choices=("auto", "webview", "qt", "app", "tk"),
+        default="auto",
+    )
+    parser.add_argument("--install-shortcut", action="store_true")
     data = {}
     errors = []
     try:
         args = parser.parse_intermixed_args(argv)
+        if args.command == "desktop":
+            from .gui.desktop import install_desktop_shortcut, launch_desktop
+
+            if args.install_shortcut:
+                shortcut = install_desktop_shortcut()
+                print(json.dumps({"ok": True, "shortcut": str(shortcut)}))
+                return 0
+            return launch_desktop(
+                window=args.window,
+                preset_path=args.case or "presets/fsae_pipeline.yaml",
+                backend=args.backend,
+            )
         if args.command == "gui":
             from .gui.server import serve
 

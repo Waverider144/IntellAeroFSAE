@@ -241,3 +241,24 @@ The full suite runs both CLI demos, the central differences and the Torch
 backward test on the CUDA backend. The JSON after `GATE3_RESULT=` supplies
 `benchmarks/scorecards/gate3_t4.json`. Use `--gate all` for the combined
 gate run.
+
+## Local Desktop Client & 7-Stage Pipeline
+
+Launch the standalone local desktop workstation directly (no browser tab
+needed):
+
+```sh
+./scripts/intellaero-studio.sh
+# Or via CLI entrypoints:
+fsae-aero desktop --window auto
+intellaero-studio --window tk
+```
+
+`--window auto` selects the first available native window host (`webview` ->
+`qt` -> standalone chromeless `--app` window -> pure-Python `tk` workstation).
+Install a Linux application launcher shortcut with `fsae-aero desktop --install-shortcut`.
+Run the full 7-stage engineering pipeline non-interactively via:
+
+```sh
+fsae-aero pipeline presets/fsae_pipeline.yaml --diff adjoint --output build/pipeline --json
+```

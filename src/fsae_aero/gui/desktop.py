@@ -1,0 +1,213 @@
+"""Out-of-the-box local native desktop client launcher (zero browser tabs)."""
+
+from __future__ import annotations
+
+import argparse
+from importlib.util import find_spec
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from typing import Sequence
+
+from .server import create_server
+
+WINDOW_TITLE = "IntellAero-FSAE Studio"
+
+
+def _find_chromium_binary() -> str | None:
+    for name in (
+        "google-chrome",
+        "chromium",
+        "chromium-browser",
+        "microsoft-edge",
+        "brave-browser",
+    ):
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def _has_qt_webengine() -> str | None:
+    for pkg in ("PySide6.QtWebEngineWidgets", "PyQt6.QtWebEngineWidgets"):
+        if find_spec(pkg) is not None:
+            return pkg
+    return None
+
+
+def _has_tkinter() -> bool:
+    return find_spec("tkinter") is not None
+
+
+def detect_desktop_backend(preferred: str = "auto") -> str:
+    """Pick best available native desktop window backend."""
+    if preferred != "auto":
+        if preferred not in ("webview", "qt", "app", "tk"):
+            raise ValueError(f"Unsupported desktop backend: {preferred}")
+        return preferred
+    if find_spec("webview") is not None:
+        return "webview"
+    if _has_qt_webengine() is not None:
+        return "qt"
+    if _find_chromium_binary() is not None:
+        return "app"
+    if _has_tkinter():
+        return "tk"
+    raise RuntimeError("No local desktop GUI toolkit (webview, qt, app, or tk) found")
+
+
+def _launch_app_window(
+    url: str,
+    *,
+    width: int = 1440,
+    height: int = 900,
+    binary: str | None = None,
+) -> subprocess.Popen[bytes]:
+    exe = binary or _find_chromium_binary()
+    if not exe:
+        raise RuntimeError("Standalone app window requires Chromium/Chrome/Edge")
+    profile_dir = tempfile.mkdtemp(prefix="intellaero-studio-")
+    cmd = [
+        exe,
+        f"--app={url}",
+        f"--window-size={width},{height}",
+        "--class=IntellAeroFSAEStudio",
+        f"--user-data-dir={profile_dir}",
+        "--no-first-run",
+        "--no-default-browser-check",
+    ]
+    proc = subprocess.Popen(cmd)
+    proc._studio_profile_dir = profile_dir  # type: ignore[attr-defined]
+    return proc
+
+
+def _launch_webview(url: str, width: int, height: int) -> None:
+    import webview  # type: ignore[import-not-found]
+
+    webview.create_window(WINDOW_TITLE, url, width=width, height=height)
+    webview.start()
+
+
+def _launch_qt(url: str, width: int, height: int) -> None:
+    pkg = _has_qt_webengine()
+    if pkg == "PySide6.QtWebEngineWidgets":
+        from PySide6.QtCore import QUrl  # type: ignore[import-not-found]
+        from PySide6.QtWebEngineWidgets import QWebEngineView  # type: ignore[import-not-found]
+        from PySide6.QtWidgets import QApplication, QMainWindow  # type: ignore[import-not-found]
+    else:
+        from PyQt6.QtCore import QUrl  # type: ignore[import-not-found]
+        from PyQt6.QtWebEngineWidgets import QWebEngineView  # type: ignore[import-not-found]
+        from PyQt6.QtWidgets import QApplication, QMainWindow  # type: ignore[import-not-found]
+
+    app = QApplication(sys.argv[:1])
+    win = QMainWindow()
+    win.setWindowTitle(WINDOW_TITLE)
+    win.resize(width, height)
+    view = QWebEngineView()
+    view.setUrl(QUrl(url))
+    win.setCentralWidget(view)
+    win.show()
+    app.exec()
+
+
+def launch_desktop(
+    *,
+    window: str = "auto",
+    preset_path: Path | str = "presets/fsae_pipeline.yaml",
+    backend: str = "native_cpu",
+    width: int = 1440,
+    height: int = 900,
+) -> int:
+    """Launch IntellAero-FSAE Studio as a standalone local desktop window."""
+    chosen = detect_desktop_backend(window)
+    if chosen == "tk":
+        from .tk_app import launch_tk
+
+        return launch_tk(preset_path=preset_path, backend=backend)
+
+    server = create_server("127.0.0.1", 0, preset_path=preset_path, backend=backend)
+    port = server.server_address[1]
+    url = f"http://127.0.0.1:{port}/"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        if chosen == "webview":
+            _launch_webview(url, width, height)
+        elif chosen == "qt":
+            _launch_qt(url, width, height)
+        elif chosen == "app":
+            proc = _launch_app_window(url, width=width, height=height)
+            profile_dir = getattr(proc, "_studio_profile_dir", None)
+            try:
+                proc.wait()
+            finally:
+                if profile_dir:
+                    shutil.rmtree(profile_dir, ignore_errors=True)
+    finally:
+        server.shutdown()
+        server.server_close()
+    return 0
+
+
+def install_desktop_shortcut(
+    target_dir: Path | str | None = None,
+    *,
+    workdir: Path | str | None = None,
+) -> Path:
+    """Write a Linux .desktop entry launching IntellAero-FSAE Studio directly."""
+    dest_dir = (
+        Path(target_dir)
+        if target_dir is not None
+        else Path.home() / ".local" / "share" / "applications"
+    )
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    cwd = Path(workdir) if workdir is not None else Path.cwd()
+    desktop_file = dest_dir / "intellaero-fsae-studio.desktop"
+    content = "\n".join(
+        [
+            "[Desktop Entry]",
+            "Type=Application",
+            "Name=IntellAero-FSAE Studio",
+            "Comment=FSAE Cut-Cell CFD, Tolerance & FSI-AD Workstation",
+            f"Exec={sys.executable} -m fsae_aero.cli desktop --window auto",
+            f"Path={cwd}",
+            "Terminal=false",
+            "Categories=Science;Engineering;",
+            "",
+        ]
+    )
+    desktop_file.write_text(content)
+    os.chmod(desktop_file, 0o755)
+    return desktop_file
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="intellaero-studio")
+    parser.add_argument("case", nargs="?", default="presets/fsae_pipeline.yaml")
+    parser.add_argument(
+        "--window",
+        choices=("auto", "webview", "qt", "app", "tk"),
+        default="auto",
+    )
+    parser.add_argument(
+        "--backend", choices=("native_cpu", "cuda"), default="native_cpu"
+    )
+    parser.add_argument("--install-shortcut", action="store_true")
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    if args.install_shortcut:
+        path = install_desktop_shortcut()
+        print(f"Installed desktop shortcut: {path}")
+        return 0
+    return launch_desktop(
+        window=args.window,
+        preset_path=args.case,
+        backend=args.backend,
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main())

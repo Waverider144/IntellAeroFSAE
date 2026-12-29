@@ -12,10 +12,12 @@ dependencies = ["intellfoam>=2.4.0", "numpy>=1.26", "scipy>=1.11", "pyyaml>=6.0"
 geom = ["trimesh>=4.0"]
 torch = ["torch>=2.2"]
 viz = ["matplotlib>=3.8"]
+desktop = ["pywebview>=5.0"]
 test = ["pytest>=8.0"]
 
 [project.scripts]
 fsae-aero = "fsae_aero.cli:main"
+intellaero-studio = "fsae_aero.gui.desktop:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
