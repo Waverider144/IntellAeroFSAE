@@ -80,6 +80,12 @@ def test_cli_pipeline_with_adjoint_and_gui_server(tmp_path, capsys):
         base = f"http://127.0.0.1:{port}"
         html = urlopen(f"{base}/").read().decode("utf-8")
         assert "IntellAero-FSAE Studio" in html
+        assert "btnLangToggle" in html and "btnThemeToggle" in html
+        assert "切割体网格" in html and "标量场" in html
+        css = urlopen(f"{base}/static/style.css").read().decode("utf-8")
+        assert "body.chrome-dark" in css and "--plot-bg" in css
+        js = urlopen(f"{base}/static/app.js").read().decode("utf-8")
+        assert "I18N" in js and "applyTheme" in js and "标量场景" in js
 
         cat = json.loads(urlopen(f"{base}/api/catalog").read().decode("utf-8"))
         assert cat["ok"] and len(cat["cases"]) == 6

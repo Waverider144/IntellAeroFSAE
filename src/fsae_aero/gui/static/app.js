@@ -1,4 +1,81 @@
 (() => {
+  const I18N = {
+    zh: {
+      menu_file: "文件(File)", menu_edit: "编辑(Edit)", menu_mesh: "网格(Mesh)",
+      menu_solution: "求解(Solution)", menu_tools: "工具(Tools)", menu_window: "窗口(Window)", menu_help: "帮助(Help)",
+      act_new: "新建实时仿真", act_import: "导入外部 CAD (CATPart / STL / OBJ)...", lbl_showcase: "加载典型算例 (Showcase)",
+      act_report: "导出工程报告 (Markdown/HTML/VTU)", act_find: "在仿真树中查找...", act_expand: "展开全部节点",
+      act_collapse: "折叠全部节点", act_reset: "重置仿真状态", act_mesh: "生成切割体网格 (Cut-Cell 2:1)",
+      act_prep: "执行几何 + 网格 + 流固前处理", act_clear: "清除解场 (Clear)", act_init: "初始化流场 (Initialize)",
+      act_step: "单步执行当前节点", act_run_all: "运行全流程 (Run Pipeline)", act_tol: "运行加工公差敏感性分析",
+      act_opt: "运行气动/FSI 伴随优化", act_dyn: "运行 FSAE 动态工况 (制动/绕圆/DRS/路肩)",
+      act_open_res: "打开残差曲线 (Residuals)", act_open_mon: "打开监视器 / 龙卷风图",
+      act_open_tbl: "打开设计研究表 (Design Table)", act_single: "单视图工作区", act_tile: "左右平铺 (场景 + 图表)",
+      act_theme: "切换浅色 / 暗色主题", act_cam_reset: "重置三维视角", act_about: "关于 IntellAero-FSAE Studio",
+      tb_import: "导入CAD", tb_run: "运行", tb_dynamic: "动态工况", tb_iso: "等轴测", tb_wire: "线框",
+      bg_sky: "天蓝渐变", bg_white: "纯白背景", bg_dark: "深岩灰",
+      tb_scene: "场景", tb_res: "残差", tb_plot: "图表", tb_table: "设计表", tb_dynamic_tab: "动态图", tb_tile: "平铺",
+      exp_sim: "仿真树", exp_sp: "场景/图表", prop_title: "属性", th_prop: "属性", th_val: "数值",
+      help_title: "仿真节点", help_desc: "点击左侧仿真树节点查看/编辑属性，右键节点可快速执行各阶段。",
+      lbl_field: "标量场", out_engine: "引擎日志", btn_clear_log: "清空",
+      tab_scene: "标量场景 1", tab_res: "残差曲线", tab_mon: "监视器 / 龙卷风", tab_tbl: "设计研究表", tab_dyn: "动态工况",
+      t_geo: "几何模型", t_parts: "部件", t_ops: "操作 (自动化切割体网格)", t_cont: "连续体",
+      t_pf: "物理场 1 (不可压人工压缩 + 壁面函数)", t_ps: "物理场 2 (CFRP 翼面有限元)",
+      t_reg: "区域与边界", t_rf: "流体域 (入口/出口/移动地面/壁面)", t_rfsi: "接口 (Wendland C2 流固耦合)",
+      t_sol: "求解器 (AC-FR + Delta-SRD + 伴随)", t_stop: "停止准则 (最大步数 / 残差容限)",
+      t_rep: "报告 (CL*A, CD*A, 气动平衡, 200N 车检)", t_mon: "监视器 (连续性, 动量, FSI 位移残差)",
+      t_plt: "图表", t_pres: "残差曲线", t_pmon: "监视器 / 加工公差龙卷风",
+      t_sc: "场景", t_sc1: "标量场景 1 (表面云图 + 网格轮廓)",
+      t_ds: "设计研究与优化", t_ds1: "设计研究 1 (气动/FSI 伴随参数化)", t_dsrep: "自动化工程报告",
+      ctx_run: "执行 / 运行当前阶段", ctx_init: "初始化流场", ctx_clear: "清除解场", ctx_open: "打开视图标签", ctx_all: "运行全流程",
+      btn_lang: "EN / 中文", btn_dark: "浅色", btn_light: "暗色",
+      prop_suffix: "属性", res_title: "残差曲线", live_solver: "实时求解", preview_curve: "预览曲线", iter: "迭代步数",
+      dyn_empty: "点击工具栏“动态工况”按钮运行 7 自由度制动点头、Skidpad 绕圆、DRS 恢复滞后与路肩流固抖振。",
+      opt_group: "FSI-AD 气动-结构优化算例", pure_group: "纯流体 / FSI / 公差典型算例", live_group: "实时仿真管线",
+      live_label: "fsae_pipeline (本地实时)", empty_scene: "点击工具栏“初始化”/“运行”，或从文件菜单导入 CAD / 加载算例。",
+    },
+    en: {
+      menu_file: "File", menu_edit: "Edit", menu_mesh: "Mesh",
+      menu_solution: "Solution", menu_tools: "Tools", menu_window: "Window", menu_help: "Help",
+      act_new: "New Live Simulation", act_import: "Import CAD (CATPart / STL / OBJ)...", lbl_showcase: "Load Showcase Case",
+      act_report: "Export Engineering Report", act_find: "Find in Tree...", act_expand: "Expand All Tree Nodes",
+      act_collapse: "Collapse Tree Nodes", act_reset: "Reset Simulation", act_mesh: "Generate Cut-Cell Mesh (2:1)",
+      act_prep: "Execute CAD + Mesh + FSI Prep", act_clear: "Clear Solution", act_init: "Initialize Solution",
+      act_step: "Step Active Stage", act_run_all: "Run Full Pipeline", act_tol: "Run Adjoint / Workshop Tolerance",
+      act_opt: "Run FSI-AD Design Study", act_dyn: "Run Dynamic Maneuvers (Braking / Skidpad / DRS / Curb)",
+      act_open_res: "Open Residuals Plot", act_open_mon: "Open Monitor / Tornado Plot",
+      act_open_tbl: "Open Design Table", act_single: "Single Tab Workspace", act_tile: "Tile Scene + Plot Side-by-Side",
+      act_theme: "Toggle Light / Dark Chrome", act_cam_reset: "Reset 3D Camera", act_about: "About IntellAero-FSAE Studio",
+      tb_import: "Import CAD", tb_run: "Run", tb_dynamic: "Dynamic", tb_iso: "Iso", tb_wire: "Mesh",
+      bg_sky: "Sky Gradient", bg_white: "White", bg_dark: "Dark Slate",
+      tb_scene: "Scene", tb_res: "Residuals", tb_plot: "Plot", tb_table: "Table", tb_dynamic_tab: "Dynamic", tb_tile: "Tile",
+      exp_sim: "Simulation", exp_sp: "Scene/Plot", prop_title: "Properties", th_prop: "Property", th_val: "Value",
+      help_title: "Simulation Node", help_desc: "Select any node in the Simulation Tree to inspect or edit properties. Right-click nodes for workflow actions.",
+      lbl_field: "Scalar Field", out_engine: "Engine", btn_clear_log: "Clear",
+      tab_scene: "Scalar Scene 1", tab_res: "Residuals", tab_mon: "Monitor / Tornado", tab_tbl: "Design Table", tab_dyn: "Dynamic",
+      t_geo: "Geometry", t_parts: "Parts", t_ops: "Operations (Automated Cut-Cell)", t_cont: "Continua",
+      t_pf: "Physics 1 (Incompressible AC + WallLaw)", t_ps: "Physics 2 (CFRP Wing FEM)",
+      t_reg: "Regions", t_rf: "Fluid (Inlet, Outlet, MovingGround, WingWall)", t_rfsi: "Interfaces (Wendland C2 FSI Wetted)",
+      t_sol: "Solvers (AC-FR + Delta-SRD + Adjoint)", t_stop: "Stopping Criteria (Max Steps / Tol)",
+      t_rep: "Reports (CL*A, CD*A, %Front, 200N Pad)", t_mon: "Monitors (Continuity, Momentum, FSI_du)",
+      t_plt: "Plots", t_pres: "Residuals", t_pmon: "Monitor / Tolerance Tornado",
+      t_sc: "Scenes", t_sc1: "Scalar Scene 1 (Scalar + Outline)",
+      t_ds: "Design Studies", t_ds1: "Design Study 1 (FSI-AD Shape + Stiffness)", t_dsrep: "Automated Engineering Report",
+      ctx_run: "Execute / Run Stage", ctx_init: "Initialize Solution", ctx_clear: "Clear Solution", ctx_open: "Open Tab", ctx_all: "Run Full Pipeline",
+      btn_lang: "中文 / EN", btn_dark: "Light", btn_light: "Dark",
+      prop_suffix: "Properties", res_title: "Residuals", live_solver: "Live Solver", preview_curve: "Preview Curve", iter: "Iteration",
+      dyn_empty: "Click <strong>Dynamic</strong> on the toolbar (or Solution &rarr; Run Dynamic Maneuvers) to run 7-DOF Braking Dive, Skidpad Cornering, DRS Recovery Lag, and Curb Buffeting FSI.",
+      opt_group: "FSI-AD Optimization Showcases", pure_group: "Pure CFD / FSI / Tolerance Showcases", live_group: "Live Simulation",
+      live_label: "fsae_pipeline (Live CPU)", empty_scene: "Click Initialize or Run on the toolbar, or select a Showcase Case from File.",
+    },
+  };
+
+  const PROP_LABELS_ZH = {
+    clearance: "前翼离地间隙", level: "八叉树加密层级", speed: "来流与移动地面速度",
+    E0: "等效碳纤维弹性模量", diff_mode: "自动微分开关", maxiter: "最大优化迭代次数",
+    cad_region: "CAD 目标区域", cad_opt_mode: "CAD 参数化模式", linear_solver: "伴随线性求解器",
+  };
+
   const state = {
     catalog: [],
     pipeline: null,
@@ -13,13 +90,26 @@
     outTab: "solver",
     activeField: "Cp",
     wireframe: false,
-    sceneBg: "sky",
+    lang: localStorage.getItem("ia_lang") || "zh",
+    dark: localStorage.getItem("ia_theme") === "dark",
+    sceneBg: localStorage.getItem("ia_theme") === "dark" ? "dark" : "sky",
     showScalar: true,
     showOutline: true,
     cam: { yaw: -0.62, pitch: 0.42, zoom: 1.0 },
     dragging: false,
     lastMouse: { x: 0, y: 0 },
   };
+
+  function tr(key) {
+    return (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key;
+  }
+
+  function themeColors() {
+    if (state.dark || document.body.classList.contains("chrome-dark")) {
+      return { text: "#e2e8f0", sub: "#94a3b8", grid: "#2a3242", axis: "#64748b" };
+    }
+    return { text: "#0f172a", sub: "#475569", grid: "#e2e8f0", axis: "#64748b" };
+  }
 
   const els = {
     caseSelector: document.getElementById("caseSelector"),
@@ -53,7 +143,40 @@
     statusBackend: document.getElementById("statusBackend"),
     statusMesh: document.getElementById("statusMesh"),
     statusMsg: document.getElementById("statusMsg"),
+    btnLangToggle: document.getElementById("btnLangToggle"),
+    btnThemeToggle: document.getElementById("btnThemeToggle"),
+    bgSelector: document.getElementById("bgSelector"),
   };
+
+  function applyTheme(isDark) {
+    state.dark = Boolean(isDark);
+    localStorage.setItem("ia_theme", state.dark ? "dark" : "light");
+    document.body.classList.toggle("chrome-dark", state.dark);
+    state.sceneBg = state.dark ? "dark" : "sky";
+    if (els.bgSelector) els.bgSelector.value = state.sceneBg;
+    els.sceneStage.className = `scene-stage bg-${state.sceneBg}`;
+    if (els.btnThemeToggle) {
+      els.btnThemeToggle.textContent = state.dark ? tr("btn_dark") : tr("btn_light");
+      els.btnThemeToggle.classList.toggle("active", state.dark);
+    }
+    renderWorkspace();
+  }
+
+  function applyLanguage() {
+    document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      const k = el.dataset.i18n;
+      if (k) el.textContent = tr(k);
+    });
+    els.treeFilter.placeholder = state.lang === "zh" ? "查找..." : "Find...";
+    if (els.btnLangToggle) els.btnLangToggle.textContent = tr("btn_lang");
+    if (els.btnThemeToggle) els.btnThemeToggle.textContent = state.dark ? tr("btn_dark") : tr("btn_light");
+    if (state.pipeline) {
+      populateCaseSelector();
+      refreshAll();
+      renderWorkspace();
+    }
+  }
 
   async function api(url, method = "GET", body = null) {
     const opts = { method, headers: {} };
@@ -175,7 +298,7 @@
     if (!mesh || !mesh.vertices || !mesh.triangles.length) {
       ctx.fillStyle = state.sceneBg === "dark" ? "#94a3b8" : "#334155";
       ctx.font = "12px sans-serif";
-      ctx.fillText("Click Initialize or Run on the toolbar, or select a Showcase Case from File.", 24, 52);
+      ctx.fillText(tr("empty_scene"), 24, 52);
       return;
     }
 
@@ -257,19 +380,20 @@
           { iter: 5, continuity: 6.2e-5, x_mom: 4.9e-5, y_mom: 3.1e-5, z_mom: 4.0e-5 },
           { iter: 6, continuity: 3.4e-6, x_mom: 2.2e-6, y_mom: 1.7e-6, z_mom: 1.9e-6 },
         ];
+    const tc = themeColors();
     const W = 680, H = 340, pL = 66, pR = 130, pT = 36, pB = 46;
     const iW = W - pL - pR, iH = H - pT - pB;
     const keys = [
-      { k: "continuity", label: "Continuity", color: "#2563eb" },
-      { k: "x_mom", label: "X-momentum", color: "#dc2626" },
-      { k: "y_mom", label: "Y-momentum", color: "#16a34a" },
-      { k: "z_mom", label: "Z-momentum", color: "#d97706" },
+      { k: "continuity", label: state.lang === "zh" ? "连续性残差" : "Continuity", color: "#3b82f6" },
+      { k: "x_mom", label: state.lang === "zh" ? "X 动量" : "X-momentum", color: "#ef4444" },
+      { k: "y_mom", label: state.lang === "zh" ? "Y 动量" : "Y-momentum", color: "#22c55e" },
+      { k: "z_mom", label: state.lang === "zh" ? "Z 动量" : "Z-momentum", color: "#f59e0b" },
     ];
     let grid = "";
     for (let e = -6; e <= 0; e++) {
       const y = pT + ((0 - e) / 6) * iH;
-      grid += `<line x1="${pL}" y1="${y}" x2="${W - pR}" y2="${y}" stroke="#e2e8f0" stroke-dasharray="3,3"/>`;
-      grid += `<text x="${pL - 6}" y="${y + 4}" font-size="10" fill="#475569" text-anchor="end">1e${e}</text>`;
+      grid += `<line x1="${pL}" y1="${y}" x2="${W - pR}" y2="${y}" stroke="${tc.grid}" stroke-dasharray="3,3"/>`;
+      grid += `<text x="${pL - 6}" y="${y + 4}" font-size="10" fill="${tc.sub}" text-anchor="end">1e${e}</text>`;
     }
     const curves = keys.map((item, idx) => {
       const pts = rows.map((r, i) => {
@@ -281,31 +405,32 @@
       const ly = pT + 14 + idx * 18;
       return `<polyline fill="none" stroke="${item.color}" stroke-width="1.8" points="${pts}"/>
         <line x1="${W - pR + 14}" y1="${ly}" x2="${W - pR + 30}" y2="${ly}" stroke="${item.color}" stroke-width="2"/>
-        <text x="${W - pR + 35}" y="${ly + 3}" font-size="10.5" fill="#1e293b">${item.label}</text>`;
+        <text x="${W - pR + 35}" y="${ly + 3}" font-size="10.5" fill="${tc.text}">${item.label}</text>`;
     }).join("");
     els.plotCanvasHost.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:100%">
-      <text x="${pL}" y="20" font-size="13" font-weight="bold" fill="#0f172a">Residuals ${hist.length ? "(Live Solver)" : "(Preview Curve)"}</text>
+      <text x="${pL}" y="20" font-size="13" font-weight="bold" fill="${tc.text}">${tr("res_title")} (${hist.length ? tr("live_solver") : tr("preview_curve")})</text>
       ${grid}
-      <rect x="${pL}" y="${pT}" width="${iW}" height="${iH}" fill="none" stroke="#64748b"/>
+      <rect x="${pL}" y="${pT}" width="${iW}" height="${iH}" fill="none" stroke="${tc.axis}"/>
       ${curves}
-      <text x="${pL + iW / 2}" y="${H - 12}" font-size="11" fill="#334155" text-anchor="middle">Iteration</text>
+      <text x="${pL + iW / 2}" y="${H - 12}" font-size="11" fill="${tc.sub}" text-anchor="middle">${tr("iter")}</text>
     </svg>`;
   }
 
   function renderMonitorTab() {
+    const tc = themeColors();
     let plot = null;
     if (state.activeCaseId === "live_pipeline") {
       const opt = state.pipeline?.optimization, tol = state.pipeline?.tolerance;
       if (opt && opt.history && opt.history.length) {
-        plot = { title: "FSI-AD Optimization Monitor (CL*A)", kind: "line", series: [{ values: opt.history.map((h) => h.objective) }] };
+        plot = { title: state.lang === "zh" ? "伴随优化目标监视 (CL*A)" : "FSI-AD Optimization Monitor (CL*A)", kind: "line", series: [{ values: opt.history.map((h) => h.objective) }] };
       } else if (tol && tol.tornado) {
-        plot = { title: "Workshop Error Tornado (1-sigma %)", kind: "bar", labels: tol.tornado.map((r) => r.name), series: [{ values: tol.tornado.map((r) => r.cla_1sigma_pct) }] };
+        plot = { title: state.lang === "zh" ? "加工制造误差敏感性龙卷风图 (1-sigma %)" : "Workshop Error Tornado (1-sigma %)", kind: "bar", labels: tol.tornado.map((r) => r.name), series: [{ values: tol.tornado.map((r) => r.cla_1sigma_pct) }] };
       }
     } else if (state.activeCase) {
       plot = state.activeCase.plot;
     }
     if (!plot) {
-      els.plotCanvasHost.innerHTML = '<div style="padding:16px;color:#475569">Run Solution or select a Showcase Case to display Monitor / Tornado plots.</div>';
+      els.plotCanvasHost.innerHTML = `<div style="padding:16px;color:${tc.sub}">${state.lang === "zh" ? "运行求解或选择典型算例后可查看监视器 / 龙卷风曲线。" : "Run Solution or select a Showcase Case to display Monitor / Tornado plots."}</div>`;
       return;
     }
     const W = 680, H = 340, pL = 70, pR = 30, pT = 40, pB = 54, iW = W - pL - pR, iH = H - pT - pB;
@@ -314,7 +439,7 @@
       let maxV = 1e-6;
       series.forEach((s) => s.values.forEach((v) => { if (Math.abs(v) > maxV) maxV = Math.abs(v); }));
       const gw = iW / Math.max(labels.length, 1), bw = Math.max(10, (gw * 0.7) / Math.max(series.length, 1));
-      const colors = ["#2563eb", "#16a34a"];
+      const colors = ["#3b82f6", "#22c55e"];
       let bars = "";
       labels.forEach((lbl, idx) => {
         const gx = pL + idx * gw + gw * 0.15;
@@ -324,13 +449,13 @@
           bars += `<rect x="${(gx + si * bw).toFixed(1)}" y="${(pT + iH - bh).toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${Math.max(bh, 2).toFixed(1)}" fill="${colors[si % 2]}"><title>${lbl}: ${v}</title></rect>`;
         });
         const short = lbl.length > 14 ? lbl.slice(0, 13) + "…" : lbl;
-        bars += `<text x="${(gx + gw * 0.35).toFixed(1)}" y="${H - 18}" font-size="9.5" fill="#334155" text-anchor="middle">${short}</text>`;
+        bars += `<text x="${(gx + gw * 0.35).toFixed(1)}" y="${H - 18}" font-size="9.5" fill="${tc.sub}" text-anchor="middle">${short}</text>`;
       });
       els.plotCanvasHost.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:100%">
-        <text x="${pL}" y="22" font-size="13" font-weight="bold" fill="#0f172a">${plot.title}</text>
-        <rect x="${pL}" y="${pT}" width="${iW}" height="${iH}" fill="none" stroke="#64748b"/>
-        <text x="${pL - 6}" y="${pT + 8}" font-size="10" fill="#475569" text-anchor="end">${maxV.toFixed(3)}</text>
-        <text x="${pL - 6}" y="${pT + iH}" font-size="10" fill="#475569" text-anchor="end">0</text>
+        <text x="${pL}" y="22" font-size="13" font-weight="bold" fill="${tc.text}">${plot.title}</text>
+        <rect x="${pL}" y="${pT}" width="${iW}" height="${iH}" fill="none" stroke="${tc.axis}"/>
+        <text x="${pL - 6}" y="${pT + 8}" font-size="10" fill="${tc.sub}" text-anchor="end">${maxV.toFixed(3)}</text>
+        <text x="${pL - 6}" y="${pT + iH}" font-size="10" fill="${tc.sub}" text-anchor="end">0</text>
         ${bars}</svg>`;
       return;
     }
@@ -339,15 +464,16 @@
     if (Math.abs(maxY - minY) < 1e-12) { minY -= 0.1; maxY += 0.1; }
     const pts = vals.map((v, i) => `${(pL + (vals.length === 1 ? iW / 2 : (i / (vals.length - 1)) * iW)).toFixed(1)},${(pT + iH - ((v - minY) / (maxY - minY)) * iH).toFixed(1)}`).join(" ");
     els.plotCanvasHost.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:100%">
-      <text x="${pL}" y="22" font-size="13" font-weight="bold" fill="#0f172a">${plot.title}</text>
-      <rect x="${pL}" y="${pT}" width="${iW}" height="${iH}" fill="none" stroke="#64748b"/>
-      <text x="${pL - 6}" y="${pT + 8}" font-size="10" fill="#475569" text-anchor="end">${maxY.toPrecision(4)}</text>
-      <text x="${pL - 6}" y="${pT + iH}" font-size="10" fill="#475569" text-anchor="end">${minY.toPrecision(4)}</text>
-      <polyline fill="none" stroke="#2563eb" stroke-width="2" points="${pts}"/>
-      <text x="${pL + iW / 2}" y="${H - 14}" font-size="11" fill="#334155" text-anchor="middle">${plot.x_label || "Iteration"}</text></svg>`;
+      <text x="${pL}" y="22" font-size="13" font-weight="bold" fill="${tc.text}">${plot.title}</text>
+      <rect x="${pL}" y="${pT}" width="${iW}" height="${iH}" fill="none" stroke="${tc.axis}"/>
+      <text x="${pL - 6}" y="${pT + 8}" font-size="10" fill="${tc.sub}" text-anchor="end">${maxY.toPrecision(4)}</text>
+      <text x="${pL - 6}" y="${pT + iH}" font-size="10" fill="${tc.sub}" text-anchor="end">${minY.toPrecision(4)}</text>
+      <polyline fill="none" stroke="#3b82f6" stroke-width="2" points="${pts}"/>
+      <text x="${pL + iW / 2}" y="${H - 14}" font-size="11" fill="${tc.sub}" text-anchor="middle">${plot.x_label || tr("iter")}</text></svg>`;
   }
 
   function renderDesignTableTab() {
+    const tc = themeColors();
     const dt = state.pipeline?.design_table || [];
     const liveKpis = state.activeCaseId === "live_pipeline" && state.pipeline?.kpis
       ? Object.entries(state.pipeline.kpis).map(([k, v]) => ({
@@ -357,20 +483,21 @@
         }))
       : null;
     const kpis = liveKpis || (state.activeCaseId === "live_pipeline" ? [] : state.activeCase?.kpis || []);
-    const kpiTitle = liveKpis ? "Live Simulation Metrics" : (state.activeCase?.title || "Active Metrics");
+    const kpiTitle = liveKpis ? (state.lang === "zh" ? "实时仿真气动指标" : "Live Simulation Metrics") : (state.activeCase?.title || "Active Metrics");
     const kpiHtml = kpis.length
-      ? `<h4>${kpiTitle}</h4><table class="data-table"><thead><tr><th>Metric</th><th>Value</th><th>Unit</th></tr></thead><tbody>${kpis.map((k) => `<tr><td>${k.name}</td><td>${k.value}</td><td>${k.unit || "-"}</td></tr>`).join("")}</tbody></table>`
+      ? `<h4>${kpiTitle}</h4><table class="data-table"><thead><tr><th>${state.lang === "zh" ? "指标" : "Metric"}</th><th>${tr("th_val")}</th><th>${state.lang === "zh" ? "单位" : "Unit"}</th></tr></thead><tbody>${kpis.map((k) => `<tr><td>${k.name}</td><td>${k.value}</td><td>${k.unit || "-"}</td></tr>`).join("")}</tbody></table>`
       : "";
     const dtHtml = dt.length
-      ? `<h4>Design Study Table</h4><table class="data-table"><thead><tr><th>Design #</th><th>Status</th><th>Objective (CL*A)</th><th>|Grad|</th><th>Feasible</th><th>Time (s)</th></tr></thead><tbody>${dt.map((r, i) => `<tr class="${r.feasible ? (i === dt.length - 1 ? "row-best" : "row-feasible") : "row-infeasible"}"><td>${r.design}</td><td>${r.status}</td><td>${r.objective.toFixed(5)}</td><td>${r.grad_norm.toExponential(2)}</td><td>${r.feasible}</td><td>${r.wall_time.toFixed(2)}</td></tr>`).join("")}</tbody></table>`
-      : '<p style="color:#475569">Run FSI-AD Design Study (Stage 6) to populate Design Table iterations.</p>';
+      ? `<h4>${state.lang === "zh" ? "设计研究优化迭代表" : "Design Study Table"}</h4><table class="data-table"><thead><tr><th>#</th><th>${state.lang === "zh" ? "状态" : "Status"}</th><th>${state.lang === "zh" ? "目标函数 (CL*A)" : "Objective (CL*A)"}</th><th>|Grad|</th><th>${state.lang === "zh" ? "满足约束" : "Feasible"}</th><th>${state.lang === "zh" ? "耗时(s)" : "Time (s)"}</th></tr></thead><tbody>${dt.map((r, i) => `<tr class="${r.feasible ? (i === dt.length - 1 ? "row-best" : "row-feasible") : "row-infeasible"}"><td>${r.design}</td><td>${r.status}</td><td>${r.objective.toFixed(5)}</td><td>${r.grad_norm.toExponential(2)}</td><td>${r.feasible}</td><td>${r.wall_time.toFixed(2)}</td></tr>`).join("")}</tbody></table>`
+      : `<p style="color:${tc.sub}">${state.lang === "zh" ? "运行优化阶段后可查看设计点迭代明细。" : "Run FSI-AD Design Study (Stage 6) to populate Design Table iterations."}</p>`;
     els.plotCanvasHost.innerHTML = `${kpiHtml}<div style="margin-top:12px">${dtHtml}</div>`;
   }
 
   function renderDynamicTab() {
+    const tc = themeColors();
     const dyn = state.pipeline?.dynamic;
     if (!dyn || !dyn.maneuvers) {
-      els.plotCanvasHost.innerHTML = '<div style="padding:16px;color:#475569">Click <strong>Dynamic</strong> on the toolbar (or Solution &rarr; Run Dynamic Maneuvers) to run 7-DOF Braking Dive, Skidpad Cornering, DRS Recovery Lag, and Curb Buffeting FSI.</div>';
+      els.plotCanvasHost.innerHTML = `<div style="padding:16px;color:${tc.sub}">${tr("dyn_empty")}</div>`;
       return;
     }
     const maneuvers = dyn.maneuvers;
@@ -392,29 +519,29 @@
         const ly = pT + 14 + idx * 18;
         return `<polyline fill="none" stroke="${color}" stroke-width="1.8" points="${pts}"/>
           <line x1="${W - pR + 10}" y1="${ly}" x2="${W - pR + 26}" y2="${ly}" stroke="${color}" stroke-width="2"/>
-          <text x="${W - pR + 30}" y="${ly + 3}" font-size="10" fill="#1e293b">${label}</text>`;
+          <text x="${W - pR + 30}" y="${ly + 3}" font-size="10" fill="${tc.text}">${label}</text>`;
       };
       svgHtml = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-height:250px">
-        <text x="${pL}" y="18" font-size="12.5" font-weight="bold" fill="#0f172a">${bk.name} (Normalized Dynamic Traces)</text>
-        <rect x="${pL}" y="${pT}" width="${iW}" height="${iH}" fill="none" stroke="#64748b"/>
-        ${makeCurve("h_f_mm", "#2563eb", "h_front (mm)", 0)}
-        ${makeCurve("CLA", "#dc2626", "CL*A (m^2)", 1)}
-        ${makeCurve("front_balance_pct", "#16a34a", "%Front", 2)}
-        <text x="${pL + iW / 2}" y="${H - 10}" font-size="10.5" fill="#334155" text-anchor="middle">Time (s, 0 .. ${tMax.toFixed(2)}s)</text>
+        <text x="${pL}" y="18" font-size="12.5" font-weight="bold" fill="${tc.text}">${bk.name}</text>
+        <rect x="${pL}" y="${pT}" width="${iW}" height="${iH}" fill="none" stroke="${tc.axis}"/>
+        ${makeCurve("h_f_mm", "#3b82f6", state.lang === "zh" ? "前离地间隙 (mm)" : "h_front (mm)", 0)}
+        ${makeCurve("CLA", "#ef4444", "CL*A (m^2)", 1)}
+        ${makeCurve("front_balance_pct", "#22c55e", state.lang === "zh" ? "气动平衡 (%Front)" : "%Front", 2)}
+        <text x="${pL + iW / 2}" y="${H - 10}" font-size="10.5" fill="${tc.sub}" text-anchor="middle">${state.lang === "zh" ? "时间 (s)" : "Time (s)"} (0 .. ${tMax.toFixed(2)}s)</text>
       </svg>`;
     }
     els.plotCanvasHost.innerHTML = `${svgHtml}
-      <h4>Dynamic Aero-Vehicle Suite Summary (CLA0=${dyn.calibrated_from.CLA0.toFixed(2)} m^2)</h4>
-      <table class="data-table"><thead><tr><th>Maneuver</th><th>KPIs</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
+      <h4>${state.lang === "zh" ? "FSAE 7 自由度动态工况汇总" : "Dynamic Aero-Vehicle Suite Summary"} (CLA0=${dyn.calibrated_from.CLA0.toFixed(2)} m^2)</h4>
+      <table class="data-table"><thead><tr><th>${state.lang === "zh" ? "动态工况" : "Maneuver"}</th><th>KPIs</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
   }
 
   function renderWorkspace() {
     const tabs = [
-      { id: "scene", label: "Scalar Scene 1" },
-      { id: "residuals", label: "Residuals" },
-      { id: "monitor", label: "Monitor / Tornado" },
-      { id: "design_table", label: "Design Table" },
-      { id: "dynamic", label: "Dynamic" },
+      { id: "scene", label: tr("tab_scene") },
+      { id: "residuals", label: tr("tab_res") },
+      { id: "monitor", label: tr("tab_mon") },
+      { id: "design_table", label: tr("tab_tbl") },
+      { id: "dynamic", label: tr("tab_dyn") },
     ];
     els.wsTabs.innerHTML = tabs.map((t) => `<button class="ws-tab ${state.activeTab === t.id ? "active" : ""}" data-tab="${t.id}">${t.label}</button>`).join("");
     els.wsTabs.querySelectorAll(".ws-tab").forEach((b) => {
@@ -455,48 +582,48 @@
         id: "root", label: "fsae_pipeline", ico: "ico-geo", stage: "solve", status: st.solve,
         children: [
           {
-            id: "geometry", label: "Geometry", ico: "ico-geo", stage: "import_cad", status: st.import_cad,
+            id: "geometry", label: tr("t_geo"), ico: "ico-geo", stage: "import_cad", status: st.import_cad,
             children: [
-              { id: "parts", label: `Parts (${state.pipeline?.tree?.[0]?.children?.[0]?.label || "Embedded CAD"})`, ico: "ico-geo", stage: "import_cad", status: st.import_cad },
-              { id: "ops", label: "Operations (Automated Cut-Cell)", ico: "ico-mesh", stage: "cutcell_mesh", status: st.cutcell_mesh },
+              { id: "parts", label: `${tr("t_parts")} (${state.pipeline?.tree?.[0]?.children?.[0]?.label || "CAD"})`, ico: "ico-geo", stage: "import_cad", status: st.import_cad },
+              { id: "ops", label: tr("t_ops"), ico: "ico-mesh", stage: "cutcell_mesh", status: st.cutcell_mesh },
             ],
           },
           {
-            id: "continua", label: "Continua", ico: "ico-phys", stage: "physics_fsi", status: st.physics_fsi,
+            id: "continua", label: tr("t_cont"), ico: "ico-phys", stage: "physics_fsi", status: st.physics_fsi,
             children: [
-              { id: "phys_fluid", label: "Physics 1 (Incompressible AC + WallLaw)", ico: "ico-phys", stage: "physics_fsi", status: st.physics_fsi },
-              { id: "phys_solid", label: "Physics 2 (CFRP Wing FEM)", ico: "ico-phys", stage: "physics_fsi", status: st.physics_fsi },
+              { id: "phys_fluid", label: tr("t_pf"), ico: "ico-phys", stage: "physics_fsi", status: st.physics_fsi },
+              { id: "phys_solid", label: tr("t_ps"), ico: "ico-phys", stage: "physics_fsi", status: st.physics_fsi },
             ],
           },
           {
-            id: "regions", label: "Regions", ico: "ico-reg", stage: "physics_fsi", status: st.physics_fsi,
+            id: "regions", label: tr("t_reg"), ico: "ico-reg", stage: "physics_fsi", status: st.physics_fsi,
             children: [
-              { id: "reg_fluid", label: "Fluid (Inlet, Outlet, MovingGround, WingWall)", ico: "ico-reg", stage: "physics_fsi", status: st.physics_fsi },
-              { id: "reg_fsi", label: "Interfaces (Wendland C2 FSI Wetted)", ico: "ico-reg", stage: "physics_fsi", status: st.physics_fsi },
+              { id: "reg_fluid", label: tr("t_rf"), ico: "ico-reg", stage: "physics_fsi", status: st.physics_fsi },
+              { id: "reg_fsi", label: tr("t_rfsi"), ico: "ico-reg", stage: "physics_fsi", status: st.physics_fsi },
             ],
           },
-          { id: "solvers", label: "Solvers (AC-FR + Delta-SRD + Adjoint)", ico: "ico-sol", stage: "solve", status: st.solve },
-          { id: "stopping", label: "Stopping Criteria (Max Steps / Tol)", ico: "ico-sol", stage: "solve", status: st.solve },
-          { id: "reports", label: "Reports (CL*A, CD*A, %Front, 200N Pad)", ico: "ico-rep", stage: "aeromap_tolerance", status: st.aeromap_tolerance },
-          { id: "monitors", label: "Monitors (Continuity, Momentum, FSI_du)", ico: "ico-rep", stage: "solve", status: st.solve },
+          { id: "solvers", label: tr("t_sol"), ico: "ico-sol", stage: "solve", status: st.solve },
+          { id: "stopping", label: tr("t_stop"), ico: "ico-sol", stage: "solve", status: st.solve },
+          { id: "reports", label: tr("t_rep"), ico: "ico-rep", stage: "aeromap_tolerance", status: st.aeromap_tolerance },
+          { id: "monitors", label: tr("t_mon"), ico: "ico-rep", stage: "solve", status: st.solve },
           {
-            id: "plots", label: "Plots", ico: "ico-plt", stage: "solve", status: st.solve,
+            id: "plots", label: tr("t_plt"), ico: "ico-plt", stage: "solve", status: st.solve,
             children: [
-              { id: "plt_res", label: "Residuals", ico: "ico-plt", stage: "solve", tab: "residuals", status: st.solve },
-              { id: "plt_mon", label: "Monitor / Tolerance Tornado", ico: "ico-plt", stage: "aeromap_tolerance", tab: "monitor", status: st.aeromap_tolerance },
-            ],
-          },
-          {
-            id: "scenes", label: "Scenes", ico: "ico-plt", stage: "solve", status: st.solve,
-            children: [
-              { id: "sc_scalar", label: "Scalar Scene 1 (Scalar + Outline)", ico: "ico-plt", stage: "solve", tab: "scene", status: st.solve },
+              { id: "plt_res", label: tr("t_pres"), ico: "ico-plt", stage: "solve", tab: "residuals", status: st.solve },
+              { id: "plt_mon", label: tr("t_pmon"), ico: "ico-plt", stage: "aeromap_tolerance", tab: "monitor", status: st.aeromap_tolerance },
             ],
           },
           {
-            id: "design_studies", label: "Design Studies", ico: "ico-opt", stage: "fsi_ad_optimize", status: st.fsi_ad_optimize,
+            id: "scenes", label: tr("t_sc"), ico: "ico-plt", stage: "solve", status: st.solve,
             children: [
-              { id: "ds_1", label: "Design Study 1 (FSI-AD Shape + Stiffness)", ico: "ico-opt", stage: "fsi_ad_optimize", tab: "design_table", status: st.fsi_ad_optimize },
-              { id: "ds_rep", label: "Automated Engineering Report", ico: "ico-rep", stage: "report", status: st.report },
+              { id: "sc_scalar", label: tr("t_sc1"), ico: "ico-plt", stage: "solve", tab: "scene", status: st.solve },
+            ],
+          },
+          {
+            id: "design_studies", label: tr("t_ds"), ico: "ico-opt", stage: "fsi_ad_optimize", status: st.fsi_ad_optimize,
+            children: [
+              { id: "ds_1", label: tr("t_ds1"), ico: "ico-opt", stage: "fsi_ad_optimize", tab: "design_table", status: st.fsi_ad_optimize },
+              { id: "ds_rep", label: tr("t_dsrep"), ico: "ico-rep", stage: "report", status: st.report },
             ],
           },
         ],
@@ -570,28 +697,32 @@
   }
 
   const PROP_DOCS = {
-    clearance: ["Front Ride Height", "Minimum Z gap between front wing and moving ground plane (m). Editing marks Cut-Cell and downstream stages out of date."],
-    level: ["Octree Refinement Level", "Morton 2:1 balanced octree depth near embedded surface (h = L / 2^level)."],
-    speed: ["Freestream & Ground Speed", "Inlet and moving-ground belt velocity along +X (m/s)."],
-    E0: ["Effective CFRP Modulus", "Homogenized carbon-fiber laminate stiffness for SolidSIMPAdjoint FEM (Pa)."],
-    diff_mode: ["Differentiation Switch", "Zero-overhead AD contract: 'off' skips adjoint solves (<2% overhead), 'adjoint' enables coupled FSI sensitivities."],
-    maxiter: ["Optimizer Max Iterations", "Maximum SLSQP / L-BFGS-B iterations for Design Study optimization."],
+    clearance: ["前翼离地间隙 / Front Ride Height", "前翼最低点至移动地面的 Z 向最小间隙 (m)。修改将自动标记切割体网格及下游阶段过期。"],
+    level: ["八叉树加密层级 / Octree Level", "贴体加密的 Morton 2:1 平衡八叉树深度 (最小网格尺寸 h = L / 2^level)。"],
+    speed: ["来流与移动地面速度 / Speed", "风洞入口来流速度与移动地面带速度 (+X 方向, m/s)。"],
+    E0: ["等效碳纤维模量 / CFRP Modulus", "SolidSIMPAdjoint 结构有限元使用的碳纤维层合板等效弹性模量 (Pa)。"],
+    diff_mode: ["自动微分开关 / AD Switch", "零开销契约：off 完全跳过伴随求解，adjoint 开启耦合流固敏感性/伴随优化。"],
+    maxiter: ["最大优化迭代次数 / Max Iter", "SLSQP / L-BFGS-B 优化器最大允许迭代步数。"],
+    cad_region: ["CAD 目标区域 / Target Region", "对外部整车 CAD 框选局部优化区域 (前翼/尾翼/扩散器/侧箱)。"],
+    cad_opt_mode: ["CAD 参数化模式 / Param Mode", "ffd 为 3D 自由变形控制笼，rigid_rig 为连通壳体刚体攻角与缝道调节。"],
+    linear_solver: ["伴随线性求解器 / Linear Solver", "auto 在大网格 (>4096 单元) 自动切换至 4x4 块 Jacobi 预条件 GMRES 迭代求解。"],
   };
 
   function renderProperties(nodeLabel = null) {
     const sid = state.selectedStageId;
     const st = (state.pipeline?.stages || []).find((s) => s.stage_id === sid);
     const props = (state.pipeline?.properties || {})[sid] || [];
-    els.propHeader.textContent = `${(nodeLabel || sid).split("(")[0].trim()} - Properties`;
+    els.propHeader.textContent = `${(nodeLabel || sid).split("(")[0].trim()} - ${tr("prop_suffix")}`;
     const status = st ? st.status : "idle";
     els.propStatusBadge.textContent = status;
     els.propStatusBadge.className = `status-pill ${status}`;
 
     const rows = props.map((p) => {
+      const lbl = state.lang === "zh" && PROP_LABELS_ZH[p.key] ? PROP_LABELS_ZH[p.key] : p.label;
       const ctrl = p.type === "select"
         ? `<select id="prop-${sid}-${p.key}" name="${p.key}" class="prop-input" data-key="${p.key}">${p.options.map((o) => `<option value="${o}" ${o === p.value ? "selected" : ""}>${o}</option>`).join("")}</select>`
         : `<input id="prop-${sid}-${p.key}" name="${p.key}" class="prop-input" type="number" step="${p.step || "any"}" data-key="${p.key}" value="${p.value}" />`;
-      return `<tr data-prop="${p.key}"><td>${p.label} (${p.unit})</td><td>${ctrl}</td></tr>`;
+      return `<tr data-prop="${p.key}"><td>${lbl} (${p.unit})</td><td>${ctrl}</td></tr>`;
     }).join("");
     const extra = st && st.summary ? Object.entries(st.summary).filter(([, v]) => typeof v !== "object").map(([k, v]) => `<tr><td>${k}</td><td class="tabular-nums">${v}</td></tr>`).join("") : "";
     els.propBody.innerHTML = rows + extra;
@@ -624,11 +755,11 @@
 
   function showContextMenu(x, y, stageId, tab) {
     els.ctxMenu.innerHTML = `
-      <button data-ctx="run_stage">Execute / Run Stage</button>
-      <button data-ctx="init">Initialize Solution</button>
-      <button data-ctx="clear">Clear Solution</button>
-      ${tab ? `<button data-ctx="open_tab">Open Tab</button>` : ""}
-      <button data-ctx="run_all">Run Full Pipeline</button>`;
+      <button data-ctx="run_stage">${tr("ctx_run")}</button>
+      <button data-ctx="init">${tr("ctx_init")}</button>
+      <button data-ctx="clear">${tr("ctx_clear")}</button>
+      ${tab ? `<button data-ctx="open_tab">${tr("ctx_open")}</button>` : ""}
+      <button data-ctx="run_all">${tr("ctx_all")}</button>`;
     els.ctxMenu.style.left = `${x}px`;
     els.ctxMenu.style.top = `${y}px`;
     els.ctxMenu.classList.remove("hidden");
@@ -731,7 +862,7 @@
       else if (action === "open_design_table") { state.activeTab = "design_table"; renderWorkspace(); }
       else if (action === "layout_single") { state.tiled = false; renderWorkspace(); }
       else if (action === "layout_tile") { state.tiled = true; renderWorkspace(); }
-      else if (action === "toggle_chrome") { document.body.classList.toggle("chrome-dark"); }
+      else if (action === "toggle_chrome") { applyTheme(!state.dark); }
       else if (action === "reset_view") { state.cam = { yaw: -0.62, pitch: 0.42, zoom: 1.0 }; renderScene(); }
       else if (action === "expand_all") { state.collapsed.clear(); renderExplorer(); }
       else if (action === "collapse_all") { ["geometry", "continua", "regions", "plots", "scenes", "design_studies"].forEach((k) => state.collapsed.add(k)); renderExplorer(); }
@@ -743,16 +874,21 @@
     }
   }
 
+  function populateCaseSelector() {
+    const pure = state.catalog.filter((c) => c.category === "pure_cfd");
+    const opt = state.catalog.filter((c) => c.category === "optimization");
+    els.caseSelector.innerHTML = `
+      <optgroup label="${tr("opt_group")}">${opt.map((c) => `<option value="${c.id}">${c.title}</option>`).join("")}</optgroup>
+      <optgroup label="${tr("pure_group")}">${pure.map((c) => `<option value="${c.id}">${c.title}</option>`).join("")}</optgroup>
+      <optgroup label="${tr("live_group")}"><option value="live_pipeline">${tr("live_label")}</option></optgroup>`;
+    els.caseSelector.value = state.activeCaseId;
+  }
+
   async function init() {
     const data = await api("/api/catalog");
     state.catalog = data.cases;
     state.pipeline = data.pipeline;
-    const pure = state.catalog.filter((c) => c.category === "pure_cfd");
-    const opt = state.catalog.filter((c) => c.category === "optimization");
-    els.caseSelector.innerHTML = `
-      <optgroup label="FSI-AD Optimization Showcases">${opt.map((c) => `<option value="${c.id}">${c.title}</option>`).join("")}</optgroup>
-      <optgroup label="Pure CFD / FSI / Tolerance Showcases">${pure.map((c) => `<option value="${c.id}">${c.title}</option>`).join("")}</optgroup>
-      <optgroup label="Live Simulation"><option value="live_pipeline">fsae_pipeline (Live CPU)</option></optgroup>`;
+    populateCaseSelector();
     els.menuShowcaseList.innerHTML = state.catalog.map((c) => `<button data-load-case="${c.id}">${c.title}</button>`).join("");
     els.menuShowcaseList.querySelectorAll("[data-load-case]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -760,12 +896,24 @@
         selectCase(btn.dataset.loadCase);
       });
     });
-    els.statusBackend.textContent = `Backend: ${state.pipeline.backend}`;
+    els.statusBackend.textContent = `${state.lang === "zh" ? "后端" : "Backend"}: ${state.pipeline.backend}`;
     if (state.pipeline && state.pipeline.mesh) {
       state.activeCaseId = "live_pipeline";
     }
-    refreshAll();
+    applyTheme(state.dark);
+    applyLanguage();
     await selectCase(state.activeCaseId);
+  }
+
+  if (els.btnLangToggle) {
+    els.btnLangToggle.addEventListener("click", () => {
+      state.lang = state.lang === "zh" ? "en" : "zh";
+      localStorage.setItem("ia_lang", state.lang);
+      applyLanguage();
+    });
+  }
+  if (els.btnThemeToggle) {
+    els.btnThemeToggle.addEventListener("click", () => applyTheme(!state.dark));
   }
 
   // Menus & toolbar wiring

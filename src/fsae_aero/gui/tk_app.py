@@ -29,6 +29,21 @@ PALETTE = {
     "cyan": "#0284c7",
 }
 
+DARK_PALETTE = {
+    "bg": "#1b2029",
+    "panel": "#131720",
+    "elev": "#232936",
+    "input": "#1f2633",
+    "border": "#323c4e",
+    "text": "#e2e8f0",
+    "sec": "#94a3b8",
+    "accent": "#3b82f6",
+    "ok": "#22c55e",
+    "warn": "#f59e0b",
+    "err": "#ef4444",
+    "cyan": "#38bdf8",
+}
+
 SHORT_LABELS = {
     "import_cad": "1. CAD",
     "cutcell_mesh": "2. Cut-Cell",
@@ -105,6 +120,7 @@ class IntellAeroTkApp:
         self.yaw = -0.62
         self.pitch = 0.42
         self.zoom = 1.0
+        self.dark_mode = False
         self._drag_last: tuple[int, int] | None = None
         self._worker_busy = False
 
@@ -211,6 +227,7 @@ class IntellAeroTkApp:
             self.step_buttons[sid] = btn
 
         for text, cmd, bg in (
+            ("Dark", self._toggle_theme, PALETTE["elev"]),
             ("Import CAD", self._on_import_cad, PALETTE["elev"]),
             ("Run Stage", self._on_run_stage, PALETTE["panel"]),
             ("Run All", self._on_run_all, PALETTE["accent"]),
@@ -841,6 +858,16 @@ class IntellAeroTkApp:
             self.root.after(0, finish)
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _toggle_theme(self) -> None:
+        self.dark_mode = not self.dark_mode
+        pal = DARK_PALETTE if self.dark_mode else PALETTE
+        PALETTE.update(pal)
+        self.root.configure(bg=pal["bg"])
+        self.scene_canvas.configure(bg="#0f131a" if self.dark_mode else "#e4eef9")
+        self._configure_style()
+        self._render_scene()
+        self.status_var.set("暗色主题 / Dark Mode" if self.dark_mode else "浅色主题 / Light Mode")
 
     def _on_import_cad(self) -> None:
         if self._worker_busy:
