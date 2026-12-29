@@ -2,10 +2,10 @@
   "schema_version": "intellaero-fsae.repo-dag/1",
   "meta": {
     "project": "IntellAero-FSAE",
-    "python_module_count": 84,
-    "internal_edge_count": 249,
+    "python_module_count": 85,
+    "internal_edge_count": 252,
     "cycle_count": 2,
-    "test_file_count": 37,
+    "test_file_count": 38,
     "hard_invariants": [
       "Approach 2A boundary: ONLY src/fsae_aero/compat.py may import intellfoam (enforced by tests/test_repo_hygiene_2a.py).",
       "Zero-overhead AD switch: --diff off bypasses adjoint allocations and solves completely.",
@@ -19,7 +19,8 @@
     "L0_boundary": [
       "fsae_aero",
       "fsae_aero.budget",
-      "fsae_aero.compat"
+      "fsae_aero.compat",
+      "fsae_aero.resources"
     ],
     "L6_cli_gui": [
       "fsae_aero.cli",
@@ -200,6 +201,10 @@
     {
       "from": "fsae_aero.cli",
       "to": "fsae_aero.post.wake_drag"
+    },
+    {
+      "from": "fsae_aero.cli",
+      "to": "fsae_aero.resources"
     },
     {
       "from": "fsae_aero.cli",
@@ -404,6 +409,10 @@
     {
       "from": "fsae_aero.gui.qt_app.app",
       "to": "fsae_aero.gui.qt_app.main_window"
+    },
+    {
+      "from": "fsae_aero.gui.qt_app.app",
+      "to": "fsae_aero.resources"
     },
     {
       "from": "fsae_aero.gui.qt_app.main_window",
@@ -1107,6 +1116,10 @@
     },
     {
       "from": "fsae_aero.workflows.showcase",
+      "to": "fsae_aero.resources"
+    },
+    {
+      "from": "fsae_aero.workflows.showcase",
       "to": "fsae_aero.workflows.fastback"
     },
     {
@@ -1157,7 +1170,8 @@
         "tests/test_pipeline_gui_showcase.py",
         "tests/test_postprocessing_suite.py",
         "tests/test_tolerance_sensitivity.py",
-        "tests/test_windows_compat.py"
+        "tests/test_windows_compat.py",
+        "tests/test_windows_packaging.py"
       ]
     },
     {
@@ -1213,7 +1227,7 @@
       "id": "fsae_aero.cli",
       "path": "src/fsae_aero/cli.py",
       "layer": "L6_cli_gui",
-      "lines": 872,
+      "lines": 873,
       "docstring": "Command line and schema for wing sections and embedded 3D wings.",
       "classes": [
         "Parser"
@@ -1240,6 +1254,7 @@
         "fsae_aero.post",
         "fsae_aero.post.delta_report",
         "fsae_aero.post.wake_drag",
+        "fsae_aero.resources",
         "fsae_aero.validation",
         "fsae_aero.workflows",
         "fsae_aero.workflows.cad_optimize",
@@ -1268,7 +1283,8 @@
         "tests/test_pipeline_gui_showcase.py",
         "tests/test_postprocessing_suite.py",
         "tests/test_r4_coastdown_energy_lts.py",
-        "tests/test_tolerance_sensitivity.py"
+        "tests/test_tolerance_sensitivity.py",
+        "tests/test_windows_packaging.py"
       ]
     },
     {
@@ -1752,7 +1768,7 @@
       "id": "fsae_aero.gui.qt_app.app",
       "path": "src/fsae_aero/gui/qt_app/app.py",
       "layer": "L6_cli_gui",
-      "lines": 38,
+      "lines": 47,
       "docstring": "Qt 6 + OpenGL 3.3 Core Profile entrypoint and surface format setup.",
       "classes": [],
       "public_functions": [
@@ -1760,7 +1776,8 @@
         "launch_qt_gl"
       ],
       "imports_internal": [
-        "fsae_aero.gui.qt_app.main_window"
+        "fsae_aero.gui.qt_app.main_window",
+        "fsae_aero.resources"
       ],
       "imported_by": [
         "fsae_aero.gui.qt_app"
@@ -1825,7 +1842,7 @@
       "id": "fsae_aero.gui.qt_app.main_window",
       "path": "src/fsae_aero/gui/qt_app/main_window.py",
       "layer": "L6_cli_gui",
-      "lines": 756,
+      "lines": 759,
       "docstring": "Main Qt 6 + OpenGL 3.3 Core workstation window for IntellAero-FSAE Studio.",
       "classes": [
         "StudioMainWindow"
@@ -2937,6 +2954,28 @@
       ]
     },
     {
+      "id": "fsae_aero.resources",
+      "path": "src/fsae_aero/resources.py",
+      "layer": "L0_boundary",
+      "lines": 31,
+      "docstring": "Resource & user-writable path helpers for normal and PyInstaller-frozen apps.",
+      "classes": [],
+      "public_functions": [
+        "bundle_root",
+        "resolve_resource",
+        "default_user_output_dir"
+      ],
+      "imports_internal": [],
+      "imported_by": [
+        "fsae_aero.cli",
+        "fsae_aero.gui.qt_app.app",
+        "fsae_aero.workflows.showcase"
+      ],
+      "related_tests": [
+        "tests/test_windows_packaging.py"
+      ]
+    },
+    {
       "id": "fsae_aero.validation",
       "path": "src/fsae_aero/validation/__init__.py",
       "layer": "L4_optim_post_validation",
@@ -2999,7 +3038,8 @@
         "tests/test_fsae_front_wing_geometry.py",
         "tests/test_hybrid_e2e.py",
         "tests/test_pipeline_gui_showcase.py",
-        "tests/test_tolerance_sensitivity.py"
+        "tests/test_tolerance_sensitivity.py",
+        "tests/test_windows_packaging.py"
       ]
     },
     {
@@ -3245,7 +3285,7 @@
       "id": "fsae_aero.workflows.showcase",
       "path": "src/fsae_aero/workflows/showcase.py",
       "layer": "L5_workflows",
-      "lines": 501,
+      "lines": 503,
       "docstring": "Curated showcase library covering both Pure CFD and FSI-AD Optimization cases.",
       "classes": [],
       "public_functions": [
@@ -3256,6 +3296,7 @@
       "imports_internal": [
         "fsae_aero.geometry",
         "fsae_aero.geometry.ingest",
+        "fsae_aero.resources",
         "fsae_aero.workflows.fastback",
         "fsae_aero.workflows.optimization"
       ],
@@ -3268,7 +3309,8 @@
       "related_tests": [
         "tests/test_fsae_front_wing_geometry.py",
         "tests/test_pipeline_gui_showcase.py",
-        "tests/test_qt_mainwindow.py"
+        "tests/test_qt_mainwindow.py",
+        "tests/test_windows_packaging.py"
       ]
     },
     {
@@ -3449,7 +3491,7 @@
     },
     {
       "path": "src/fsae_aero/cli.py",
-      "lines": 872
+      "lines": 873
     },
     {
       "path": "src/fsae_aero/gui/static/style.css",
@@ -3457,7 +3499,7 @@
     },
     {
       "path": "src/fsae_aero/gui/qt_app/main_window.py",
-      "lines": 756
+      "lines": 759
     },
     {
       "path": "src/fsae_aero/colab/verify.py",
@@ -3509,7 +3551,8 @@
     "tests/test_repo_dag_and_security.py",
     "tests/test_repo_hygiene_2a.py",
     "tests/test_tolerance_sensitivity.py",
-    "tests/test_windows_compat.py"
+    "tests/test_windows_compat.py",
+    "tests/test_windows_packaging.py"
   ],
   "agent_quickstart": {
     "regenerate_dag": "python3 scripts/generate_repo_dag.py",

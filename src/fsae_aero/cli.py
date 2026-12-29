@@ -19,8 +19,9 @@ class Parser(argparse.ArgumentParser):
 
 def case_config(path, diff):
     from .budget import positive
+    from .resources import resolve_resource
 
-    with Path(path).open() as stream:
+    with resolve_resource(path).open() as stream:
         cfg = yaml.safe_load(stream)
 
     def fields(data, required, optional=()):

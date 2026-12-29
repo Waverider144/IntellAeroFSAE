@@ -15,7 +15,9 @@ from .optimization import dirty_wing, section
 
 
 def _repo_root() -> Path:
-    return Path(__file__).resolve().parents[3]
+    from ..resources import bundle_root
+
+    return bundle_root()
 
 
 def _read_scorecard(name: str) -> dict[str, Any]:

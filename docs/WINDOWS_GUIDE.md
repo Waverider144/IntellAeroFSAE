@@ -52,3 +52,34 @@ scripts\intellaero-studio.bat
 python -m fsae_aero.cli desktop --install-shortcut
 ```
 将在用户 `Desktop\IntellAero-FSAE-Studio.bat` 创建可直接双击打开的启动器。
+
+---
+
+## 路线 C：独立 Windows `.exe` 安装包（PyInstaller + Inno Setup 6，推荐给外部车队免 Python 环境安装）
+
+当需要给未安装 Python/Conda 的外部车队分发“下载即装、双击即用”的 **Qt 6 + OpenGL 3.3 Core 原生桌面工作站** 时，可使用仓库内置的 Windows 打包流水线：
+
+### 1. 打包文件清单
+- [`packaging/windows/launcher.py`](../packaging/windows/launcher.py)：冻结版独立 GUI 入口，内置运行库缺失弹窗提示并将计算输出目录自动定位到 `%USERPROFILE%\IntellAero-FSAE-Runs`（避免写入 `Program Files` 权限受限）。
+- [`packaging/windows/IntellAeroFSAE.spec`](../packaging/windows/IntellAeroFSAE.spec)：PyInstaller `onedir` 规范（打包 `presets/`、`benchmarks/scorecards/`、`PySide6`、`PyOpenGL` 及本地 `intellfoam` wheel）。
+- [`packaging/windows/IntellAeroFSAE.iss`](../packaging/windows/IntellAeroFSAE.iss)：Inno Setup 6 安装向导脚本，生成免管理员权限（`PrivilegesRequired=lowest`）的 `IntellAero-FSAE-Setup-<version>-x64.exe` 安装包。
+- [`packaging/windows/build_windows_installer.ps1`](../packaging/windows/build_windows_installer.ps1)：Windows 一键构建脚本。
+- [`.github/workflows/build-windows-exe.yml`](../.github/workflows/build-windows-exe.yml)：GitHub Actions `windows-latest` 云端自动编译打包工作流。
+
+### 2. 在本地 Windows 一键构建 `.exe` 安装包（可将私有 `IntellFOAM` 一并打入包内）
+在 Windows PowerShell 中进入仓库根目录执行（需安装 Python 3.12+ 与 [Inno Setup 6](https://jrsoftware.org/isdl.php)）：
+```powershell
+# 绑定私有 IntellFOAM wheel 或本地源码路径打包
+.\packaging\windows\build_windows_installer.ps1 -IntellFoamWheel C:\wheels\intellfoam-2.4.0-py3-none-any.whl
+# 或跳过 Inno Setup，仅生成便携版 zip 与免安装目录：
+.\packaging\windows\build_windows_installer.ps1 -IntellFoamPath C:\src\intellfoam-runtime -SkipInnoSetup
+```
+构建完成后会在 `dist\` 目录产出：
+- `dist\IntellAero-FSAE-Setup-0.1.0-x64.exe`（标准 Windows 安装包）
+- `dist\IntellAero-FSAE-Setup-0.1.0-x64.exe.sha256`（SHA256 校验值）
+- `dist\IntellAero-FSAE-Portable-0.1.0-win64.zip`（免安装绿色解压版）
+
+### 3. 通过 GitHub Actions 云端自动出包
+1. 如需将私有 `IntellFOAM` `.whl` 打入安装包，可在 GitHub 仓库 Settings -> Secrets 中配置 `INTELLFOAM_WHEEL_URL`；
+2. 在 GitHub Actions 手动触发 **Build Windows EXE Installer** 工作流，或推送 `v*` 版本标签（如 `v0.1.0`）；
+3. 完成后可在 Artifacts 或 GitHub Release 直接下载 `IntellAero-FSAE-Setup-*-x64.exe`。

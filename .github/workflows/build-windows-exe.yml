@@ -1,0 +1,91 @@
+name: Build Windows EXE Installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Installer semantic version
+        required: true
+        default: "0.1.0"
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $v = "${{ github.ref_name }}".TrimStart("v")
+          } else {
+            $v = "${{ github.event.inputs.version }}"
+          }
+          if (-not $v) { $v = "0.1.0" }
+          echo "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Install Python dependencies & PyInstaller
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --no-deps -e .
+          python -m pip install "numpy>=1.26" "scipy>=1.11" "pyyaml>=6.0" "PySide6>=6.7" "PyOpenGL>=3.1.7" "pyinstaller>=6.10"
+
+      - name: Install optional private IntellFOAM runtime wheel
+        shell: pwsh
+        env:
+          INTELLFOAM_WHEEL_URL: ${{ secrets.INTELLFOAM_WHEEL_URL }}
+        run: |
+          if ($env:INTELLFOAM_WHEEL_URL) {
+            python -m pip install $env:INTELLFOAM_WHEEL_URL
+          } else {
+            Write-Warning "secrets.INTELLFOAM_WHEEL_URL not set; building UI shell bundle without private solver wheel."
+          }
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: choco install innosetup -y
+
+      - name: Build frozen app and Inno Setup .exe installer
+        shell: pwsh
+        run: |
+          pyinstaller --clean --noconfirm packaging/windows/IntellAeroFSAE.spec
+          dist\IntellAero-FSAE\IntellAero-FSAE.exe --help
+          $v = "${{ steps.ver.outputs.version }}"
+          Compress-Archive -Path dist\IntellAero-FSAE\* -DestinationPath "dist\IntellAero-FSAE-Portable-$v-win64.zip" -CompressionLevel Optimal
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          & $iscc "/DMyAppVersion=$v" packaging\windows\IntellAeroFSAE.iss
+          $setup = "dist\IntellAero-FSAE-Setup-$v-x64.exe"
+          $hash = (Get-FileHash -Path $setup -Algorithm SHA256).Hash.ToLower()
+          "$hash  $(Split-Path -Leaf $setup)" | Out-File -Encoding ascii "$setup.sha256"
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: IntellAero-FSAE-Windows-x64
+          path: |
+            dist/IntellAero-FSAE-Setup-*-x64.exe
+            dist/IntellAero-FSAE-Setup-*-x64.exe.sha256
+            dist/IntellAero-FSAE-Portable-*-win64.zip
+
+      - name: Attach installer to GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/IntellAero-FSAE-Setup-*-x64.exe
+            dist/IntellAero-FSAE-Setup-*-x64.exe.sha256
+            dist/IntellAero-FSAE-Portable-*-win64.zip
