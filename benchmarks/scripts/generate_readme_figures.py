@@ -60,7 +60,9 @@ def make_drivaer_figure() -> Path:
     grid = bench["grid_independence"]
     amr = bench["adaptive_h_amr"]
     mg = bench["moving_vs_fixed_ground_L6"]
+    mg7 = bench["moving_vs_fixed_ground_L7"]
     sst_l6 = mg["sst_2003_moving_ground"]
+    sst_l7 = mg7["sst_2003_moving_ground"]
     exp_cd = float(bench["experimental_cd_ref"])
     gpu_short = _short_gpu_name(str(data.get("gpu", "RTX 4090")))
 
@@ -71,8 +73,8 @@ def make_drivaer_figure() -> Path:
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.8, 4.4), dpi=140)
     fig.suptitle(
-        f"DrivAer Fastback V&V on {gpu_short} (L4–L7, k-ω SST + Zero Local-Mem Spills)",
-        fontsize=12.8,
+        f"DrivAer Fastback V&V on {gpu_short} (L4–L7 14k Steps, k-ω SST + Zero Local-Mem Spills)",
+        fontsize=12.6,
         fontweight="bold",
         color="#0f172a",
         y=1.02,
@@ -93,24 +95,24 @@ def make_drivaer_figure() -> Path:
         label="Cut-Cell AC-FR (Moving Ground)",
     )
     ax1.scatter(
-        [2.0],
-        [sst_l6["cd_mean"]],
+        [2.0, 3.0],
+        [sst_l6["cd_mean"], sst_l7["cd_mean"]],
         color="#7c3aed",
         marker="D",
         s=58,
         zorder=6,
-        label=f"L6 k-ω SST 2003 ({sst_l6['cd_mean']:.4f})",
+        label=f"k-ω SST 2003 (L6:{sst_l6['cd_mean']:.4f}, L7:{sst_l7['cd_mean']:.4f})",
     )
     ax1.scatter(
-        [2.16],
-        [mg["fixed_ground"]["cd_mean"]],
+        [2.16, 3.16],
+        [mg["fixed_ground"]["cd_mean"], mg7["fixed_ground"]["cd_mean"]],
         color="#f97316",
         marker="s",
-        s=54,
+        s=52,
         zorder=5,
-        label=f"L6 Fixed Ground ({mg['fixed_ground']['cd_mean']:.4f})",
+        label=f"Fixed Ground (L6:{mg['fixed_ground']['cd_mean']:.4f}, L7:{mg7['fixed_ground']['cd_mean']:.4f})",
     )
-    offsets = [(0, 10), (0, 10), (-16, -20), (0, 22)]
+    offsets = [(0, 10), (0, 10), (-16, -20), (0, -34)]
     for xi, cdi, (ox, oy) in zip(x, cds, offsets):
         ax1.annotate(
             f"{cdi:.4f}",
@@ -118,17 +120,27 @@ def make_drivaer_figure() -> Path:
             textcoords="offset points",
             xytext=(ox, oy),
             ha="center",
-            fontsize=8.8,
+            fontsize=8.6,
             fontweight="bold",
             color="#1e3a8a",
         )
+    ax1.annotate(
+        f"SST: {sst_l7['cd_mean']:.4f}",
+        (3.0, sst_l7["cd_mean"]),
+        textcoords="offset points",
+        xytext=(-14, 9),
+        ha="center",
+        fontsize=8.5,
+        fontweight="bold",
+        color="#6d28d9",
+    )
     ax1.set_xticks(x)
     ax1.set_xticklabels(levels)
-    ax1.set_ylim(0.220, 0.318)
+    ax1.set_ylim(0.220, 0.356)
     ax1.set_ylabel("Drag Coefficient Cd")
     ax1.set_title("Mesh Independence (L4–L7) & k-ω SST Correlation")
     ax1.grid(True, axis="y")
-    ax1.legend(loc="upper left", fontsize=7.9, frameon=True)
+    ax1.legend(loc="upper left", fontsize=7.6, frameon=True)
 
     # Right: Cell count & AMR compression (L4..L7 vs h/p AMR)
     bars_x = np.arange(len(levels) + 1)
