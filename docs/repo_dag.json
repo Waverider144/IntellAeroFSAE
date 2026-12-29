@@ -2,10 +2,10 @@
   "schema_version": "intellaero-fsae.repo-dag/1",
   "meta": {
     "project": "IntellAero-FSAE",
-    "python_module_count": 73,
-    "internal_edge_count": 230,
+    "python_module_count": 84,
+    "internal_edge_count": 249,
     "cycle_count": 2,
-    "test_file_count": 34,
+    "test_file_count": 37,
     "hard_invariants": [
       "Approach 2A boundary: ONLY src/fsae_aero/compat.py may import intellfoam (enforced by tests/test_repo_hygiene_2a.py).",
       "Zero-overhead AD switch: --diff off bypasses adjoint allocations and solves completely.",
@@ -25,6 +25,17 @@
       "fsae_aero.cli",
       "fsae_aero.gui",
       "fsae_aero.gui.desktop",
+      "fsae_aero.gui.qt_app",
+      "fsae_aero.gui.qt_app.app",
+      "fsae_aero.gui.qt_app.gl_viewport",
+      "fsae_aero.gui.qt_app.i18n",
+      "fsae_aero.gui.qt_app.macro_recorder",
+      "fsae_aero.gui.qt_app.main_window",
+      "fsae_aero.gui.qt_app.post_studio",
+      "fsae_aero.gui.qt_app.prop_editor",
+      "fsae_aero.gui.qt_app.sim_tree",
+      "fsae_aero.gui.qt_app.theme",
+      "fsae_aero.gui.qt_app.worker",
       "fsae_aero.gui.server",
       "fsae_aero.gui.tk_app"
     ],
@@ -110,6 +121,9 @@
     [
       "fsae_aero.cli",
       "fsae_aero.gui.desktop",
+      "fsae_aero.gui.qt_app",
+      "fsae_aero.gui.qt_app.app",
+      "fsae_aero.gui.qt_app.main_window",
       "fsae_aero.gui.server",
       "fsae_aero.gui.tk_app"
     ],
@@ -365,11 +379,87 @@
     },
     {
       "from": "fsae_aero.gui.desktop",
+      "to": "fsae_aero.gui.qt_app"
+    },
+    {
+      "from": "fsae_aero.gui.desktop",
       "to": "fsae_aero.gui.server"
     },
     {
       "from": "fsae_aero.gui.desktop",
       "to": "fsae_aero.gui.tk_app"
+    },
+    {
+      "from": "fsae_aero.gui.qt_app",
+      "to": "fsae_aero.gui.qt_app.app"
+    },
+    {
+      "from": "fsae_aero.gui.qt_app",
+      "to": "fsae_aero.gui.qt_app.gl_viewport"
+    },
+    {
+      "from": "fsae_aero.gui.qt_app",
+      "to": "fsae_aero.gui.qt_app.main_window"
+    },
+    {
+      "from": "fsae_aero.gui.qt_app.app",
+      "to": "fsae_aero.gui.qt_app.main_window"
+    },
+    {
+      "from": "fsae_aero.gui.qt_app.main_window",
+      "to": "fsae_aero.cli"
+    },
+    {
+      "from": "fsae_aero.gui.qt_app.main_window",
+      "to": "fsae_aero.gui.qt_app.gl_viewport"
+    },
+    {
+      "from": "fsae_aero.gui.qt_app.main_window",
+      "to": "fsae_aero.gui.qt_app.i18n"
+    },
+    {
+      "from": "fsae_aero.gui.qt_app.main_window",
+      "to": "fsae_aero.gui.qt_app.macro_recorder"
+    },
+    {
+      "from": "fsae_aero.gui.qt_app.main_window",
+      "to": "fsae_aero.gui.qt_app.post_studio"
+    },
+    {
+      "from": "fsae_aero.gui.qt_app.main_window",
+      "to": "fsae_aero.gui.qt_app.prop_editor"
+    },
+    {
+      "from": "fsae_aero.gui.qt_app.main_window",
+      "to": "fsae_aero.gui.qt_app.sim_tree"
+    },
+    {
+      "from": "fsae_aero.gui.qt_app.main_window",
+      "to": "fsae_aero.gui.qt_app.theme"
+    },
+    {
+      "from": "fsae_aero.gui.qt_app.main_window",
+      "to": "fsae_aero.gui.qt_app.worker"
+    },
+    {
+      "from": "fsae_aero.gui.qt_app.main_window",
+      "to": "fsae_aero.workflows.pipeline"
+    },
+    {
+      "from": "fsae_aero.gui.qt_app.main_window",
+      "to": "fsae_aero.workflows.showcase"
+    },
+    {
+      "from": "fsae_aero.gui.qt_app.post_studio",
+      "to": "fsae_aero.gui.qt_app.i18n"
+    },
+    {
+      "from": "fsae_aero.gui.qt_app.prop_editor",
+      "to": "fsae_aero.gui.qt_app.i18n"
+    },
+    {
+      "from": "fsae_aero.gui.qt_app.sim_tree",
+      "to": "fsae_aero.gui.qt_app.i18n"
     },
     {
       "from": "fsae_aero.gui.server",
@@ -1163,6 +1253,7 @@
       ],
       "imported_by": [
         "fsae_aero.colab.verify",
+        "fsae_aero.gui.qt_app.main_window",
         "fsae_aero.gui.server"
       ],
       "related_tests": [
@@ -1329,6 +1420,7 @@
         "tests/test_hex_bl_strand.py",
         "tests/test_hybrid_e2e.py",
         "tests/test_ibm_wm_adjoint.py",
+        "tests/test_qt_gl_viewport.py",
         "tests/test_r1_rotating_wheel.py",
         "tests/test_r2_porous_cooling.py"
       ]
@@ -1611,7 +1703,7 @@
       "id": "fsae_aero.gui.desktop",
       "path": "src/fsae_aero/gui/desktop.py",
       "layer": "L6_cli_gui",
-      "lines": 263,
+      "lines": 269,
       "docstring": "Out-of-the-box local native desktop client launcher (zero browser tabs).",
       "classes": [],
       "public_functions": [
@@ -1621,6 +1713,7 @@
         "main"
       ],
       "imports_internal": [
+        "fsae_aero.gui.qt_app",
         "fsae_aero.gui.server",
         "fsae_aero.gui.tk_app"
       ],
@@ -1632,6 +1725,216 @@
         "tests/test_desktop_client.py",
         "tests/test_windows_compat.py"
       ]
+    },
+    {
+      "id": "fsae_aero.gui.qt_app",
+      "path": "src/fsae_aero/gui/qt_app/__init__.py",
+      "layer": "L6_cli_gui",
+      "lines": 7,
+      "docstring": "Native Qt 6 + Modern OpenGL 3.3 Core Profile desktop workstation.",
+      "classes": [],
+      "public_functions": [],
+      "imports_internal": [
+        "fsae_aero.gui.qt_app.app",
+        "fsae_aero.gui.qt_app.gl_viewport",
+        "fsae_aero.gui.qt_app.main_window"
+      ],
+      "imported_by": [
+        "fsae_aero.gui.desktop"
+      ],
+      "related_tests": [
+        "tests/test_qt_e2e_pipeline.py",
+        "tests/test_qt_gl_viewport.py",
+        "tests/test_qt_mainwindow.py"
+      ]
+    },
+    {
+      "id": "fsae_aero.gui.qt_app.app",
+      "path": "src/fsae_aero/gui/qt_app/app.py",
+      "layer": "L6_cli_gui",
+      "lines": 38,
+      "docstring": "Qt 6 + OpenGL 3.3 Core Profile entrypoint and surface format setup.",
+      "classes": [],
+      "public_functions": [
+        "configure_gl_format",
+        "launch_qt_gl"
+      ],
+      "imports_internal": [
+        "fsae_aero.gui.qt_app.main_window"
+      ],
+      "imported_by": [
+        "fsae_aero.gui.qt_app"
+      ],
+      "related_tests": []
+    },
+    {
+      "id": "fsae_aero.gui.qt_app.gl_viewport",
+      "path": "src/fsae_aero/gui/qt_app/gl_viewport.py",
+      "layer": "L6_cli_gui",
+      "lines": 647,
+      "docstring": "Modern OpenGL 3.3 Core Profile 3D CFD/CAD viewport for Qt 6.",
+      "classes": [
+        "GLCFDViewport"
+      ],
+      "public_functions": [],
+      "imports_internal": [],
+      "imported_by": [
+        "fsae_aero.gui.qt_app",
+        "fsae_aero.gui.qt_app.main_window"
+      ],
+      "related_tests": []
+    },
+    {
+      "id": "fsae_aero.gui.qt_app.i18n",
+      "path": "src/fsae_aero/gui/qt_app/i18n.py",
+      "layer": "L6_cli_gui",
+      "lines": 169,
+      "docstring": "Bilingual ZH/EN strings and property labels for the Qt + OpenGL Studio.",
+      "classes": [],
+      "public_functions": [
+        "tr"
+      ],
+      "imports_internal": [],
+      "imported_by": [
+        "fsae_aero.gui.qt_app.main_window",
+        "fsae_aero.gui.qt_app.post_studio",
+        "fsae_aero.gui.qt_app.prop_editor",
+        "fsae_aero.gui.qt_app.sim_tree"
+      ],
+      "related_tests": [
+        "tests/test_qt_mainwindow.py"
+      ]
+    },
+    {
+      "id": "fsae_aero.gui.qt_app.macro_recorder",
+      "path": "src/fsae_aero/gui/qt_app/macro_recorder.py",
+      "layer": "L6_cli_gui",
+      "lines": 51,
+      "docstring": "Reproducible Python / CLI macro recorder for Qt Studio actions.",
+      "classes": [
+        "MacroRecorder"
+      ],
+      "public_functions": [],
+      "imports_internal": [],
+      "imported_by": [
+        "fsae_aero.gui.qt_app.main_window"
+      ],
+      "related_tests": []
+    },
+    {
+      "id": "fsae_aero.gui.qt_app.main_window",
+      "path": "src/fsae_aero/gui/qt_app/main_window.py",
+      "layer": "L6_cli_gui",
+      "lines": 756,
+      "docstring": "Main Qt 6 + OpenGL 3.3 Core workstation window for IntellAero-FSAE Studio.",
+      "classes": [
+        "StudioMainWindow"
+      ],
+      "public_functions": [],
+      "imports_internal": [
+        "fsae_aero.cli",
+        "fsae_aero.gui.qt_app.gl_viewport",
+        "fsae_aero.gui.qt_app.i18n",
+        "fsae_aero.gui.qt_app.macro_recorder",
+        "fsae_aero.gui.qt_app.post_studio",
+        "fsae_aero.gui.qt_app.prop_editor",
+        "fsae_aero.gui.qt_app.sim_tree",
+        "fsae_aero.gui.qt_app.theme",
+        "fsae_aero.gui.qt_app.worker",
+        "fsae_aero.workflows.pipeline",
+        "fsae_aero.workflows.showcase"
+      ],
+      "imported_by": [
+        "fsae_aero.gui.qt_app",
+        "fsae_aero.gui.qt_app.app"
+      ],
+      "related_tests": []
+    },
+    {
+      "id": "fsae_aero.gui.qt_app.post_studio",
+      "path": "src/fsae_aero/gui/qt_app/post_studio.py",
+      "layer": "L6_cli_gui",
+      "lines": 446,
+      "docstring": "Native Qt 6 Post-Processing Studio (switchable & detachable multi-monitor panel).",
+      "classes": [
+        "PostProcessingStudioWidget"
+      ],
+      "public_functions": [],
+      "imports_internal": [
+        "fsae_aero.gui.qt_app.i18n"
+      ],
+      "imported_by": [
+        "fsae_aero.gui.qt_app.main_window"
+      ],
+      "related_tests": []
+    },
+    {
+      "id": "fsae_aero.gui.qt_app.prop_editor",
+      "path": "src/fsae_aero/gui/qt_app/prop_editor.py",
+      "layer": "L6_cli_gui",
+      "lines": 166,
+      "docstring": "Node-scoped Properties editor with inline error guardrails and value revert.",
+      "classes": [
+        "PropertyEditorWidget"
+      ],
+      "public_functions": [],
+      "imports_internal": [
+        "fsae_aero.gui.qt_app.i18n"
+      ],
+      "imported_by": [
+        "fsae_aero.gui.qt_app.main_window"
+      ],
+      "related_tests": []
+    },
+    {
+      "id": "fsae_aero.gui.qt_app.sim_tree",
+      "path": "src/fsae_aero/gui/qt_app/sim_tree.py",
+      "layer": "L6_cli_gui",
+      "lines": 186,
+      "docstring": "STAR-CCM+-style simulation tree widget with live status dots and context actions.",
+      "classes": [
+        "SimulationTreeWidget"
+      ],
+      "public_functions": [],
+      "imports_internal": [
+        "fsae_aero.gui.qt_app.i18n"
+      ],
+      "imported_by": [
+        "fsae_aero.gui.qt_app.main_window"
+      ],
+      "related_tests": []
+    },
+    {
+      "id": "fsae_aero.gui.qt_app.theme",
+      "path": "src/fsae_aero/gui/qt_app/theme.py",
+      "layer": "L6_cli_gui",
+      "lines": 173,
+      "docstring": "Light and Dark Qt6 QSS themes for IntellAero-FSAE Studio.",
+      "classes": [],
+      "public_functions": [
+        "get_stylesheet"
+      ],
+      "imports_internal": [],
+      "imported_by": [
+        "fsae_aero.gui.qt_app.main_window"
+      ],
+      "related_tests": []
+    },
+    {
+      "id": "fsae_aero.gui.qt_app.worker",
+      "path": "src/fsae_aero/gui/qt_app/worker.py",
+      "layer": "L6_cli_gui",
+      "lines": 26,
+      "docstring": "Background QThread worker running EngineeringPipeline operations safely off GUI thread.",
+      "classes": [
+        "PipelineWorker"
+      ],
+      "public_functions": [],
+      "imports_internal": [],
+      "imported_by": [
+        "fsae_aero.gui.qt_app.main_window"
+      ],
+      "related_tests": []
     },
     {
       "id": "fsae_aero.gui.server",
@@ -2900,6 +3203,7 @@
       ],
       "imported_by": [
         "fsae_aero.cli",
+        "fsae_aero.gui.qt_app.main_window",
         "fsae_aero.gui.server",
         "fsae_aero.workflows"
       ],
@@ -2941,7 +3245,7 @@
       "id": "fsae_aero.workflows.showcase",
       "path": "src/fsae_aero/workflows/showcase.py",
       "layer": "L5_workflows",
-      "lines": 490,
+      "lines": 501,
       "docstring": "Curated showcase library covering both Pure CFD and FSI-AD Optimization cases.",
       "classes": [],
       "public_functions": [
@@ -2956,13 +3260,15 @@
         "fsae_aero.workflows.optimization"
       ],
       "imported_by": [
+        "fsae_aero.gui.qt_app.main_window",
         "fsae_aero.gui.server",
         "fsae_aero.gui.tk_app",
         "fsae_aero.workflows"
       ],
       "related_tests": [
         "tests/test_fsae_front_wing_geometry.py",
-        "tests/test_pipeline_gui_showcase.py"
+        "tests/test_pipeline_gui_showcase.py",
+        "tests/test_qt_mainwindow.py"
       ]
     },
     {
@@ -3127,7 +3433,7 @@
   "oversized_files": [
     {
       "path": "src/fsae_aero/gui/static/app.js",
-      "lines": 1672
+      "lines": 1674
     },
     {
       "path": "src/fsae_aero/workflows/pipeline.py",
@@ -3150,8 +3456,16 @@
       "lines": 826
     },
     {
+      "path": "src/fsae_aero/gui/qt_app/main_window.py",
+      "lines": 756
+    },
+    {
       "path": "src/fsae_aero/colab/verify.py",
       "lines": 662
+    },
+    {
+      "path": "src/fsae_aero/gui/qt_app/gl_viewport.py",
+      "lines": 647
     },
     {
       "path": "src/fsae_aero/overset/coupled_solver.py",
@@ -3185,6 +3499,9 @@
     "tests/test_overset_core.py",
     "tests/test_pipeline_gui_showcase.py",
     "tests/test_postprocessing_suite.py",
+    "tests/test_qt_e2e_pipeline.py",
+    "tests/test_qt_gl_viewport.py",
+    "tests/test_qt_mainwindow.py",
     "tests/test_r1_rotating_wheel.py",
     "tests/test_r2_porous_cooling.py",
     "tests/test_r3_delta_sobolev.py",
