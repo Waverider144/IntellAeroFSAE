@@ -8,6 +8,12 @@ from .distributed_overset import (
 )
 from .distributed_solver import DistributedCutCellACSolver, DistributedIBMACSolver
 from .domain_mesh import DistributedSubdomain, decompose_cutcell_mesh, decompose_ibm_mesh
+from .krylov import (
+    DistributedIBMAdjoint,
+    DistributedIBMLinearization,
+    distributed_cgs2_gmres,
+    distributed_ibm_steady_solve,
+)
 from .partition import PartitionResult, compute_cell_weights, weighted_sfc_partition
 
 __all__ = [
@@ -25,4 +31,8 @@ __all__ = [
     "LocalOversetSlice",
     "DistributedOversetExchange",
     "distribute_overset_zones",
+    "distributed_cgs2_gmres",
+    "DistributedIBMLinearization",
+    "distributed_ibm_steady_solve",
+    "DistributedIBMAdjoint",
 ]

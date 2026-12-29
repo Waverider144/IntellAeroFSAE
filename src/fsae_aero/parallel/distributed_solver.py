@@ -101,8 +101,8 @@ class DistributedIBMACSolver:
         g2l = self.sub.global_to_local
         self.owned_band_l = np.asarray([g2l[int(g)] for g in owned_band_g], dtype=np.int32)
         self.band_ref_l = (
-            np.vectorize(g2l.__getitem__)(ref_cells_g).astype(np.int32)
-            if len(owned_band_g)
+            np.asarray([[g2l[int(c)] for c in row] for row in ref_cells_g], dtype=np.int32)
+            if len(ref_cells_g)
             else np.empty((0, 1), dtype=np.int32)
         )
         self.band_ref_weights = w_ref
