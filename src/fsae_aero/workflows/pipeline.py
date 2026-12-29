@@ -15,7 +15,7 @@ from .. import compat
 from ..budget import BudgetManager
 from ..geometry import cutcell_builder as cb, ingest
 from ..physics.cutcell_ac_solver import CutCellACSolver
-from . import optimization, report as report_mod, tolerance as tolerance_mod
+from . import dynamic_sim, optimization, report as report_mod, tolerance as tolerance_mod
 
 STAGE_ORDER: tuple[tuple[str, str, str], ...] = (
     ("import_cad", "1. Import CAD", "Geometry"),
@@ -130,6 +130,7 @@ class EngineeringPipeline:
         self._solve_result: dict[str, Any] | None = None
         self._tol_result: dict[str, Any] | None = None
         self._opt_result: dict[str, Any] | None = None
+        self._dynamic_result: dict[str, Any] | None = None
         self._report_files: dict[str, str] = {}
         self.residual_history: list[dict[str, float]] = []
         self.mesh_payload: dict[str, Any] | None = None
@@ -150,6 +151,7 @@ class EngineeringPipeline:
         self._solve_result = None
         self._tol_result = None
         self._opt_result = None
+        self._dynamic_result = None
         self._report_files = {}
         self.residual_history = []
         self.mesh_payload = None
@@ -268,7 +270,7 @@ class EngineeringPipeline:
                     raw = ingest.load(
                         self.cad_path,
                         units="auto",
-                        ride_height=float(self.cfg["fsi"]["clearance"]),
+                        ride_height=float(self.cfg.get("fsi", {}).get("clearance", 0.025)),
                         orient=False,
                     )
                     self._raw_triangles = int(len(raw.triangles))
@@ -313,7 +315,7 @@ class EngineeringPipeline:
             elif stage_id == "cutcell_mesh":
                 if self._surface is None:
                     self._run_stage("import_cad", log_cb)
-                level = int(self.cfg["fsi"]["level"])
+                level = int(self.cfg.get("fsi", {}).get("level", 3))
                 if self.cad_path is not None:
                     lo = self._surface.triangles.min((0, 1))
                     hi = self._surface.triangles.max((0, 1))
@@ -898,6 +900,7 @@ class EngineeringPipeline:
         self._solve_result = None
         self._tol_result = None
         self._opt_result = None
+        self._dynamic_result = None
         self._report_files = {}
         self.residual_history = []
         for sid in ("solve", "aeromap_tolerance", "fsi_ad_optimize", "report"):
@@ -914,6 +917,50 @@ class EngineeringPipeline:
         """Run CAD import, Cut-Cell meshing, and FSI/FEM initialization."""
         self.run(from_stage="import_cad", to_stage="physics_fsi", log_cb=log_cb)
         self._log("info", "Solution initialized (CAD + Cut-Cell + FSI ready).")
+        return self.snapshot()
+
+    def run_dynamic(
+        self,
+        maneuver: str = "all",
+        log_cb: Callable[[str, str], None] | None = None,
+    ) -> dict[str, Any]:
+        """Run 7-DOF + unsteady Goman-Khrabrov + Newmark FSI dynamic maneuvers."""
+        kpis = None if self._solve_result is None else self._solve_result.get("kpis")
+        static_200n_m = 0.005
+        if self._model is not None:
+            pad = self._model.solver.wing.solve_statics(
+                self._model.solver.wing.pad_load()
+            )
+            static_200n_m = max(float(abs(pad["u_s"][:, 2]).max()), 1e-4)
+        dyn = dynamic_sim.run_dynamic_suite(
+            kpis,
+            maneuver=maneuver,
+            static_200n_deflection_m=static_200n_m,
+            output_dir=self.output_dir / "dynamic",
+        )
+        self._dynamic_result = dyn
+        m_res = dyn["maneuvers"]
+        if "braking_dive" in m_res:
+            bk = m_res["braking_dive"]["kpis"]
+            self._log(
+                "info",
+                f"[dynamic:braking_dive] dist={bk['braking_distance_m']} m, min_hf={bk['min_hf_mm']} mm, d%Front={bk['max_balance_shift_pct']}%, porpoising={bk['porpoising_risk']}",
+                log_cb,
+            )
+        if "skidpad_cornering" in m_res:
+            sk = m_res["skidpad_cornering"]["kpis"]
+            self._log(
+                "info",
+                f"[dynamic:skidpad] t={sk['skidpad_time_s']} s, v_max={sk['v_max_mps']} m/s, lat_g={sk['lateral_g']}g, CLA_ret={sk['cornering_retention_ratio']}",
+                log_cb,
+            )
+        if "curb_buffeting_fsi" in m_res:
+            ck = m_res["curb_buffeting_fsi"]["kpis"]
+            self._log(
+                "info",
+                f"[dynamic:curb_fsi] TLV={ck['tlv_rms_pct']}%, peak_droop={ck['peak_wing_droop_mm']} mm (DAF={ck['dynamic_amplification_factor']})",
+                log_cb,
+            )
         return self.snapshot()
 
     def snapshot(self) -> dict[str, Any]:
@@ -955,5 +1002,6 @@ class EngineeringPipeline:
             "design_table": design_table,
             "tolerance": self._tol_result,
             "optimization": self._opt_result,
+            "dynamic": self._dynamic_result,
             "report_files": self._report_files,
         }

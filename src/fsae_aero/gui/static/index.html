@@ -46,6 +46,7 @@
         <div class="menu-sep"></div>
         <button data-action="run_tolerance">Run Adjoint / Workshop Tolerance</button>
         <button data-action="run_optimize">Run FSI-AD Design Study</button>
+        <button data-action="run_dynamic">Run Dynamic Maneuvers (Braking / Skidpad / DRS / Curb)</button>
       </div>
     </div>
     <div class="menu-item" data-menu="tools">Tools
@@ -118,6 +119,7 @@
       <button class="tb-btn" data-action="run_optimize" title="Run FSI-AD Design Study">
         <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="none" stroke="#9333ea" stroke-width="1.4"/><path d="M8 5v6M5 8h6" stroke="#9333ea" stroke-width="1.4"/></svg>
       </button>
+      <button class="tb-btn" data-action="run_dynamic" title="Run 7-DOF Dynamic Maneuvers">Dynamic</button>
     </div>
 
     <div class="tb-sep"></div>
@@ -144,6 +146,7 @@
       <button class="tb-btn" data-open-tab="residuals" title="Residuals Plot">Residuals</button>
       <button class="tb-btn" data-open-tab="monitor" title="Monitor / Tornado Plot">Plot</button>
       <button class="tb-btn" data-open-tab="design_table" title="Design Study Table">Table</button>
+      <button class="tb-btn" data-open-tab="dynamic" title="Dynamic Maneuver Plots">Dynamic</button>
       <button class="tb-btn" id="btnTile" title="Toggle Single / Side-by-Side Tile">Tile</button>
     </div>
   </header>

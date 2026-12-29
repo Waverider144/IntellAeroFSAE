@@ -109,6 +109,18 @@ class StudioAppState:
             with self.lock:
                 self.running = False
 
+    def run_dynamic(self, maneuver: str = "all") -> dict[str, Any]:
+        with self.lock:
+            if self.running:
+                raise RuntimeError("Cannot run dynamic suite while a pipeline run is active")
+            self.running = True
+            pipe = self.pipeline
+        try:
+            return pipe.run_dynamic(maneuver=maneuver)
+        finally:
+            with self.lock:
+                self.running = False
+
     def pipeline_snapshot(self) -> dict[str, Any]:
         with self.lock:
             snap = self.pipeline.snapshot()
@@ -232,6 +244,11 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/pipeline/init":
                 snap = self.server.app.initialize_solution()
+                self._send_json({"ok": True, "pipeline": snap})
+                return
+            if path == "/api/pipeline/dynamic":
+                body = self._read_json() if int(self.headers.get("Content-Length", "0")) else {}
+                snap = self.server.app.run_dynamic(str(body.get("maneuver", "all")))
                 self._send_json({"ok": True, "pipeline": snap})
                 return
             self.send_error(HTTPStatus.NOT_FOUND)

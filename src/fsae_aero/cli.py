@@ -151,7 +151,7 @@ def execute(args):
         return dict(compat=info, budget=manager.policy)
     path = args.case or (
         "presets/fsae_pipeline.yaml"
-        if command == "pipeline"
+        if command in ("pipeline", "dynamic")
         else "presets/fsae_fsi_opt.yaml"
         if command in ("opt", "tolerance")
         else "presets/fsae_screen.yaml"
@@ -197,6 +197,54 @@ def execute(args):
             raise RuntimeError("Cannot determine physical GPU capacity")
         actual_plan["downgraded"] |= plan["downgraded"]
         result["budget"] = plan = actual_plan
+    if command == "dynamic":
+        from .physics.cutcell_ac_solver import CutCellACSolver
+        from .workflows.dynamic_sim import run_dynamic_suite
+        from .workflows.pipeline import EngineeringPipeline
+
+        baseline_kpis = None
+        static_200n_m = 0.005
+        cfd_corner = None
+        if args.cad is not None or args.cfd_cornering:
+            pipe = EngineeringPipeline(
+                cfg,
+                backend=args.backend,
+                output_dir=args.output or "build/dynamic",
+                cad_path=args.cad,
+            )
+            pipe.run(from_stage="import_cad", to_stage="solve")
+            baseline_kpis = (pipe._solve_result or {}).get("kpis")
+            if pipe._model is not None:
+                pad = pipe._model.solver.wing.solve_statics(
+                    pipe._model.solver.wing.pad_load()
+                )
+                static_200n_m = max(float(abs(pad["u_s"][:, 2]).max()), 1e-4)
+            if args.cfd_cornering and pipe._mesh is not None:
+                c_cfg = dict(
+                    cfg,
+                    steps=min(int(cfg.get("steps", 30)), 30),
+                    reference_area=1.0,
+                    farfield=pipe._model is not None,
+                    cornering={"radius_m": 9.125},
+                )
+                c_solver = CutCellACSolver(pipe._mesh, c_cfg, plan, backend=args.backend)
+                c_res = c_solver.forward()
+                f_vec = c_res["forces"]
+                cfd_corner = {
+                    "force_x_N": float(f_vec[0]),
+                    "force_y_N": float(f_vec[1]),
+                    "force_z_N": float(f_vec[2]),
+                }
+        result.update(
+            run_dynamic_suite(
+                baseline_kpis,
+                maneuver=args.maneuver,
+                static_200n_deflection_m=static_200n_m,
+                cfd_cornering_check=cfd_corner,
+                output_dir=args.output,
+            )
+        )
+        return result
     if command == "pipeline":
         from .workflows.pipeline import EngineeringPipeline
 
@@ -278,7 +326,7 @@ def main(argv=None):
     parser = Parser(prog="fsae-aero")
     parser.add_argument(
         "command",
-        choices="doctor check prep solve aeromap opt report tolerance pipeline gui desktop".split(),
+        choices="doctor check prep solve aeromap opt report tolerance pipeline dynamic gui desktop".split(),
     )
     parser.add_argument("case", nargs="?")
     parser.add_argument("--json", action="store_true")
@@ -297,6 +345,18 @@ def main(argv=None):
         type=Path,
         help="External CAD geometry (.CATPart, .cgr, .stl, .obj)",
     )
+    parser.add_argument(
+        "--maneuver",
+        choices=(
+            "all",
+            "braking_dive",
+            "skidpad_cornering",
+            "drs_straight_braking",
+            "curb_buffeting_fsi",
+        ),
+        default="all",
+    )
+    parser.add_argument("--cfd-cornering", action="store_true")
     parser.add_argument("--perf-budget-pct", type=float, default=1.0)
     parser.add_argument("--verify-top-k", type=int, default=2)
     parser.add_argument("--from-stage")

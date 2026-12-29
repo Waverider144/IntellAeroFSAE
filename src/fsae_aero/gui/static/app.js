@@ -367,12 +367,54 @@
     els.plotCanvasHost.innerHTML = `${kpiHtml}<div style="margin-top:12px">${dtHtml}</div>`;
   }
 
+  function renderDynamicTab() {
+    const dyn = state.pipeline?.dynamic;
+    if (!dyn || !dyn.maneuvers) {
+      els.plotCanvasHost.innerHTML = '<div style="padding:16px;color:#475569">Click <strong>Dynamic</strong> on the toolbar (or Solution &rarr; Run Dynamic Maneuvers) to run 7-DOF Braking Dive, Skidpad Cornering, DRS Recovery Lag, and Curb Buffeting FSI.</div>';
+      return;
+    }
+    const maneuvers = dyn.maneuvers;
+    const rowsHtml = Object.entries(maneuvers).map(([k, item]) => {
+      const kpis = Object.entries(item.kpis || {}).map(([mk, mv]) => `${mk}: <strong>${mv}</strong>`).join(" &middot; ");
+      return `<tr><td><strong>${item.name}</strong></td><td>${kpis}</td></tr>`;
+    }).join("");
+    const bk = maneuvers.braking_dive || Object.values(maneuvers)[0];
+    let svgHtml = "";
+    if (bk && bk.series && bk.series.length > 1) {
+      const s = bk.series;
+      const W = 680, H = 260, pL = 56, pR = 135, pT = 30, pB = 38, iW = W - pL - pR, iH = H - pT - pB;
+      const tMax = Math.max(s[s.length - 1].t, 1e-3);
+      const makeCurve = (key, color, label, idx) => {
+        const vals = s.map((r) => Number(r[key] || 0));
+        let lo = Math.min(...vals), hi = Math.max(...vals);
+        if (Math.abs(hi - lo) < 1e-9) { lo -= 0.5; hi += 0.5; }
+        const pts = s.map((r, i) => `${(pL + (r.t / tMax) * iW).toFixed(1)},${(pT + iH - ((vals[i] - lo) / (hi - lo)) * iH).toFixed(1)}`).join(" ");
+        const ly = pT + 14 + idx * 18;
+        return `<polyline fill="none" stroke="${color}" stroke-width="1.8" points="${pts}"/>
+          <line x1="${W - pR + 10}" y1="${ly}" x2="${W - pR + 26}" y2="${ly}" stroke="${color}" stroke-width="2"/>
+          <text x="${W - pR + 30}" y="${ly + 3}" font-size="10" fill="#1e293b">${label}</text>`;
+      };
+      svgHtml = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-height:250px">
+        <text x="${pL}" y="18" font-size="12.5" font-weight="bold" fill="#0f172a">${bk.name} (Normalized Dynamic Traces)</text>
+        <rect x="${pL}" y="${pT}" width="${iW}" height="${iH}" fill="none" stroke="#64748b"/>
+        ${makeCurve("h_f_mm", "#2563eb", "h_front (mm)", 0)}
+        ${makeCurve("CLA", "#dc2626", "CL*A (m^2)", 1)}
+        ${makeCurve("front_balance_pct", "#16a34a", "%Front", 2)}
+        <text x="${pL + iW / 2}" y="${H - 10}" font-size="10.5" fill="#334155" text-anchor="middle">Time (s, 0 .. ${tMax.toFixed(2)}s)</text>
+      </svg>`;
+    }
+    els.plotCanvasHost.innerHTML = `${svgHtml}
+      <h4>Dynamic Aero-Vehicle Suite Summary (CLA0=${dyn.calibrated_from.CLA0.toFixed(2)} m^2)</h4>
+      <table class="data-table"><thead><tr><th>Maneuver</th><th>KPIs</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
+  }
+
   function renderWorkspace() {
     const tabs = [
       { id: "scene", label: "Scalar Scene 1" },
       { id: "residuals", label: "Residuals" },
       { id: "monitor", label: "Monitor / Tornado" },
       { id: "design_table", label: "Design Table" },
+      { id: "dynamic", label: "Dynamic" },
     ];
     els.wsTabs.innerHTML = tabs.map((t) => `<button class="ws-tab ${state.activeTab === t.id ? "active" : ""}" data-tab="${t.id}">${t.label}</button>`).join("");
     els.wsTabs.querySelectorAll(".ws-tab").forEach((b) => {
@@ -386,6 +428,7 @@
       renderScene();
       if (state.activeTab === "residuals" || state.activeTab === "scene") renderResidualsTab();
       else if (state.activeTab === "monitor") renderMonitorTab();
+      else if (state.activeTab === "dynamic") renderDynamicTab();
       else renderDesignTableTab();
     } else {
       els.wsSplit.className = "ws-split single";
@@ -398,6 +441,7 @@
         els.panePlot.classList.remove("hidden");
         if (state.activeTab === "residuals") renderResidualsTab();
         else if (state.activeTab === "monitor") renderMonitorTab();
+        else if (state.activeTab === "dynamic") renderDynamicTab();
         else renderDesignTableTab();
       }
     }
@@ -673,6 +717,11 @@
       } else if (action === "run_optimize") {
         state.pipeline = (await api("/api/pipeline/run", "POST", { from_stage: "fsi_ad_optimize", to_stage: "fsi_ad_optimize" })).pipeline;
         state.activeTab = "design_table";
+        await selectCase("live_pipeline");
+      } else if (action === "run_dynamic") {
+        els.statusMsg.textContent = "Running 7-DOF Dynamic Maneuvers...";
+        state.pipeline = (await api("/api/pipeline/dynamic", "POST", { maneuver: "all" })).pipeline;
+        state.activeTab = "dynamic";
         await selectCase("live_pipeline");
       } else if (action === "run_report") {
         state.pipeline = (await api("/api/pipeline/run", "POST", { from_stage: "report", to_stage: "report" })).pipeline;

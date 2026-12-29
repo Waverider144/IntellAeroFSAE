@@ -321,6 +321,20 @@ class CutCellACSolver:
                     & (m.alpha > 0)
                 )
                 self.boxes.append((kind, ids, box))
+        cornering = cfg.get("cornering")
+        if cornering is not None:
+            radius = float(cornering["radius_m"])
+            if not np.isfinite(radius) or abs(radius) < 1e-6:
+                raise ValueError("cornering radius_m must be finite and nonzero")
+            omega_z = float(cornering.get("omega_z", u / radius))
+            origin = tuple(cornering.get("origin", (0.0, radius, 0.0)))
+            self.cornering_frame = (
+                (0.0, 0.0, omega_z),
+                origin,
+                np.flatnonzero(m.alpha > 0),
+            )
+        else:
+            self.cornering_frame = None
         self.wall_ids = np.flatnonzero(m.A_wall > 0)
         self.facet_distance = m.facet_distance
         self.sampler = m.facet_exchange
@@ -431,6 +445,13 @@ class CutCellACSolver:
                     m.x_c[ids], vel[ids], box["omega"], origin=box["origin"]
                 )
             rhs[ids, 1:] += source * m.volume[ids, None]
+        if self.cornering_frame is not None:
+            omega, origin, c_ids = self.cornering_frame
+            if len(c_ids):
+                rhs[c_ids, 1:] += (
+                    compat.mrf(m.x_c[c_ids], vel[c_ids], omega, origin=origin)
+                    * m.volume[c_ids, None]
+                )
         return rhs * self.scale[:, None]
 
     def forces(self, state):
