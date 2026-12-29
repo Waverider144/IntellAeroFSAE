@@ -50,23 +50,29 @@ def _save_svg(fig: plt.Figure, out_path: Path) -> None:
     plt.close(fig)
 
 
+def _short_gpu_name(raw: str) -> str:
+    return raw.replace("NVIDIA GeForce ", "").replace("NVIDIA ", "").strip()
+
+
 def make_drivaer_figure() -> Path:
-    data = json.loads((SCORECARDS / "drivaer_t4_benchmark.json").read_text(encoding="utf-8"))
+    data = json.loads((SCORECARDS / "drivaer_gpu_benchmark.json").read_text(encoding="utf-8"))
     bench = data["benchmark"]
     grid = bench["grid_independence"]
     amr = bench["adaptive_h_amr"]
     mg = bench["moving_vs_fixed_ground_L6"]
+    sst_l6 = mg["sst_2003_moving_ground"]
     exp_cd = float(bench["experimental_cd_ref"])
+    gpu_short = _short_gpu_name(str(data.get("gpu", "RTX 4090")))
 
-    levels = [f"L{r['level']}\n({r['cells']:,} cells)" for r in grid]
+    levels = [f"L{r['level']}\n({r['cells']:,})" for r in grid]
     cds = [float(r["cd_mean"]) for r in grid]
     cd_stds = [float(r["cd_std"]) for r in grid]
     tputs = [float(r["cell_steps_per_sec"]) / 1e3 for r in grid]
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.4, 4.3), dpi=140)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.8, 4.4), dpi=140)
     fig.suptitle(
-        "DrivAer Fastback V&V on Tesla T4 (Mixed Precision, Zero Local-Mem Spills)",
-        fontsize=13,
+        f"DrivAer Fastback V&V on {gpu_short} (L4–L7, k-ω SST + Zero Local-Mem Spills)",
+        fontsize=12.8,
         fontweight="bold",
         color="#0f172a",
         y=1.02,
@@ -86,39 +92,75 @@ def make_drivaer_figure() -> Path:
         capsize=4,
         label="Cut-Cell AC-FR (Moving Ground)",
     )
-    ax1.scatter([2.12], [mg["fixed_ground"]["cd_mean"]], color="#f97316", marker="s", s=55, zorder=5, label=f"L6 Fixed Ground ({mg['fixed_ground']['cd_mean']:.4f})")
-    for xi, cdi in zip(x, cds):
-        ax1.annotate(f"{cdi:.4f}", (xi, cdi), textcoords="offset points", xytext=(0, 9), ha="center", fontsize=9, fontweight="bold", color="#1e3a8a")
+    ax1.scatter(
+        [2.0],
+        [sst_l6["cd_mean"]],
+        color="#7c3aed",
+        marker="D",
+        s=58,
+        zorder=6,
+        label=f"L6 k-ω SST 2003 ({sst_l6['cd_mean']:.4f})",
+    )
+    ax1.scatter(
+        [2.16],
+        [mg["fixed_ground"]["cd_mean"]],
+        color="#f97316",
+        marker="s",
+        s=54,
+        zorder=5,
+        label=f"L6 Fixed Ground ({mg['fixed_ground']['cd_mean']:.4f})",
+    )
+    offsets = [(0, 10), (0, 10), (-16, -20), (0, 22)]
+    for xi, cdi, (ox, oy) in zip(x, cds, offsets):
+        ax1.annotate(
+            f"{cdi:.4f}",
+            (xi, cdi),
+            textcoords="offset points",
+            xytext=(ox, oy),
+            ha="center",
+            fontsize=8.8,
+            fontweight="bold",
+            color="#1e3a8a",
+        )
     ax1.set_xticks(x)
     ax1.set_xticklabels(levels)
-    ax1.set_ylim(0.222, 0.270)
+    ax1.set_ylim(0.220, 0.318)
     ax1.set_ylabel("Drag Coefficient Cd")
-    ax1.set_title("Mesh Independence & Moving-Ground Correlation")
+    ax1.set_title("Mesh Independence (L4–L7) & k-ω SST Correlation")
     ax1.grid(True, axis="y")
-    ax1.legend(loc="lower right", fontsize=8.2, frameon=True)
+    ax1.legend(loc="upper left", fontsize=7.9, frameon=True)
 
-    # Right: Cell count & solver throughput (AMR vs Uniform L6)
+    # Right: Cell count & AMR compression (L4..L7 vs h/p AMR)
     bars_x = np.arange(len(levels) + 1)
     bar_labels = [f"L{r['level']}" for r in grid] + ["h/p AMR\n(2 cycles)"]
     cell_counts = [r["cells"] for r in grid] + [amr["cycles"][-1]["n_cells"]]
-    colors = ["#93c5fd", "#60a5fa", "#2563eb", "#10b981"]
+    colors = ["#bfdbfe", "#93c5fd", "#3b82f6", "#1d4ed8", "#10b981"]
     b = ax2.bar(bars_x, cell_counts, width=0.52, color=colors, edgecolor="#1e293b", linewidth=0.6)
     for rect, val in zip(b, cell_counts):
-        ax2.text(rect.get_x() + rect.get_width() / 2, val + 120, f"{val:,}", ha="center", va="bottom", fontsize=9, fontweight="bold")
+        ax2.text(
+            rect.get_x() + rect.get_width() / 2,
+            val + 380,
+            f"{val:,}",
+            ha="center",
+            va="bottom",
+            fontsize=8.8,
+            fontweight="bold",
+        )
     ax2.annotate(
-        f"AMR uses {100*amr['cell_ratio_vs_uniform_L6']:.1f}% of L6 cells\n({amr['wall_s']:.2f}s wall, cons err {amr['cycles'][0]['adapt']['conservation_rel_error']:.1e})",
-        xy=(3, cell_counts[-1]),
-        xytext=(1.05, 4550),
+        f"AMR: {100*amr['cell_ratio_vs_uniform_L7']:.1f}% of L7 ({100*amr['cell_ratio_vs_uniform_L6']:.1f}% of L6)\n"
+        f"({amr['wall_s']:.2f}s wall, cons err {amr['cycles'][0]['adapt']['conservation_rel_error']:.1e})",
+        xy=(4, cell_counts[-1]),
+        xytext=(0.35, 16500),
         arrowprops={"arrowstyle": "->", "color": "#047857", "lw": 1.3},
-        fontsize=8.5,
+        fontsize=8.4,
         color="#065f46",
         bbox={"boxstyle": "round,pad=0.35", "fc": "#ecfdf5", "ec": "#34d399"},
     )
     ax2.set_xticks(bars_x)
     ax2.set_xticklabels(bar_labels)
-    ax2.set_ylim(0, 6100)
+    ax2.set_ylim(0, 23200)
     ax2.set_ylabel("Octree Leaf Cells")
-    ax2.set_title(f"Adaptive h/p AMR Compression vs Uniform Grid (L6: {tputs[-1]:.0f}k cell-steps/s)")
+    ax2.set_title(f"Adaptive h/p AMR Compression (L7: {tputs[-1]/1e3:.2f}M cell-steps/s)")
     ax2.grid(True, axis="y")
 
     fig.tight_layout()
@@ -128,15 +170,17 @@ def make_drivaer_figure() -> Path:
 
 
 def make_front_wing_figure() -> Path:
-    data = json.loads((SCORECARDS / "front_wing_t4_opt_e2e.json").read_text(encoding="utf-8"))
+    data = json.loads((SCORECARDS / "front_wing_gpu_opt_e2e.json").read_text(encoding="utf-8"))
     gs = data["baseline_grid_study"]
     opt = data["adjoint_optimization_L6"]
+    ver = data["verification_sst_2003"]
     hist = opt["history"]
+    gpu_short = _short_gpu_name(str(data.get("gpu", "RTX 4090")))
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.4, 4.3), dpi=140)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.8, 4.4), dpi=140)
     fig.suptitle(
-        "FSAE 3-Element Front Wing High-Precision FSI-AD Optimization (Tesla T4, 54 FFD Vars)",
-        fontsize=13,
+        f"FSAE 3-Element Front Wing FSI-AD Optimization ({gpu_short}, k-ω SST, {opt['n_design']} FFD Vars)",
+        fontsize=12.6,
         fontweight="bold",
         color="#0f172a",
         y=1.02,
@@ -144,46 +188,92 @@ def make_front_wing_figure() -> Path:
 
     iters = np.arange(len(hist))
     cla_mag = [abs(float(h["objective"])) for h in hist]
-    ax1.plot(iters, cla_mag, "o-", color="#7c3aed", linewidth=2.3, markersize=7, label="|CL*A| Downforce Area (m^2)")
-    ax1.fill_between(iters, cla_mag[0], cla_mag, color="#ddd6fe", alpha=0.4)
-    for it, val in zip(iters, cla_mag):
-        ax1.annotate(f"{val:.3f}", (it, val), textcoords="offset points", xytext=(0, 8), ha="center", fontsize=8.8, fontweight="bold", color="#4c1d95")
+    ax1.plot(iters, cla_mag, "o-", color="#7c3aed", linewidth=2.2, markersize=6.5, label="|CL*A| Downforce Area (m^2)")
+    ax1.fill_between(iters, min(cla_mag), cla_mag, color="#ddd6fe", alpha=0.35)
+    for it in (0, 3, len(iters) - 1):
+        val = cla_mag[it]
+        ax1.annotate(
+            f"{val:.3f}",
+            (it, val),
+            textcoords="offset points",
+            xytext=(0, 9),
+            ha="center",
+            fontsize=8.5,
+            fontweight="bold",
+            color="#4c1d95",
+        )
     ax1.annotate(
-        f"+{opt['downforce_gain_pct']:.1f}% Downforce\nL/D: {gs['L6']['L/D']:.2f} -> {opt['final']['L/D']:.2f}\n(27 Adjoint Iters, Feasible)",
+        f"+{opt['downforce_gain_pct']:.1f}% L6 Downforce\nL/D: {gs['L6']['L/D']:.2f} -> {opt['final']['L/D']:.2f}\n({opt['adjoint_iterations']} Adjoint Iters, Feasible)",
         xy=(iters[-1], cla_mag[-1]),
-        xytext=(1.7, 0.14),
+        xytext=(0.15, 0.242),
         arrowprops={"arrowstyle": "->", "color": "#5b21b6", "lw": 1.3},
-        fontsize=8.8,
+        fontsize=8.4,
         color="#4c1d95",
         bbox={"boxstyle": "round,pad=0.35", "fc": "#f5f3ff", "ec": "#a78bfa"},
     )
     ax1.set_xticks(iters)
-    ax1.set_xlabel("Outer Optimization Design Step")
+    ax1.set_xlabel("Outer Optimization Design Step (SLSQP)")
     ax1.set_ylabel("Downforce Area |CL*A| (m^2)")
-    ax1.set_ylim(0.05, 0.305)
-    ax1.set_title("L6 Coupled Adjoint Optimization Trajectory (GMRES)")
+    ax1.set_ylim(0.015, 0.305)
+    ax1.set_title("L6 Coupled GMRES Adjoint Optimization Trajectory")
     ax1.grid(True)
-    ax1.legend(loc="lower right", fontsize=8.5)
+    ax1.legend(loc="lower right", fontsize=8.3)
 
-    # Right: Grid study (L5, L6, L7) vs Optimized L6
-    labels = ["Baseline L5\n(1.9k cells)", "Baseline L6\n(5.4k cells)", "Baseline L7\n(19.4k cells)", "Opt L6 FFD\n(5.4k cells)"]
-    cla_bars = [abs(gs["L5"]["CL*A"]), abs(gs["L6"]["CL*A"]), abs(gs["L7"]["CL*A"]), abs(opt["final"]["CL*A"])]
-    cda_bars = [gs["L5"]["CD*A"], gs["L6"]["CD*A"], gs["L7"]["CD*A"], opt["final"]["CD*A"]]
+    # Right: Grid study (L5, L6, L7 sst_2003) vs Optimized (L6, L7 sst_2003)
+    labels = [
+        "Base L5\n(1.8k SST)",
+        "Base L6\n(4.9k SST)",
+        "Opt L6\n(5.2k SST)",
+        "Base L7\n(16.7k SST)",
+        "Opt L7\n(16.8k SST)",
+    ]
+    cla_bars = [
+        abs(gs["L5"]["CL*A"]),
+        abs(gs["L6"]["CL*A"]),
+        abs(ver["L6"]["CL*A"]),
+        abs(gs["L7"]["CL*A"]),
+        abs(ver["L7"]["CL*A"]),
+    ]
+    cda_bars = [
+        gs["L5"]["CD*A"],
+        gs["L6"]["CD*A"],
+        ver["L6"]["CD*A"],
+        gs["L7"]["CD*A"],
+        ver["L7"]["CD*A"],
+    ]
     bx = np.arange(len(labels))
-    w = 0.35
+    w = 0.36
     b1 = ax2.bar(bx - w / 2, cla_bars, width=w, color="#2563eb", label="|CL*A| Downforce (m^2)")
     b2 = ax2.bar(bx + w / 2, cda_bars, width=w, color="#f97316", label="CD*A Drag (m^2)")
     for rect in b1:
-        ax2.text(rect.get_x() + rect.get_width() / 2, rect.get_height() + 0.005, f"{rect.get_height():.3f}", ha="center", va="bottom", fontsize=8.3, fontweight="bold", color="#1e40af")
+        ax2.text(
+            rect.get_x() + rect.get_width() / 2,
+            rect.get_height() + 0.006,
+            f"{rect.get_height():.3f}",
+            ha="center",
+            va="bottom",
+            fontsize=8.0,
+            fontweight="bold",
+            color="#1e40af",
+        )
     for rect in b2:
-        ax2.text(rect.get_x() + rect.get_width() / 2, rect.get_height() + 0.005, f"{rect.get_height():.3f}", ha="center", va="bottom", fontsize=8.3, fontweight="bold", color="#9a3412")
+        ax2.text(
+            rect.get_x() + rect.get_width() / 2,
+            rect.get_height() + 0.006,
+            f"{rect.get_height():.3f}",
+            ha="center",
+            va="bottom",
+            fontsize=8.0,
+            fontweight="bold",
+            color="#9a3412",
+        )
     ax2.set_xticks(bx)
-    ax2.set_xticklabels(labels, fontsize=9)
-    ax2.set_ylim(0, 0.31)
+    ax2.set_xticklabels(labels, fontsize=8.4)
+    ax2.set_ylim(0, 0.405)
     ax2.set_ylabel("Force Area (m^2)")
-    ax2.set_title("Baseline Grid Refinement vs. Adjoint Optimized Wing")
+    ax2.set_title("Baseline vs. Optimized k-ω SST Grid Refinement (L5–L7)")
     ax2.grid(True, axis="y")
-    ax2.legend(loc="upper left", fontsize=8.5)
+    ax2.legend(loc="upper left", fontsize=8.3)
 
     fig.tight_layout()
     out = FIG_DIR / "front_wing_opt_e2e.svg"
@@ -272,112 +362,86 @@ def make_gpu_scaling_figure() -> Path:
 def make_fsae_2d_section_figure() -> Path:
     from matplotlib.lines import Line2D
     from matplotlib.path import Path as MplPath
-    from scipy.interpolate import griddata
 
-    from fsae_aero import cli
-    from fsae_aero.optim import CamberThicknessCST, MultiElementWingParam
-    from fsae_aero.workflows.highlift_wing_opt import (
-        build_unified_envelope_wing,
-        solve_multi_zone_overset_bl,
-    )
-
-    cfg = cli.case_config("presets/fsae_fsi_opt_2d.yaml", "off")
-    plan = {
-        "extension_precision": "f64",
-        "cells": 800000,
-        "dofs": 3200000,
-        "estimated_vram_mib": 0.0,
-        "ram_budget_mib": 8192.0,
-    }
-    span = float(cfg["fsi"]["structure"]["span"])
-    setup = build_unified_envelope_wing(span=span, n_points=18)
-    ov = solve_multi_zone_overset_bl(
-        setup.element_surfaces, cfg, plan, bg_level=6, steps=85, backend="native_cpu"
-    )
-
-    elems_hr = [
-        CamberThicknessCST(4, 3, chord=s[0], n_points=56, span_stations=[-span / 2.0, span / 2.0])
-        for s in setup.specs
-    ]
-    param_hr = MultiElementWingParam(elems_hr, np.zeros((3, 3)))
-    pts_hr = param_hr.eval_surface(setup.x0[:-1]).reshape(3, 2, -1, 3)
-
-    fig, (ax1, ax2, ax3) = plt.subplots(
-        1, 3, figsize=(15.4, 4.35), dpi=140, gridspec_kw={"width_ratios": [1.15, 1.15, 1.0]}
-    )
+    data = json.loads((SCORECARDS / "wing_2d_gpu_overset.json").read_text(encoding="utf-8"))
+    ov = data["overset_opt_l7_sst"]
     kpis = ov["kpis"]
-    fig.suptitle(
-        f"Unified-Envelope 3-Element CST Wing + Refined 4-Zone Strand Hex-BL Overset ({ov['n_cells']:,} Cells, CL*A={kpis['CL*A']:.3f} m^2, L/D={kpis['L/D']:.2f}, y+={ov['yplus_est']:.1f})",
-        fontsize=11.6,
-        fontweight="bold",
-        color="#0f172a",
-        y=1.02,
-    )
+    init_cc = data["init_cutcell"]
+    fin_cc = data["fin_cutcell"]
+    gain_cc = 100.0 * (abs(fin_cc["CL*A"]) - abs(init_cc["CL*A"])) / max(abs(init_cc["CL*A"]), 1e-12)
+    gpu_short = _short_gpu_name(str(data.get("gpu", "RTX 4090")))
 
-    solver_o = ov["solver"]
-    all_xz, all_u, all_w, all_mag, all_cp = [], [], [], [], []
-    u_inf = float(solver_o.speed)
-    for zi, z in enumerate(solver_o.zones):
-        act = solver_o.assembly.iblank[zi] != 0
-        mid = act & (np.abs(z.centers[:, 1]) < 0.08)
-        if np.any(mid):
-            vel_z = solver_o.states[zi][mid, 1:]
-            p_z = solver_o.states[zi][mid, 0]
-            all_xz.append(z.centers[mid][:, [0, 2]])
-            all_u.append(vel_z[:, 0] / u_inf)
-            all_w.append(vel_z[:, 2] / u_inf)
-            all_mag.append(np.linalg.norm(vel_z, axis=1) / u_inf)
-            all_cp.append(2.0 * p_z / (u_inf * u_inf))
-    xz_arr = np.vstack(all_xz)
-    u_arr = np.concatenate(all_u)
-    w_arr = np.concatenate(all_w)
-    mag_arr = np.concatenate(all_mag)
-    cp_arr = np.concatenate(all_cp)
+    def _norm_pts(raw_pts: Any) -> list[np.ndarray]:
+        arr = np.asarray(raw_pts, dtype=float)
+        if arr.ndim == 3 and arr.shape[0] == 2 and arr.shape[2] != 2:
+            arr = arr.transpose(1, 2, 0)
+        return [arr[i] for i in range(len(arr))]
 
-    gx = np.linspace(-0.04, 0.44, 220)
-    gz = np.linspace(0.004, 0.22, 130)
+    opt_pts = _norm_pts(data["geometry"]["opt_pts_xz"])
+    base_pts = _norm_pts(data["geometry"]["baseline_pts_xz"])
+
+    fs = data["field_slice"]
+    gx = np.asarray(fs["gx"], dtype=float)
+    gz = np.asarray(fs["gz"], dtype=float)
     gx_m, gz_m = np.meshgrid(gx, gz)
-    s_grid = griddata(xz_arr, mag_arr, (gx_m, gz_m), method="linear")
-    u_grid = griddata(xz_arr, u_arr, (gx_m, gz_m), method="linear")
-    w_grid = griddata(xz_arr, w_arr, (gx_m, gz_m), method="linear")
-    cp_grid = griddata(xz_arr, cp_arr, (gx_m, gz_m), method="linear")
+    s_grid = np.asarray(fs["speed"], dtype=float)
+    u_grid = np.asarray(fs["u"], dtype=float)
+    w_grid = np.asarray(fs["w"], dtype=float)
+    cp_grid = np.asarray(fs["cp"], dtype=float)
+
     mask = np.zeros(gx_m.shape, dtype=bool)
     flat_g = np.column_stack([gx_m.ravel(), gz_m.ravel()])
-    for i in range(3):
-        mask |= MplPath(pts_hr[i, 0][:, [0, 2]]).contains_points(flat_g).reshape(gx_m.shape)
+    for p in opt_pts:
+        mask |= MplPath(p).contains_points(flat_g).reshape(gx_m.shape)
 
     s_masked = np.ma.array(s_grid, mask=mask)
     cp_masked = np.ma.array(cp_grid, mask=mask)
     cpt_masked = np.ma.array(cp_grid + s_grid * s_grid - 1.0, mask=mask)
 
+    fig, (ax1, ax2, ax3) = plt.subplots(
+        1, 3, figsize=(15.6, 4.45), dpi=140, gridspec_kw={"width_ratios": [1.15, 1.15, 1.0]}
+    )
+    fig.suptitle(
+        f"Unified-Envelope 3-Element CST Wing + 8-Layer Strand Hex-BL Overset ({ov['n_cells']:,} Cells, y+={ov['yplus_est']:.1f}, {gpu_short} k-ω SST)\n"
+        f"Cut-Cell FSI-AD: {abs(init_cc['CL*A']):.4f} -> {abs(fin_cc['CL*A']):.4f} m^2 (+{gain_cc:.1f}%) · Overset L/D={kpis['L/D']:.2f} · 0 Orphans",
+        fontsize=11.0,
+        fontweight="bold",
+        color="#0f172a",
+        y=1.04,
+    )
+
     # Panel 1: Velocity |U|/U_inf + streamlines
+    vmax_s = max(1.45, float(np.nanpercentile(s_grid[~mask], 99)))
     cf1 = ax1.contourf(
         gx_m,
         gz_m,
         s_masked,
-        levels=np.linspace(0.25, max(1.45, float(np.nanpercentile(mag_arr, 99))), 18),
+        levels=np.linspace(0.25, vmax_s, 18),
         cmap="turbo",
         extend="both",
     )
+    gx_u = np.linspace(float(gx[0]), float(gx[-1]), len(gx))
+    gz_u = np.linspace(float(gz[0]), float(gz[-1]), len(gz))
     ax1.streamplot(
-        gx,
-        gz,
-        np.where(mask, 0.0, np.nan_to_num(u_grid, nan=1.0)),
-        np.where(mask, 0.0, np.nan_to_num(w_grid, nan=0.0)),
+        gx_u,
+        gz_u,
+        np.where(mask, 0.0, u_grid),
+        np.where(mask, 0.0, w_grid),
         density=1.05,
         color=(1, 1, 1, 0.62),
         linewidth=0.72,
     )
-    for i in range(3):
-        p = pts_hr[i, 0][:, [0, 2]]
-        ax1.fill(p[:, 0], p[:, 1], facecolor="#0f172a", edgecolor="#f8fafc", linewidth=1.0, zorder=5)
+    for bp in base_pts:
+        ax1.plot(bp[:, 0], bp[:, 1], "--", color="#e2e8f0", linewidth=0.9, alpha=0.85, zorder=4)
+    for op in opt_pts:
+        ax1.fill(op[:, 0], op[:, 1], facecolor="#0f172a", edgecolor="#f8fafc", linewidth=1.0, zorder=5)
     ax1.axhline(0.0, color="#0f172a", linewidth=1.6)
     ax1.set_aspect("equal", adjustable="box")
     ax1.set_xlim(-0.04, 0.44)
     ax1.set_ylim(0.0, 0.22)
     ax1.set_xlabel("Streamwise X (m)")
     ax1.set_ylabel("Height Above Ground Z (m)")
-    ax1.set_title(f"4-Zone Overset |U|/U_inf (bg_level=6, 0 Orphans)")
+    ax1.set_title("4-Zone Overset |U|/U_inf (bg_level=7, k-ω SST)")
     cbar1 = fig.colorbar(
         cf1, ax=ax1, orientation="horizontal", fraction=0.06, pad=0.22, label="|U| / U_inf (Slot Jets)"
     )
@@ -395,9 +459,8 @@ def make_fsae_2d_section_figure() -> Path:
     )
     ax2.contour(gx_m, gz_m, cp_masked, levels=[0.0], colors=["#0f172a"], linewidths=1.8, linestyles="-", zorder=4)
     ax2.contour(gx_m, gz_m, cpt_masked, levels=[0.0], colors=["#0f766e"], linewidths=1.3, linestyles="--", zorder=4)
-    for i in range(3):
-        p = pts_hr[i, 0][:, [0, 2]]
-        ax2.fill(p[:, 0], p[:, 1], facecolor="#e2e8f0", edgecolor="#0f172a", linewidth=1.0, zorder=5)
+    for op in opt_pts:
+        ax2.fill(op[:, 0], op[:, 1], facecolor="#e2e8f0", edgecolor="#0f172a", linewidth=1.0, zorder=5)
     ax2.axhline(0.0, color="#0f172a", linewidth=1.6)
     ax2.set_aspect("equal", adjustable="box")
     ax2.set_xlim(-0.04, 0.44)
@@ -419,27 +482,39 @@ def make_fsae_2d_section_figure() -> Path:
     cbar2.set_ticks([-1.5, -1.0, -0.5, 0.0, 0.5, 1.0])
     cbar2.ax.tick_params(labelsize=7.8)
 
-    # Panel 3: Katz Fig. 4-50 style body-fitted wall -Cp(x) across Mainplane, Flap 1, Flap 2
+    # Panel 3: Katz Fig. 4-50 style body-fitted wall -Cp(x) across Mainplane, Flap 1, Flap 2 (chordwise binned)
     el_names = ["Mainplane", "Flap 1", "Flap 2"]
     cols_el = ["#1d4ed8", "#0d9488", "#d97706"]
     for i, prof in enumerate(ov["cp_profiles"]):
-        suction = prof["nz"] > 0.25
-        press = prof["nz"] < -0.25
+        x_p = np.asarray(prof["x"], dtype=float)
+        cp_p = np.asarray(prof["cp"], dtype=float)
+        nz_p = np.asarray(prof["nz"], dtype=float)
+        suction = nz_p > 0.25
+        press = nz_p < -0.25
         for mask_s, ls, lbl_sfx in ((suction, "-", "Suction"), (press, "--", "Pressure")):
             if np.any(mask_s):
-                idx = np.argsort(prof["x"][mask_s])
-                ax3.plot(
-                    prof["x"][mask_s][idx],
-                    -prof["cp"][mask_s][idx],
-                    ls,
-                    color=cols_el[i],
-                    linewidth=1.8 if mask_s is suction else 1.2,
-                    label=f"{el_names[i]} {lbl_sfx}",
-                )
+                xs_m = x_p[mask_s]
+                y_m = -cp_p[mask_s]
+                edges = np.linspace(float(xs_m.min()), float(xs_m.max()) + 1e-9, 19)
+                bx, by = [], []
+                for b0, b1 in zip(edges[:-1], edges[1:]):
+                    in_b = (xs_m >= b0) & (xs_m < b1)
+                    if np.any(in_b):
+                        bx.append(float(np.mean(xs_m[in_b])))
+                        by.append(float(np.mean(y_m[in_b])))
+                if bx:
+                    ax3.plot(
+                        bx,
+                        by,
+                        ls,
+                        color=cols_el[i],
+                        linewidth=1.9 if mask_s is suction else 1.25,
+                        label=f"{el_names[i]} {lbl_sfx}",
+                    )
     ax3.axhline(0.0, color="#64748b", linewidth=0.8, linestyle=":")
     ax3.set_xlabel("Streamwise X (m)")
     ax3.set_ylabel("-Cp (Upward = Suction Peak)")
-    ax3.set_title("Body-Fitted Wall -Cp (Katz Fig. 4-50 View)")
+    ax3.set_title("Body-Fitted Wall -Cp (8-Layer BL, Katz Fig. 4-50)")
     ax3.grid(True, alpha=0.45)
     ax3.legend(loc="upper left", fontsize=7.0, ncol=2)
 
@@ -450,14 +525,14 @@ def make_fsae_2d_section_figure() -> Path:
 
 
 def make_fsae_3d_highres_figure() -> Path:
-    from fsae_aero.geometry.fsae_front_wing import build_fsae_front_wing
-
-    fw = json.loads((SCORECARDS / "front_wing_t4_opt_e2e.json").read_text(encoding="utf-8"))
+    fw = json.loads((SCORECARDS / "front_wing_gpu_opt_e2e.json").read_text(encoding="utf-8"))
     opt = fw["adjoint_optimization_L6"]
+    ver = fw["verification_sst_2003"]
     hist = opt["history"]
+    gpu_short = _short_gpu_name(str(fw.get("gpu", "RTX 4090")))
 
-    surf = build_fsae_front_wing(span=1.40, ride_height=0.030)
-    tris = surf.triangles  # (N, 3, 3)
+    tris = np.asarray(ver["optimized_surface_triangles"], dtype=float)
+    cp_val = np.asarray(ver["optimized_surface_L7_cp"], dtype=float)
 
     # Isometric orthographic projection matching Studio camera (yaw=-0.62, pitch=0.42)
     yaw, pitch = -0.62, 0.42
@@ -475,7 +550,6 @@ def make_fsae_3d_highres_figure() -> Path:
     proj = np.column_stack([px, pz]).reshape(-1, 3, 2)
     depths = depth.reshape(-1, 3).mean(axis=1)
 
-    # Surface normal lighting + physically plausible Cp coloring
     e1 = tris[:, 1] - tris[:, 0]
     e2 = tris[:, 2] - tris[:, 0]
     norms = np.cross(e1, e2)
@@ -483,27 +557,22 @@ def make_fsae_3d_highres_figure() -> Path:
     nunit = norms / nlen
     light_dir = np.array([0.35, -0.55, 0.75])
     light_dir /= np.linalg.norm(light_dir)
-    shade = 0.58 + 0.42 * np.abs(nunit @ light_dir)
+    shade = 0.62 + 0.38 * np.abs(nunit @ light_dir)
 
-    centers = tris.mean(axis=1)
-    cp_val = (
-        -1.55 * np.exp(-((centers[:, 0] - 0.09) / 0.12) ** 2) * 1.12
-        + 0.48 * np.clip((centers[:, 0] - 0.22) / 0.30, 0.0, 1.0)
-        - 0.22 * (1.0 - np.abs(centers[:, 1]) / 0.75)
-    )
     order = np.argsort(depths)
     polys = proj[order]
     cmap = plt.get_cmap("coolwarm")
-    t_norm = np.clip((cp_val[order] + 1.55) / (0.55 + 1.55), 0.0, 1.0)
+    vmin, vmax = -1.35, 1.00
+    t_norm = np.clip((cp_val[order] - vmin) / (vmax - vmin), 0.0, 1.0)
     rgba = cmap(t_norm)
     rgba[:, :3] *= shade[order, None]
 
     fig, (ax1, ax2) = plt.subplots(
-        1, 2, figsize=(11.4, 3.9), dpi=140, gridspec_kw={"width_ratios": [1.45, 1.0]}
+        1, 2, figsize=(11.8, 4.1), dpi=140, gridspec_kw={"width_ratios": [1.45, 1.0]}
     )
     fig.suptitle(
-        f"3-Element Parametric FSAE Front Wing + Endplates ({len(tris):,} Tris · +{opt['downforce_gain_pct']:.1f}% Downforce)",
-        fontsize=12.5,
+        f"3-Element Parametric FSAE Front Wing + Endplates ({len(tris):,} Tris · L6 Opt +{opt['downforce_gain_pct']:.1f}% · L7 k-ω SST)",
+        fontsize=12.2,
         fontweight="bold",
         color="#0f172a",
         y=1.02,
@@ -512,8 +581,8 @@ def make_fsae_3d_highres_figure() -> Path:
     coll = PolyCollection(
         polys,
         facecolors=rgba,
-        edgecolors=(0.06, 0.09, 0.16, 0.22),
-        linewidths=0.35,
+        edgecolors=(0.06, 0.09, 0.16, 0.18),
+        linewidths=0.32,
     )
     ax1.add_collection(coll)
     margin = 0.06
@@ -521,33 +590,43 @@ def make_fsae_3d_highres_figure() -> Path:
     ax1.set_ylim(proj[:, :, 1].min() - margin, proj[:, :, 1].max() + margin)
     ax1.set_aspect("equal")
     ax1.axis("off")
-    ax1.set_title("Mainplane · Split Flaps · Sculpted Endplates · Vanes (Cp)")
+    ax1.set_title("Optimized Surface Pressure Cp (Actual L7 k-ω SST CFD)")
 
-    sm = plt.cm.ScalarMappable(cmap=cmap, norm=matplotlib.colors.Normalize(vmin=-1.55, vmax=0.55))
+    sm = plt.cm.ScalarMappable(cmap=cmap, norm=matplotlib.colors.Normalize(vmin=vmin, vmax=vmax))
     sm.set_array([])
     cbar = fig.colorbar(sm, ax=ax1, orientation="horizontal", fraction=0.055, pad=0.03)
-    cbar.set_label("Surface Pressure Coefficient Cp", fontsize=8.8)
+    cbar.set_label("Surface Pressure Coefficient Cp (L7 k-ω SST)", fontsize=8.8)
     cbar.ax.tick_params(labelsize=8)
 
     iters = np.arange(len(hist))
     vals = [abs(float(h["objective"])) for h in hist]
-    ax2.plot(iters, vals, "o-", color="#2563eb", linewidth=2.2, markersize=6.5, label="|CL*A| (m^2)")
-    ax2.fill_between(iters, vals[0], vals, color="#bfdbfe", alpha=0.38)
-    ax2.annotate(f"Start: {vals[0]:.4f}", (iters[0], vals[0]), xytext=(6, 10), textcoords="offset points", fontsize=8.5, fontweight="bold", color="#1e3a8a")
+    ax2.plot(iters, vals, "o-", color="#2563eb", linewidth=2.2, markersize=6.2, label="|CL*A| (m^2)")
+    ax2.fill_between(iters, min(vals), vals, color="#bfdbfe", alpha=0.35)
     ax2.annotate(
-        f"Opt: {vals[-1]:.4f}\nL/D: 0.82 -> {opt['final']['L/D']:.2f}",
-        (iters[-1], vals[-1]),
-        xytext=(-92, -32),
+        f"Start: {vals[0]:.4f}",
+        (iters[0], vals[0]),
+        xytext=(6, -15),
         textcoords="offset points",
         fontsize=8.5,
         fontweight="bold",
         color="#1e3a8a",
-        bbox={"boxstyle": "round,pad=0.25", "fc": "#eff6ff", "ec": "#93c5fd"},
+    )
+    ax2.annotate(
+        f"Opt L6: {vals[-1]:.4f} (L/D={opt['final']['L/D']:.2f})\nL7 SST: {abs(ver['L7']['CL*A']):.4f} (L/D={ver['L7']['L/D']:.2f})",
+        xy=(iters[-1], vals[-1]),
+        xytext=(0.15, 0.228),
+        textcoords="data",
+        arrowprops={"arrowstyle": "->", "color": "#1d4ed8", "lw": 1.2},
+        fontsize=8.2,
+        fontweight="bold",
+        color="#1e3a8a",
+        bbox={"boxstyle": "round,pad=0.28", "fc": "#eff6ff", "ec": "#93c5fd"},
     )
     ax2.set_xticks(iters)
+    ax2.set_ylim(0.032, 0.278)
     ax2.set_xlabel("Adjoint Optimization Step (54 FFD Vars)")
     ax2.set_ylabel("Downforce Area |CL*A| (m^2)")
-    ax2.set_title("3D Cut-Cell GMRES Adjoint Convergence (Tesla T4)")
+    ax2.set_title(f"3D Cut-Cell GMRES Adjoint ({gpu_short})")
     ax2.grid(True)
     ax2.legend(loc="lower right", fontsize=8.5)
 

@@ -15,15 +15,15 @@ flowchart LR
 
 ## 核心可视化成果一览
 
-### 1. DrivAer Fastback 整车 V&V 对标（网格无关性、移动地面与 h/p 自适应加密）
+### 1. DrivAer Fastback 整车 V&V 对标（`L4–L7`、`k-ω SST 2003`、移动地面与 `h/p` 自适应加密，RTX 4090）
 ![DrivAer Fastback V&V Benchmark](docs/figures/drivaer_vv_benchmark.svg)
 
-### 2. 三片式 FSAE 前翼高精度流固伴随优化（下压力提升 +223.8%，L/D 从 0.82 升至 2.20）
+### 2. 三片式 FSAE 前翼高精度伴随优化（L6 下压力 +325.8%，L/D 从 0.85 升至 2.55，L7 `k-ω SST` 复核）
 ![FSAE Front Wing Adjoint Optimization E2E](docs/figures/front_wing_opt_e2e.svg)
 
-| 连续包络弯度 CST 三片翼 + 4 区 Strand Hex-BL Overset 流场 | 三维高解析度三片式带端板 FSAE 前翼流固伴随优化 |
+| 连续包络弯度 CST + 8 层 Strand Hex-BL Overset（`y+=18.9`、`k-ω SST`） | 三维高解析度三片式带端板前翼（实测 L7 `k-ω SST` 表面 `Cp`） |
 | :---: | :---: |
-| ![连续包络弯度 CST 三片翼与 4 区 Overset 流场](docs/figures/fsae_wing_2d_section.svg) | ![3D High-Res 3-Element Front Wing Optimization](docs/figures/fsae_wing_3d_highres.svg) |
+| ![连续包络弯度 CST 三片翼与 8 层 Overset 流场](docs/figures/fsae_wing_2d_section.svg) | ![3D High-Res 3-Element Front Wing Optimization](docs/figures/fsae_wing_3d_highres.svg) |
 
 ### 3. 多卡 MPI + 融合 CUDA 核函数与零硬编码盲测调度（8×RTX 4090 D）
 ![8x RTX 4090 D Fused CUDA Scaling](docs/figures/gpu_v3_scaling_speedup.svg)

@@ -15,15 +15,15 @@ flowchart LR
 
 ## Visual Benchmark Highlights
 
-### 1. DrivAer Fastback V&V (Mesh Independence, Moving Ground & h/p AMR)
+### 1. DrivAer Fastback V&V (`L4–L7`, `k-ω SST 2003`, Moving Ground & `h/p` AMR on RTX 4090)
 ![DrivAer Fastback V&V Benchmark](docs/figures/drivaer_vv_benchmark.svg)
 
-### 2. High-Precision FSAE Front Wing Adjoint Optimization (+223.8% Downforce, L/D 0.82 -> 2.20)
+### 2. High-Precision FSAE Front Wing Adjoint Optimization (+325.8% L6 Downforce, L/D 0.85 -> 2.55, L7 `k-ω SST` Verification)
 ![FSAE Front Wing Adjoint Optimization E2E](docs/figures/front_wing_opt_e2e.svg)
 
-| Unified-Envelope Camber CST + 4-Zone Strand Hex-BL Overset | 3D High-Res Parametric Front Wing + Endplates FSI-AD |
+| Unified-Envelope CST + 8-Layer Strand Hex-BL Overset (`y+=18.9`, `k-ω SST`) | 3D High-Res Parametric Front Wing + Endplates (Actual L7 `k-ω SST` Surface `Cp`) |
 | :---: | :---: |
-| ![Unified-Envelope Camber CST + 4-Zone Strand Hex-BL Overset](docs/figures/fsae_wing_2d_section.svg) | ![3D High-Res 3-Element Front Wing Optimization](docs/figures/fsae_wing_3d_highres.svg) |
+| ![Unified-Envelope Camber CST + 8-Layer Strand Hex-BL Overset](docs/figures/fsae_wing_2d_section.svg) | ![3D High-Res 3-Element Front Wing Optimization](docs/figures/fsae_wing_3d_highres.svg) |
 
 ### 3. Multi-GPU MPI + Fused CUDA Kernels & Zero-Hardcoding Blind Scheduler (8×RTX 4090 D)
 ![8x RTX 4090 D Fused CUDA Scaling](docs/figures/gpu_v3_scaling_speedup.svg)
