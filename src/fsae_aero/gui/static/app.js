@@ -142,7 +142,7 @@
   const state = {
     catalog: [],
     pipeline: null,
-    activeCaseId: "opt_3d_dirty_wing_fsiad",
+    activeCaseId: "opt_3d_fsae_front_wing_e2e",
     activeCase: null,
     selectedNodeId: "root",
     selectedNodeLabel: null,

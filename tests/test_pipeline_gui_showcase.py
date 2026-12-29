@@ -17,7 +17,10 @@ def test_showcase_catalog_has_pure_cfd_and_optimization_cases():
     catalog = showcase.load_showcase_catalog()
     categories = {c["category"] for c in catalog}
     assert categories == {"pure_cfd", "optimization"}
-    assert len(catalog) == 6
+    assert len(catalog) == 7
+    assert any(c["id"] == "opt_3d_fsae_front_wing_e2e" for c in catalog)
+    fw_case = showcase.load_showcase_case("opt_3d_fsae_front_wing_e2e")
+    assert 2000 <= fw_case["mesh"]["n_triangles"] <= 4000
     for item in catalog:
         case = showcase.load_showcase_case(item["id"])
         mesh = case["mesh"]
@@ -93,7 +96,7 @@ def test_cli_pipeline_with_adjoint_and_gui_server(tmp_path, capsys):
         assert 'id: "post"' not in js
 
         cat = json.loads(urlopen(f"{base}/api/catalog").read().decode("utf-8"))
-        assert cat["ok"] and len(cat["cases"]) == 6
+        assert cat["ok"] and len(cat["cases"]) == 7
 
         case = json.loads(
             urlopen(f"{base}/api/case/pure_3d_drivaer_fastback").read().decode("utf-8")

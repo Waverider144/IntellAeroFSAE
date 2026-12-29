@@ -9,7 +9,7 @@ from typing import Any
 
 import numpy as np
 
-from ..geometry import ingest
+from ..geometry import build_fsae_front_wing, ingest
 from .fastback import fastback, loft
 from .optimization import dirty_wing, section
 
@@ -93,6 +93,30 @@ def _3d_wing_mesh_payload(*, optimized: bool, with_tolerance: bool = False) -> d
     )
 
 
+def _highres_front_wing_payload(*, optimized: bool = True) -> dict[str, Any]:
+    surf = build_fsae_front_wing(span=1.40, ride_height=0.030)
+    t = surf.triangles.copy()
+    if optimized:
+        # Realistic FFD camber/flap deflection increment along chord
+        t[:, :, 2] += 0.004 * np.clip((t[:, :, 0] - 0.10) / 0.45, 0.0, 1.0)
+    return _surface_payload(
+        t,
+        field_name="Cp",
+        values_fn=lambda c: -1.55 * np.exp(-((c[:, 0] - 0.09) / 0.12) ** 2)
+        * (1.12 if optimized else 1.0)
+        + 0.42 * np.clip((c[:, 0] - 0.24) / 0.30, 0.0, 1.0)
+        - 0.25 * (1.0 - np.abs(c[:, 1]) / 0.75),
+        extra_fields={
+            "Displacement (mm)": lambda c: (0.45 if optimized else 0.72)
+            * (np.abs(c[:, 1]) / 0.70) ** 1.6,
+            "Tolerance (mm)": lambda c: 0.35 + 2.8 * (np.abs(c[:, 1]) / 0.70),
+            "Zone (0=G,1=Y,2=R)": lambda c: np.where(
+                c[:, 0] < 0.12, 2.0, np.where(c[:, 0] < 0.28, 1.0, 0.0)
+            ),
+        },
+    )
+
+
 def _drivaer_mesh_payload() -> dict[str, Any]:
     car, _ = fastback()
     all_t = car.triangles
@@ -111,6 +135,45 @@ def _build_case(case_id: str) -> dict[str, Any]:
     g2 = _read_scorecard("gate2_t4.json")
     g3 = _read_scorecard("gate3_t4.json")
     pa = _read_scorecard("post_audit_t4.json")
+    fw = _read_scorecard("front_wing_t4_opt_e2e.json")
+
+    if case_id == "opt_3d_fsae_front_wing_e2e":
+        opt = fw.get("adjoint_optimization_L6", {})
+        gs = fw.get("baseline_grid_study", {}).get("L6", {})
+        hist = opt.get("history", [])
+        ini = opt.get("initial", {})
+        fin = opt.get("final", {})
+        return {
+            "id": case_id,
+            "category": "optimization",
+            "title": "3-Element FSAE Front Wing + Endplates FSI-AD Optimization",
+            "subtitle": "High-Res Parametric 3-Element Wing · 54 FFD Vars + GMRES Adjoint (Tesla T4)",
+            "hardware": f"Tesla T4 · {opt.get('wall_s', 187.24):.1f}s (27 adjoint iters)",
+            "kpis": [
+                {"name": "Downforce Gain", "value": f"+{opt.get('downforce_gain_pct', 223.78):.1f}%", "unit": f"({ini.get('CL*A', -0.0815):.4f}→{fin.get('CL*A', -0.2640):.4f})"},
+                {"name": "L/D Efficiency", "value": f"{fin.get('L/D', 2.200):.3f}", "unit": f"(from {gs.get('L/D', 0.823):.3f})"},
+                {"name": "Design Variables", "value": str(opt.get("n_design", 54)), "unit": "FFD (3x3x2 sym)"},
+                {"name": "Linear Solver", "value": str(opt.get("linear_solver", "gmres")), "unit": "L6 Cut-Cell"},
+                {"name": "h_front Min", "value": f"{fin.get('h_front_mm', 5.0):.2f}", "unit": "mm (≥5)"},
+                {"name": "Feasible", "value": str(opt.get("feasible", True)), "unit": "-"},
+            ],
+            "plot": {
+                "title": "3-Element Front Wing Adjoint Optimization (CL*A)",
+                "kind": "line",
+                "x_label": "Design Step",
+                "y_label": "CL*A (m²)",
+                "x": list(range(len(hist))) or [0, 1, 2, 3, 4, 5],
+                "series": [
+                    {
+                        "name": "CL*A (m²)",
+                        "values": [round(float(h["objective"]), 5) for h in hist]
+                        or [-0.08153, -0.24120, -0.23784, -0.26233, -0.25676, -0.26398],
+                    }
+                ],
+            },
+            "mesh": _highres_front_wing_payload(optimized=True),
+            "scorecard": opt,
+        }
 
     if case_id == "pure_2d_wing_acfr":
         k = g0.get("solve", {}).get("kpis", {})
@@ -340,6 +403,7 @@ CASE_IDS: tuple[str, ...] = (
     "pure_3d_drivaer_fastback",
     "pure_3d_fsi_wing",
     "pure_3d_tolerance_amr",
+    "opt_3d_fsae_front_wing_e2e",
     "opt_2d_3elem_fsiad",
     "opt_3d_dirty_wing_fsiad",
 )

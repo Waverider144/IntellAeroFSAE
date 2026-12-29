@@ -2,10 +2,10 @@
   "schema_version": "intellaero-fsae.repo-dag/1",
   "meta": {
     "project": "IntellAero-FSAE",
-    "python_module_count": 72,
-    "internal_edge_count": 228,
+    "python_module_count": 73,
+    "internal_edge_count": 230,
     "cycle_count": 2,
-    "test_file_count": 33,
+    "test_file_count": 34,
     "hard_invariants": [
       "Approach 2A boundary: ONLY src/fsae_aero/compat.py may import intellfoam (enforced by tests/test_repo_hygiene_2a.py).",
       "Zero-overhead AD switch: --diff off bypasses adjoint allocations and solves completely.",
@@ -38,6 +38,7 @@
       "fsae_aero.geometry.amr_adapter",
       "fsae_aero.geometry.components",
       "fsae_aero.geometry.cutcell_builder",
+      "fsae_aero.geometry.fsae_front_wing",
       "fsae_aero.geometry.fsi_mapper",
       "fsae_aero.geometry.hex_bl_gen",
       "fsae_aero.geometry.ingest",
@@ -292,6 +293,10 @@
     },
     {
       "from": "fsae_aero.geometry",
+      "to": "fsae_aero.geometry.fsae_front_wing"
+    },
+    {
+      "from": "fsae_aero.geometry",
       "to": "fsae_aero.geometry.fsi_mapper"
     },
     {
@@ -316,6 +321,10 @@
     },
     {
       "from": "fsae_aero.geometry.cutcell_builder",
+      "to": "fsae_aero.geometry.ingest"
+    },
+    {
+      "from": "fsae_aero.geometry.fsae_front_wing",
       "to": "fsae_aero.geometry.ingest"
     },
     {
@@ -1284,13 +1293,14 @@
       "id": "fsae_aero.geometry",
       "path": "src/fsae_aero/geometry/__init__.py",
       "layer": "L1_geometry",
-      "lines": 5,
+      "lines": 13,
       "docstring": "CAD ingest, Cut-Cell 2:1 octree meshing, SDF, Hex-BL, and FSI mapping.",
       "classes": [],
       "public_functions": [],
       "imports_internal": [
         "fsae_aero.geometry.amr_adapter",
         "fsae_aero.geometry.cutcell_builder",
+        "fsae_aero.geometry.fsae_front_wing",
         "fsae_aero.geometry.fsi_mapper",
         "fsae_aero.geometry.ingest"
       ],
@@ -1313,6 +1323,7 @@
         "tests/test_cad_component_adjoint.py",
         "tests/test_catpart_e2e.py",
         "tests/test_dynamic_fsae.py",
+        "tests/test_fsae_front_wing_geometry.py",
         "tests/test_gate1_cutcell_srd.py",
         "tests/test_gate3_fsi_adjoint_opt.py",
         "tests/test_hex_bl_strand.py",
@@ -1414,6 +1425,24 @@
       ]
     },
     {
+      "id": "fsae_aero.geometry.fsae_front_wing",
+      "path": "src/fsae_aero/geometry/fsae_front_wing.py",
+      "layer": "L1_geometry",
+      "lines": 216,
+      "docstring": "High-resolution parametric 3-element FSAE front wing with endplates and outwash vanes.",
+      "classes": [],
+      "public_functions": [
+        "build_fsae_front_wing"
+      ],
+      "imports_internal": [
+        "fsae_aero.geometry.ingest"
+      ],
+      "imported_by": [
+        "fsae_aero.geometry"
+      ],
+      "related_tests": []
+    },
+    {
       "id": "fsae_aero.geometry.fsi_mapper",
       "path": "src/fsae_aero/geometry/fsi_mapper.py",
       "layer": "L1_geometry",
@@ -1480,6 +1509,7 @@
         "fsae_aero.colab.verify",
         "fsae_aero.geometry",
         "fsae_aero.geometry.cutcell_builder",
+        "fsae_aero.geometry.fsae_front_wing",
         "fsae_aero.geometry.hex_bl_gen",
         "fsae_aero.geometry.sdf_field",
         "fsae_aero.optim.fsi_adjoint",
@@ -1533,6 +1563,7 @@
       ],
       "related_tests": [
         "tests/test_blind_scheduler.py",
+        "tests/test_fsae_front_wing_geometry.py",
         "tests/test_ibm_wm_adjoint.py",
         "tests/test_r1_rotating_wheel.py",
         "tests/test_r2_porous_cooling.py"
@@ -2662,6 +2693,7 @@
         "fsae_aero.cli"
       ],
       "related_tests": [
+        "tests/test_fsae_front_wing_geometry.py",
         "tests/test_hybrid_e2e.py",
         "tests/test_pipeline_gui_showcase.py",
         "tests/test_tolerance_sensitivity.py"
@@ -2909,7 +2941,7 @@
       "id": "fsae_aero.workflows.showcase",
       "path": "src/fsae_aero/workflows/showcase.py",
       "layer": "L5_workflows",
-      "lines": 426,
+      "lines": 490,
       "docstring": "Curated showcase library covering both Pure CFD and FSI-AD Optimization cases.",
       "classes": [],
       "public_functions": [
@@ -2929,6 +2961,7 @@
         "fsae_aero.workflows"
       ],
       "related_tests": [
+        "tests/test_fsae_front_wing_geometry.py",
         "tests/test_pipeline_gui_showcase.py"
       ]
     },
@@ -3134,6 +3167,7 @@
     "tests/test_cli_gui_r1_r4_parity.py",
     "tests/test_desktop_client.py",
     "tests/test_dynamic_fsae.py",
+    "tests/test_fsae_front_wing_geometry.py",
     "tests/test_gate0_foundation.py",
     "tests/test_gate1_cutcell_srd.py",
     "tests/test_gate2_fsi_aeromap.py",
