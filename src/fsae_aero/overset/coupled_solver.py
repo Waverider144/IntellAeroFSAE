@@ -52,7 +52,10 @@ class OversetCoupledACSolver:
         self.dissipation = float(cfg.get("dissipation", 1.0))
         self.opts = dict(cuda=(backend == "cuda"), precision=plan["extension_precision"])
 
-        dx_min = min(float(np.min(z.dx)) for z in zones)
+        dx_min = min(
+            min(float(np.min(z.dx)) for z in zones),
+            min(float(np.min(z.metrics[:, 1])) for z in zones if len(z.metrics)),
+        )
         self.dt = float(cfg.get("cfl", 0.55) * dx_min / (3.0 * (self.c + self.speed)))
 
         self.assembly: OversetAssembly = assemble_overset(
