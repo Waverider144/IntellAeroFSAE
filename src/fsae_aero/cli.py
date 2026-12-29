@@ -149,6 +149,56 @@ def execute(args):
     if command == "doctor":
         info = compat.linkage()
         return dict(compat=info, budget=manager.policy)
+    if command == "coastdown":
+        from .validation import CoastdownParams, fit_coastdown_integral, load_coastdown_csv
+
+        if args.case and str(args.case).endswith(".json"):
+            payload = json.loads(Path(args.case).read_text(encoding="utf-8"))
+            cp_cfg = CoastdownParams(**payload["params"])
+            return fit_coastdown_integral(
+                payload["t"], payload["v"], params=cp_cfg, z=payload.get("z")
+            )
+        if args.case and str(args.case).endswith(".csv"):
+            t_a, v_a, z_a = load_coastdown_csv(args.case)
+            cp_cfg = CoastdownParams(mass_kg=float(getattr(args, "mass_kg", 270.0) or 270.0), a_ref=1.10)
+            return fit_coastdown_integral(t_a, v_a, params=cp_cfg, z=z_a)
+        raise ValueError("coastdown requires a .json or .csv telemetry file path")
+    if command == "energy-lts":
+        from .workflows.vehicle_energy_lts import (
+            evaluate_ev_range_sensitivity,
+            evaluate_fsae_points_sensitivity,
+        )
+
+        payload = json.loads(Path(args.case).read_text(encoding="utf-8")) if (args.case and str(args.case).endswith(".json")) else {}
+        mode = payload.get("mode", "both")
+        out_el: dict[str, Any] = {}
+        if mode in ("oem", "both"):
+            out_el["oem_ev"] = evaluate_ev_range_sensitivity(
+                cd=float(payload.get("cd", 0.255)),
+                a_ref=float(payload.get("a_ref", 2.25)),
+                mass_kg=float(payload.get("oem_mass_kg", 2000.0)),
+                e_pack_kwh=float(payload.get("e_pack_kwh", 80.0)),
+                cycle=str(payload.get("cycle", "wltc")),
+            )
+        if mode in ("fsae", "both"):
+            out_el["fsae_lts"] = evaluate_fsae_points_sensitivity(
+                cla=float(payload.get("cla", 3.30)),
+                cda=float(payload.get("cda", 1.35)),
+                mass_kg=float(payload.get("fsae_mass_kg", 265.0)),
+                drs_cda_drop=float(payload.get("drs_cda_drop", 0.30)),
+            )
+        return out_el
+    if command == "delta-report":
+        from .post.delta_report import generate_ab_delta_report
+        from .post.wake_drag import ab_drag_delta
+
+        if not (args.case and str(args.case).endswith(".json")):
+            raise ValueError("delta-report requires a .json file containing baseline_nf and variant_nf")
+        payload = json.loads(Path(args.case).read_text(encoding="utf-8"))
+        delta = ab_drag_delta(payload["baseline_nf"], payload["variant_nf"])
+        out_dir = args.output or Path("build/delta_report")
+        md_p, js_p = generate_ab_delta_report(delta, out_dir)
+        return {**delta, "report_md": str(md_p), "report_json": str(js_p)}
     path = args.case or (
         "presets/fsae_pipeline.yaml"
         if command in ("pipeline", "dynamic", "post")
@@ -494,7 +544,7 @@ def main(argv=None):
     parser = Parser(prog="fsae-aero")
     parser.add_argument(
         "command",
-        choices="doctor check prep solve aeromap opt report tolerance pipeline dynamic post gui desktop".split(),
+        choices="doctor check prep solve aeromap opt report tolerance pipeline dynamic post gui desktop coastdown energy-lts delta-report".split(),
     )
     parser.add_argument("case", nargs="?")
     parser.add_argument("--json", action="store_true")
