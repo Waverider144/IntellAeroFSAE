@@ -17,7 +17,7 @@ def test_desktop_backend_detection_order(monkeypatch):
     monkeypatch.setattr(desktop, "find_spec", lambda name: object() if name == "webview" else None)
     assert desktop.detect_desktop_backend("auto") == "webview"
 
-    monkeypatch.setattr(desktop, "find_spec", lambda name: object() if "QtWebEngineWidgets" in name else None)
+    monkeypatch.setattr(desktop, "find_spec", lambda name: object() if name.startswith("PySide6") else None)
     assert desktop.detect_desktop_backend("auto") == "qt"
 
     monkeypatch.setattr(desktop, "find_spec", lambda _name: None)
@@ -30,6 +30,11 @@ def test_desktop_backend_detection_order(monkeypatch):
 
     with pytest.raises(ValueError):
         desktop.detect_desktop_backend("invalid")
+
+
+def test_desktop_backend_detection_unmocked():
+    chosen = desktop.detect_desktop_backend("auto")
+    assert chosen in ("webview", "qt", "app", "tk")
 
 
 def test_desktop_app_mode_launches_standalone_window_and_cleans_up(monkeypatch):

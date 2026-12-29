@@ -33,9 +33,15 @@ def _find_chromium_binary() -> str | None:
 
 
 def _has_qt_webengine() -> str | None:
-    for pkg in ("PySide6.QtWebEngineWidgets", "PyQt6.QtWebEngineWidgets"):
-        if find_spec(pkg) is not None:
-            return pkg
+    for root, sub in (
+        ("PySide6", "PySide6.QtWebEngineWidgets"),
+        ("PyQt6", "PyQt6.QtWebEngineWidgets"),
+    ):
+        try:
+            if find_spec(root) is not None and find_spec(sub) is not None:
+                return sub
+        except ModuleNotFoundError:
+            continue
     return None
 
 
