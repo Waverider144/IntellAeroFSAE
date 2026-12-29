@@ -55,6 +55,12 @@ def _mls_weights_and_grad(
     c = Minv[0]
     g = P @ c
     w = phi * g
+    if not np.isfinite(w).all() or float(np.max(np.abs(w))) > 3.0:
+        s_phi = float(phi.sum())
+        w = phi / s_phi
+        ds_dxr = dphi_dxr.sum(0)
+        dw = (dphi_dxr * s_phi - phi[:, None] * ds_dxr[None, :]) / (s_phi * s_phi)
+        return w, dw
 
     dw = np.empty((k, 3), dtype=float)
     for ax in range(3):

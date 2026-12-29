@@ -43,6 +43,7 @@ class OversetCoupledACSolver:
         self.solid_sdfs = solid_sdfs
         self.double_fringe = double_fringe
         self.flux_correction = flux_correction
+        self.local_timestep = bool(local_timestep)
         self.backend = backend
 
         self.speed = float(cfg["speed"])
@@ -79,10 +80,13 @@ class OversetCoupledACSolver:
                 )
                 if z.wall_faces is not None and len(z.wall_faces["cell"]):
                     np.add.at(area_sum, z.wall_faces["cell"], z.wall_faces["area"])
+                for b_ids, b_area in z.boundary:
+                    if len(b_ids):
+                        np.add.at(area_sum, b_ids, b_area)
                 dt_cell = cfl_num * np.maximum(z.volumes, 1e-30) / np.maximum(
-                    (self.c + self.speed) * area_sum, 1e-30
+                    1.5 * (self.c + self.speed) * area_sum, 1e-30
                 )
-                dt_cap = cfl_num * np.asarray(z.dx, dtype=float) / max(self.c + self.speed, 1e-12)
+                dt_cap = cfl_num * np.asarray(z.dx, dtype=float) / max(3.0 * (self.c + self.speed), 1e-12)
                 self.scales.append(np.minimum(dt_cell, dt_cap) / np.maximum(z.volumes, 1e-30))
             else:
                 self.scales.append(self.dt / np.maximum(z.volumes, 1e-30))
@@ -251,8 +255,17 @@ class OversetCoupledACSolver:
             cand = cur.copy()
             act = self.assembly.iblank[zi] == ACTIVE
             sig = self.sigmas[zi]
-            cand[act, 0] = cur[act, 0] + rhs[act, 0]
-            denom = 1.0 + self.dt * sig[act]
+            dt_act = (
+                self.scales[zi][act] * np.maximum(z.volumes[act], 1e-30)
+                if self.local_timestep
+                else self.dt
+            )
+            denom = 1.0 + dt_act * sig[act]
+            cand[act, 0] = (
+                (cur[act, 0] + rhs[act, 0]) / denom
+                if self.local_timestep
+                else (cur[act, 0] + rhs[act, 0])
+            )
             cand[act, 1:] = (cur[act, 1:] + rhs[act, 1:]) / denom[:, None]
             nxt.append(cand - states[zi])
         return nxt

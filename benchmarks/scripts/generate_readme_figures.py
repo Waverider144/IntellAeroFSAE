@@ -270,6 +270,7 @@ def make_gpu_scaling_figure() -> Path:
 
 
 def make_fsae_2d_section_figure() -> Path:
+    from matplotlib.lines import Line2D
     from matplotlib.path import Path as MplPath
     from scipy.interpolate import griddata
 
@@ -283,15 +284,15 @@ def make_fsae_2d_section_figure() -> Path:
     cfg = cli.case_config("presets/fsae_fsi_opt_2d.yaml", "off")
     plan = {
         "extension_precision": "f64",
-        "cells": 400000,
-        "dofs": 1600000,
+        "cells": 800000,
+        "dofs": 3200000,
         "estimated_vram_mib": 0.0,
         "ram_budget_mib": 8192.0,
     }
     span = float(cfg["fsi"]["structure"]["span"])
-    setup = build_unified_envelope_wing(span=span, n_points=14)
+    setup = build_unified_envelope_wing(span=span, n_points=18)
     ov = solve_multi_zone_overset_bl(
-        setup.element_surfaces, cfg, plan, bg_level=5, steps=70, backend="native_cpu"
+        setup.element_surfaces, cfg, plan, bg_level=6, steps=85, backend="native_cpu"
     )
 
     elems_hr = [
@@ -301,51 +302,59 @@ def make_fsae_2d_section_figure() -> Path:
     param_hr = MultiElementWingParam(elems_hr, np.zeros((3, 3)))
     pts_hr = param_hr.eval_surface(setup.x0[:-1]).reshape(3, 2, -1, 3)
 
-    fig, (ax1, ax2) = plt.subplots(
-        1, 2, figsize=(11.6, 4.0), dpi=140, gridspec_kw={"width_ratios": [1.35, 1.0]}
+    fig, (ax1, ax2, ax3) = plt.subplots(
+        1, 3, figsize=(15.4, 4.35), dpi=140, gridspec_kw={"width_ratios": [1.15, 1.15, 1.0]}
     )
     kpis = ov["kpis"]
     fig.suptitle(
-        f"Unified-Envelope 3-Element CST Wing + 4-Zone Strand Hex-BL Overset (CL*A={kpis['CL*A']:.3f} m^2, L/D={kpis['L/D']:.2f}, y+={ov['yplus_est']:.1f})",
-        fontsize=11.8,
+        f"Unified-Envelope 3-Element CST Wing + Refined 4-Zone Strand Hex-BL Overset ({ov['n_cells']:,} Cells, CL*A={kpis['CL*A']:.3f} m^2, L/D={kpis['L/D']:.2f}, y+={ov['yplus_est']:.1f})",
+        fontsize=11.6,
         fontweight="bold",
         color="#0f172a",
         y=1.02,
     )
 
-    # Left: Real 4-zone Overset velocity contours + streamlines + Katz unified-envelope airfoils
     solver_o = ov["solver"]
-    all_xz, all_u, all_w, all_mag = [], [], [], []
+    all_xz, all_u, all_w, all_mag, all_cp = [], [], [], [], []
     u_inf = float(solver_o.speed)
     for zi, z in enumerate(solver_o.zones):
         act = solver_o.assembly.iblank[zi] != 0
-        mid = act & (np.abs(z.centers[:, 1]) < 0.12)
+        mid = act & (np.abs(z.centers[:, 1]) < 0.08)
         if np.any(mid):
             vel_z = solver_o.states[zi][mid, 1:]
+            p_z = solver_o.states[zi][mid, 0]
             all_xz.append(z.centers[mid][:, [0, 2]])
             all_u.append(vel_z[:, 0] / u_inf)
             all_w.append(vel_z[:, 2] / u_inf)
             all_mag.append(np.linalg.norm(vel_z, axis=1) / u_inf)
+            all_cp.append(2.0 * p_z / (u_inf * u_inf))
     xz_arr = np.vstack(all_xz)
     u_arr = np.concatenate(all_u)
     w_arr = np.concatenate(all_w)
     mag_arr = np.concatenate(all_mag)
+    cp_arr = np.concatenate(all_cp)
 
-    gx = np.linspace(-0.04, 0.44, 180)
-    gz = np.linspace(0.004, 0.22, 110)
+    gx = np.linspace(-0.04, 0.44, 220)
+    gz = np.linspace(0.004, 0.22, 130)
     gx_m, gz_m = np.meshgrid(gx, gz)
     s_grid = griddata(xz_arr, mag_arr, (gx_m, gz_m), method="linear")
     u_grid = griddata(xz_arr, u_arr, (gx_m, gz_m), method="linear")
     w_grid = griddata(xz_arr, w_arr, (gx_m, gz_m), method="linear")
+    cp_grid = griddata(xz_arr, cp_arr, (gx_m, gz_m), method="linear")
     mask = np.zeros(gx_m.shape, dtype=bool)
     flat_g = np.column_stack([gx_m.ravel(), gz_m.ravel()])
     for i in range(3):
         mask |= MplPath(pts_hr[i, 0][:, [0, 2]]).contains_points(flat_g).reshape(gx_m.shape)
 
-    cf = ax1.contourf(
+    s_masked = np.ma.array(s_grid, mask=mask)
+    cp_masked = np.ma.array(cp_grid, mask=mask)
+    cpt_masked = np.ma.array(cp_grid + s_grid * s_grid - 1.0, mask=mask)
+
+    # Panel 1: Velocity |U|/U_inf + streamlines
+    cf1 = ax1.contourf(
         gx_m,
         gz_m,
-        np.ma.array(s_grid, mask=mask),
+        s_masked,
         levels=np.linspace(0.25, max(1.45, float(np.nanpercentile(mag_arr, 99))), 18),
         cmap="turbo",
         extend="both",
@@ -355,9 +364,9 @@ def make_fsae_2d_section_figure() -> Path:
         gz,
         np.where(mask, 0.0, np.nan_to_num(u_grid, nan=1.0)),
         np.where(mask, 0.0, np.nan_to_num(w_grid, nan=0.0)),
-        density=1.1,
-        color=(1, 1, 1, 0.65),
-        linewidth=0.75,
+        density=1.05,
+        color=(1, 1, 1, 0.62),
+        linewidth=0.72,
     )
     for i in range(3):
         p = pts_hr[i, 0][:, [0, 2]]
@@ -368,14 +377,49 @@ def make_fsae_2d_section_figure() -> Path:
     ax1.set_ylim(0.0, 0.22)
     ax1.set_xlabel("Streamwise X (m)")
     ax1.set_ylabel("Height Above Ground Z (m)")
-    ax1.set_title(f"4-Zone Strand Hex-BL Overset ({ov['n_cells']:,} Cells, 0 Orphans)")
-    cbar = fig.colorbar(
-        cf, ax=ax1, orientation="horizontal", fraction=0.06, pad=0.22, label="|U| / U_inf (Slot Jets)"
+    ax1.set_title(f"4-Zone Overset |U|/U_inf (bg_level=6, 0 Orphans)")
+    cbar1 = fig.colorbar(
+        cf1, ax=ax1, orientation="horizontal", fraction=0.06, pad=0.22, label="|U| / U_inf (Slot Jets)"
     )
-    cbar.set_ticks([0.3, 0.5, 0.7, 0.9, 1.1, 1.3, 1.5])
-    cbar.ax.tick_params(labelsize=8)
+    cbar1.set_ticks([0.3, 0.5, 0.7, 0.9, 1.1, 1.3, 1.5])
+    cbar1.ax.tick_params(labelsize=7.8)
 
-    # Right: Katz Fig. 4-50 style body-fitted wall -Cp(x) across Mainplane, Flap 1, Flap 2
+    # Panel 2: Static Pressure Cp + Zero-Pressure (Cp = 0) & Total-Pressure (Cp_t = 0) Iso-Lines
+    cf2 = ax2.contourf(
+        gx_m,
+        gz_m,
+        cp_masked,
+        levels=np.linspace(-1.6, 1.1, 19),
+        cmap="coolwarm",
+        extend="both",
+    )
+    ax2.contour(gx_m, gz_m, cp_masked, levels=[0.0], colors=["#0f172a"], linewidths=1.8, linestyles="-", zorder=4)
+    ax2.contour(gx_m, gz_m, cpt_masked, levels=[0.0], colors=["#0f766e"], linewidths=1.3, linestyles="--", zorder=4)
+    for i in range(3):
+        p = pts_hr[i, 0][:, [0, 2]]
+        ax2.fill(p[:, 0], p[:, 1], facecolor="#e2e8f0", edgecolor="#0f172a", linewidth=1.0, zorder=5)
+    ax2.axhline(0.0, color="#0f172a", linewidth=1.6)
+    ax2.set_aspect("equal", adjustable="box")
+    ax2.set_xlim(-0.04, 0.44)
+    ax2.set_ylim(0.0, 0.22)
+    ax2.set_xlabel("Streamwise X (m)")
+    ax2.set_title("Static Cp & Zero-Pressure Contours (Cp=0 / Cpt=0)")
+    ax2.legend(
+        handles=[
+            Line2D([0], [0], color="#0f172a", lw=1.8, ls="-", label="Zero Static Cp = 0"),
+            Line2D([0], [0], color="#0f766e", lw=1.3, ls="--", label="Zero Total Cpt = 0"),
+        ],
+        loc="upper left",
+        fontsize=7.3,
+        framealpha=0.88,
+    )
+    cbar2 = fig.colorbar(
+        cf2, ax=ax2, orientation="horizontal", fraction=0.06, pad=0.22, label="Pressure Coefficient Cp"
+    )
+    cbar2.set_ticks([-1.5, -1.0, -0.5, 0.0, 0.5, 1.0])
+    cbar2.ax.tick_params(labelsize=7.8)
+
+    # Panel 3: Katz Fig. 4-50 style body-fitted wall -Cp(x) across Mainplane, Flap 1, Flap 2
     el_names = ["Mainplane", "Flap 1", "Flap 2"]
     cols_el = ["#1d4ed8", "#0d9488", "#d97706"]
     for i, prof in enumerate(ov["cp_profiles"]):
@@ -384,7 +428,7 @@ def make_fsae_2d_section_figure() -> Path:
         for mask_s, ls, lbl_sfx in ((suction, "-", "Suction"), (press, "--", "Pressure")):
             if np.any(mask_s):
                 idx = np.argsort(prof["x"][mask_s])
-                ax2.plot(
+                ax3.plot(
                     prof["x"][mask_s][idx],
                     -prof["cp"][mask_s][idx],
                     ls,
@@ -392,12 +436,12 @@ def make_fsae_2d_section_figure() -> Path:
                     linewidth=1.8 if mask_s is suction else 1.2,
                     label=f"{el_names[i]} {lbl_sfx}",
                 )
-    ax2.axhline(0.0, color="#64748b", linewidth=0.8, linestyle=":")
-    ax2.set_xlabel("Streamwise X (m)")
-    ax2.set_ylabel("-Cp (Upward = Suction Peak)")
-    ax2.set_title("Body-Fitted Wall -Cp (Katz Fig. 4-50 View)")
-    ax2.grid(True, alpha=0.45)
-    ax2.legend(loc="upper left", fontsize=7.5, ncol=2)
+    ax3.axhline(0.0, color="#64748b", linewidth=0.8, linestyle=":")
+    ax3.set_xlabel("Streamwise X (m)")
+    ax3.set_ylabel("-Cp (Upward = Suction Peak)")
+    ax3.set_title("Body-Fitted Wall -Cp (Katz Fig. 4-50 View)")
+    ax3.grid(True, alpha=0.45)
+    ax3.legend(loc="upper left", fontsize=7.0, ncol=2)
 
     fig.tight_layout()
     out = FIG_DIR / "fsae_wing_2d_section.svg"

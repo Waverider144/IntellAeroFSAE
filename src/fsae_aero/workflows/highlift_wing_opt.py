@@ -153,10 +153,10 @@ def solve_multi_zone_overset_bl(
         np.concatenate([s.tags for s in element_surfaces]),
     )
     bl_cfg = StrandHexBLConfig(
-        n_layers=5,
+        n_layers=6,
         first_layer_height=0.0005,
         growth_ratio=1.20,
-        max_thickness=0.0032,
+        max_thickness=0.0045,
         slot_safety_margin=0.0008,
     )
     bl_meshes: list[StrandHexBLMesh] = [generate_strand_hex_bl(s, bl_cfg) for s in element_surfaces]
