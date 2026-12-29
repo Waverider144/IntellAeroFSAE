@@ -141,6 +141,50 @@ class StudioAppState:
             snap["running"] = self.running
             return snap
 
+    def hardware_profile(self) -> dict[str, Any]:
+        with self.lock:
+            return dict(self.pipeline._blind_hardware)
+
+    def run_delta_analysis(
+        self, *, variant_scale: float = 0.94, sobolev_radius: float = 0.08
+    ) -> dict[str, Any]:
+        with self.lock:
+            if self.running:
+                raise RuntimeError("Cannot run A/B delta while a pipeline run is active")
+            self.running = True
+            pipe = self.pipeline
+        try:
+            return pipe.run_delta_analysis(
+                variant_scale=variant_scale, sobolev_radius=sobolev_radius
+            )
+        finally:
+            with self.lock:
+                self.running = False
+
+    def run_coastdown_validation(self, body: dict[str, Any]) -> dict[str, Any]:
+        with self.lock:
+            if self.running:
+                raise RuntimeError("Cannot run coastdown while a pipeline run is active")
+            self.running = True
+            pipe = self.pipeline
+        try:
+            return pipe.run_coastdown_validation(body)
+        finally:
+            with self.lock:
+                self.running = False
+
+    def run_energy_lts(self, body: dict[str, Any]) -> dict[str, Any]:
+        with self.lock:
+            if self.running:
+                raise RuntimeError("Cannot run energy LTS while a pipeline run is active")
+            self.running = True
+            pipe = self.pipeline
+        try:
+            return pipe.run_energy_lts(body)
+        finally:
+            with self.lock:
+                self.running = False
+
 
 class StudioServer(ThreadingHTTPServer):
     """HTTP server holding shared StudioAppState."""
@@ -223,6 +267,9 @@ class StudioHandler(BaseHTTPRequestHandler):
         if path == "/api/pipeline":
             self._send_json({"ok": True, "pipeline": self.server.app.pipeline_snapshot()})
             return
+        if path == "/api/hardware":
+            self._send_json({"ok": True, "hardware": self.server.app.hardware_profile()})
+            return
         self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:  # noqa: N802
@@ -271,6 +318,24 @@ class StudioHandler(BaseHTTPRequestHandler):
                     post_mode=str(body.get("post_mode", "all")),
                     vd_format=str(body.get("vd_format", "all")),
                 )
+                self._send_json({"ok": True, "pipeline": snap})
+                return
+            if path == "/api/post/delta":
+                body = self._read_json() if int(self.headers.get("Content-Length", "0")) else {}
+                snap = self.server.app.run_delta_analysis(
+                    variant_scale=float(body.get("variant_scale", 0.94)),
+                    sobolev_radius=float(body.get("sobolev_radius", 0.08)),
+                )
+                self._send_json({"ok": True, "pipeline": snap})
+                return
+            if path == "/api/post/coastdown":
+                body = self._read_json() if int(self.headers.get("Content-Length", "0")) else {}
+                snap = self.server.app.run_coastdown_validation(body)
+                self._send_json({"ok": True, "pipeline": snap})
+                return
+            if path == "/api/post/energy-lts":
+                body = self._read_json() if int(self.headers.get("Content-Length", "0")) else {}
+                snap = self.server.app.run_energy_lts(body)
                 self._send_json({"ok": True, "pipeline": snap})
                 return
             self.send_error(HTTPStatus.NOT_FOUND)

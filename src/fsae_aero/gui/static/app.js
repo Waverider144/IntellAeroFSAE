@@ -24,13 +24,15 @@
       post_back: "← 返回求解监控", post_studio_title: "高级气动后处理工作台",
       post_studio_sub: "车辆动力学交接 (VD Bridge) · 传统 CFD 诊断 · 主机厂先进涡/尾流/模态声学分析",
       post_sec_all: "全部总览", post_sec_vd: "车辆动力学交接", post_sec_trad: "传统 CFD 诊断", post_sec_adv: "主机厂先进分析",
+      post_sec_delta: "A/B 改型与 Sobolev", post_sec_coast: "赛道滑行对标", post_sec_energy: "续航与 FSAE 积分",
       post_lbl_vd_fmt: "VD 导出格式", post_fmt_all: "全部 (.car/.aer/.mat/.json)",
       post_run_all: "运行全套后处理 (Phase 1–3)", post_nav_title: "后处理分析导航", post_exports_title: "输出交付物 (Artifacts)",
       post_empty: "当前尚未运行高级后处理。点击上方“运行全套后处理 (Phase 1–3)”生成 VD 车辆动力学 AeroMap 导出 (.car/.aer/.mat)、沿程累积阻力 CD*A(x)、Liutex 涡核识别、Onorato 尾流分解、体积㶲损与 POD/DMD/Curle 模态声学结果。",
       t_geo: "几何模型", t_parts: "部件", t_ops: "操作 (自动化切割体网格)", t_cont: "连续体",
       t_pf: "物理场 1 (不可压人工压缩 + 壁面函数)", t_ps: "物理场 2 (CFRP 翼面有限元)",
+      t_pw: "旋转车轮与轮罩 (RWBC / MRF / WM-IBM)", t_pc: "散热器多孔介质与 AGS / 风扇",
       t_reg: "区域与边界", t_rf: "流体域 (入口/出口/移动地面/壁面)", t_rfsi: "接口 (Wendland C2 流固耦合)",
-      t_sol: "求解器 (AC-FR + Delta-SRD + 伴随)", t_stop: "停止准则 (最大步数 / 残差容限)",
+      t_sol: "求解器 (AC-FR + Delta-SRD + 伴随)", t_sol_hw: "硬件盲测与并行调度 (Blind-Test + MPI)", t_stop: "停止准则 (最大步数 / 残差容限)",
       t_rep: "报告 (CL*A, CD*A, 气动平衡, 200N 车检)", t_mon: "监视器 (连续性, 动量, FSI 位移残差)",
       t_plt: "图表", t_pres: "残差曲线", t_pmon: "监视器 / 公差敏感性排序",
       t_sc: "场景", t_sc1: "标量场景 1 (表面云图 + 网格轮廓)",
@@ -66,13 +68,15 @@
       post_back: "← Back to Solver Monitor", post_studio_title: "OEM & FSAE Post-Processing Studio",
       post_studio_sub: "Vehicle Dynamics Handoff (VD Bridge) · Traditional CFD · Liutex / Onorato / Modal Aero-Acoustics",
       post_sec_all: "Overview", post_sec_vd: "VD Bridge", post_sec_trad: "Traditional CFD", post_sec_adv: "OEM Advanced CFD",
+      post_sec_delta: "A/B Delta & Sobolev", post_sec_coast: "Track Coastdown", post_sec_energy: "EV Range & FSAE LTS",
       post_lbl_vd_fmt: "VD Format", post_fmt_all: "All (.car/.aer/.mat/.json)",
       post_run_all: "Run Post-Processing Suite (Phase 1–3)", post_nav_title: "Analysis Pillars", post_exports_title: "Exported Artifacts",
       post_empty: "No post-processing results yet. Click <strong>Run Post-Processing Suite (Phase 1–3)</strong> above to generate VD AeroMaps (.car/.aer/.mat), Cumulative CD*A(x), Liutex cores, Onorato wake drag, Exergy & POD/DMD/Curle acoustics.",
       t_geo: "Geometry", t_parts: "Parts", t_ops: "Operations (Automated Cut-Cell)", t_cont: "Continua",
       t_pf: "Physics 1 (Incompressible AC + WallLaw)", t_ps: "Physics 2 (CFRP Wing FEM)",
+      t_pw: "Rotating Wheels & Wheelhouse (RWBC / MRF / WM-IBM)", t_pc: "Porous Radiator, AGS & Fan",
       t_reg: "Regions", t_rf: "Fluid (Inlet, Outlet, MovingGround, WingWall)", t_rfsi: "Interfaces (Wendland C2 FSI Wetted)",
-      t_sol: "Solvers (AC-FR + Delta-SRD + Adjoint)", t_stop: "Stopping Criteria (Max Steps / Tol)",
+      t_sol: "Solvers (AC-FR + Delta-SRD + Adjoint)", t_sol_hw: "Blind-Test Hardware & MPI Scheduler", t_stop: "Stopping Criteria (Max Steps / Tol)",
       t_rep: "Reports (CL*A, CD*A, %Front, 200N Pad)", t_mon: "Monitors (Continuity, Momentum, FSI_du)",
       t_plt: "Plots", t_pres: "Residuals", t_pmon: "Monitor / Tolerance Tornado",
       t_sc: "Scenes", t_sc1: "Scalar Scene 1 (Scalar + Outline)",
@@ -90,6 +94,9 @@
     clearance: "前翼离地间隙", level: "八叉树加密层级", mesh_mode: "离散求解模式", speed: "来流与移动地面速度",
     E0: "等效碳纤维弹性模量", diff_mode: "自动微分开关", maxiter: "最大优化迭代次数",
     cad_region: "CAD 目标区域", cad_opt_mode: "CAD 参数化模式", linear_solver: "伴随线性求解器",
+    wheel_model: "旋转车轮模型", wheel_radius: "车轮外半径", wheel_width: "轮胎断面宽度",
+    ags_opening: "主动进气格栅开度", fan_rpm: "电子扇转速", radiator_D: "散热器粘性阻力系数 D",
+    radiator_F: "散热器惯性阻力系数 F", residual_interval: "残差检查步长",
   };
 
   const state = {
@@ -160,6 +167,7 @@
     ctxMenu: document.getElementById("ctxMenu"),
     statusBackend: document.getElementById("statusBackend"),
     statusMesh: document.getElementById("statusMesh"),
+    statusKernel: document.getElementById("statusKernel"),
     statusMsg: document.getElementById("statusMsg"),
     btnLangToggle: document.getElementById("btnLangToggle"),
     btnThemeToggle: document.getElementById("btnThemeToggle"),
@@ -579,6 +587,9 @@
       { id: "vd", title: tr("post_sec_vd"), sub: zh ? "ISO 8855 轴荷 · 敏感度 · 多格式导出" : "ISO 8855 axle split & exports" },
       { id: "trad", title: tr("post_sec_trad"), sub: zh ? "沿程阻力 · y+ 校核 · Cpt · 分离油流" : "CD*A(x) · y+ · Cpt · Oil-flow" },
       { id: "advanced", title: tr("post_sec_adv"), sub: zh ? "Liutex 涡核 · Onorato · 㶲损 · POD/DMD/Curle" : "Liutex · Onorato · Exergy · Modal" },
+      { id: "delta", title: tr("post_sec_delta"), sub: zh ? "A/B 瀑布拆解 · ΔCd(x) · Sobolev 光滑梯度" : "A/B Waterfall · ΔCd(x) · Sobolev H1" },
+      { id: "coastdown", title: tr("post_sec_coast"), sub: zh ? "SAE J2263 滑行积分 · Linear Pot 悬架反算" : "J2263 Coastdown · Linear Pot CoP" },
+      { id: "energy", title: tr("post_sec_energy"), sub: zh ? "WLTC/CLTC EV续航 · FSAE 5项积分 LTS" : "WLTC/CLTC EV Range · FSAE 5-Event LTS" },
     ];
     if (els.postNav) {
       els.postNav.innerHTML = navItems.map((it) => `
@@ -608,26 +619,26 @@
     const tc = themeColors();
     const zh = state.lang === "zh";
     const p = state.pipeline?.postprocessing;
+    const sec = state.postSection;
     renderPostSidebar(p);
     if (!els.postMainCanvas) return;
 
-    if (!p) {
-      els.postMainCanvas.innerHTML = `
+    const cards = [];
+    if (!p && ["all", "vd", "trad", "advanced"].includes(sec)) {
+      cards.push(`
         <div class="post-empty-box">
           <h3>${tr("post_studio_title")}</h3>
           <p>${tr("post_empty")}</p>
           <button class="tb-btn tb-btn-run" id="btnPostEmptyRun">${tr("post_run_all")}</button>
-        </div>`;
-      const b = document.getElementById("btnPostEmptyRun");
-      if (b) b.addEventListener("click", () => dispatchAction("run_post_suite"));
-      return;
+        </div>`);
     }
 
-    const sec = state.postSection;
-    const showVD = sec === "all" || sec === "vd";
-    const showTrad = sec === "all" || sec === "trad";
-    const showAdv = sec === "all" || sec === "advanced";
-    const cards = [];
+    const showVD = p && (sec === "all" || sec === "vd");
+    const showTrad = p && (sec === "all" || sec === "trad");
+    const showAdv = p && (sec === "all" || sec === "advanced");
+    const showDelta = sec === "delta" || (sec === "all" && state.pipeline?.delta_report);
+    const showCoast = sec === "coastdown" || (sec === "all" && state.pipeline?.coastdown);
+    const showEnergy = sec === "energy" || (sec === "all" && state.pipeline?.energy_lts);
 
     if (showVD && p.vd_bridge) {
       const vd = p.vd_bridge;
@@ -776,7 +787,140 @@
         </section>`);
     }
 
+    if (showDelta) {
+      const dr = state.pipeline?.delta_report;
+      const wfRows = (dr?.waterfall || []).map((r) => `
+        <tr><td><strong>${r.part}</strong></td><td>${Number(r.delta_Cd_p).toFixed(5)}</td><td>${Number(r.delta_Cd_f).toFixed(5)}</td><td>${Number(r.delta_Cd).toFixed(5)}</td><td>${Number(r.delta_counts).toFixed(2)}</td></tr>`
+      ).join("");
+      cards.push(`
+        <section class="post-card">
+          <h3>${zh ? "四、A/B 改型气动增量瀑布 & Sobolev H1 光滑梯度 (Phase R3)" : "4. A/B Aero Delta Waterfall & Sobolev H1 Smoothing (Phase R3)"}</h3>
+          <div class="post-form-row">
+            <label>${zh ? "改型阻力缩放比" : "Variant Scale"}:
+              <input id="inpDeltaScale" class="post-input" type="number" step="0.01" value="0.94" />
+            </label>
+            <label>${zh ? "Sobolev 光滑半径 (m)" : "Sobolev L_s (m)"}:
+              <input id="inpSobolevRad" class="post-input" type="number" step="0.01" value="0.08" />
+            </label>
+            <button class="tb-btn tb-btn-run" id="btnRunDelta">${zh ? "生成 A/B 对比与 Sobolev 分析" : "Run A/B Delta & Sobolev"}</button>
+          </div>
+          ${dr ? `
+          <div class="post-kpi-grid">
+            <div class="post-kpi-tile"><div class="post-kpi-lbl">Baseline Cd</div><div class="post-kpi-val">${Number(dr.Cd_A).toFixed(5)}</div></div>
+            <div class="post-kpi-tile"><div class="post-kpi-lbl">Variant Cd</div><div class="post-kpi-val">${Number(dr.Cd_B).toFixed(5)}</div></div>
+            <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "总阻力变化 (counts)" : "Delta Counts"}</div><div class="post-kpi-val">${Number(dr.delta_counts).toFixed(2)} cts</div></div>
+            <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "统计显著性 (>2sigma)" : "Significant (>2sigma)"}</div><div class="post-kpi-val">${dr.statistically_significant ? "YES" : "NO"}</div></div>
+            <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "Sobolev 粗糙度降幅" : "Sobolev Roughness Drop"}</div><div class="post-kpi-val">-${dr.sobolev.roughness_reduction_pct}%</div></div>
+          </div>
+          <table class="data-table"><thead><tr><th>${zh ? "部件" : "Part"}</th><th>ΔCd_p</th><th>ΔCd_f</th><th>ΔCd</th><th>counts</th></tr></thead><tbody>${wfRows}</tbody></table>
+          ` : `<p style="color:${tc.sub}">${zh ? "点击上方按钮生成分部件 ΔCd 瀑布表与表面 Sobolev 光滑度对比。" : "Click above to compute A/B component waterfall and surface Sobolev gradient smoothing."}</p>`}
+        </section>`);
+    }
+
+    if (showCoast) {
+      const cd = state.pipeline?.coastdown;
+      const m = cd?.metrics || {};
+      const metricTiles = Object.entries(m).slice(0, 6).map(([k, v]) => `
+        <div class="post-kpi-tile"><div class="post-kpi-lbl">${k}</div><div class="post-kpi-val">${typeof v === "number" ? Number(v).toPrecision(5) : v}</div></div>`
+      ).join("");
+      cards.push(`
+        <section class="post-card">
+          <h3>${zh ? "五、赛道滑行积分回归 & 悬架位移计下压力反算 (Phase R4)" : "5. Track Coastdown Integral Regression & Linear Pot Inversion (Phase R4)"}</h3>
+          <div class="post-form-row">
+            <label>${zh ? "反算模式" : "Mode"}:
+              <select id="inpCoastMode" class="tb-select tb-select-xs">
+                <option value="single" ${cd?.mode === "single" ? "selected" : ""}>Single Coastdown (CSV)</option>
+                <option value="pots" ${cd?.mode === "pots" ? "selected" : ""}>Linear Pot Suspension CoP</option>
+              </select>
+            </label>
+            <label>${zh ? "整备质量 (kg)" : "Mass (kg)"}:<input id="inpCoastMass" class="post-input" type="number" step="5" value="${cd?.mass_kg || 270}" /></label>
+            <label>${zh ? "迎风面积 A_ref (m²)" : "A_ref (m²)"}:<input id="inpCoastAref" class="post-input" type="number" step="0.05" value="${cd?.a_ref || 1.10}" /></label>
+            <button class="tb-btn" id="btnCoastSample">${zh ? "填充示例遥测 CSV" : "Load Sample CSV"}</button>
+            <button class="tb-btn tb-btn-run" id="btnRunCoast">${zh ? "执行赛道对标反算" : "Run Track Validation"}</button>
+          </div>
+          <textarea id="inpCoastCsv" class="post-textarea" placeholder="t,v,z&#10;0.0,32.0,0.0&#10;...">${state._coastCsvDraft || "t,v,z\n0.0,32.0,0.0\n1.0,29.9,0.0\n2.0,28.1,0.0\n3.0,26.5,0.0\n4.0,25.0,0.0\n5.0,23.7,0.0\n6.0,22.5,0.0\n7.0,21.4,0.0\n8.0,20.4,0.0\n9.0,19.5,0.0"}</textarea>
+          ${cd ? `<div class="post-kpi-grid">${metricTiles}</div>` : ""}
+        </section>`);
+    }
+
+    if (showEnergy) {
+      const elts = state.pipeline?.energy_lts;
+      const ev = elts?.oem_ev;
+      const fs = elts?.fsae_lts;
+      cards.push(`
+        <section class="post-card">
+          <h3>${zh ? "六、EV 工况续航 (WLTC / CLTC) 与 FSAE 五项积分 LTS (Phase R4)" : "6. EV Drive-Cycle Range & FSAE 5-Event Points LTS (Phase R4)"}</h3>
+          <div class="post-form-row">
+            <label>${zh ? "循环工况" : "Cycle"}:
+              <select id="inpEvCycle" class="tb-select tb-select-xs">
+                <option value="wltc" ${ev?.cycle === "wltc" ? "selected" : ""}>WLTC Class 3b</option>
+                <option value="cltc" ${ev?.cycle === "cltc" ? "selected" : ""}>CLTC-P</option>
+                <option value="120kmh" ${ev?.cycle === "120kmh" ? "selected" : ""}>120 km/h Steady</option>
+              </select>
+            </label>
+            <label>EV Cd:<input id="inpEvCd" class="post-input" type="number" step="0.005" value="${ev?.Cd_effective?.toFixed(3) || "0.255"}" /></label>
+            <label>EV Pack (kWh):<input id="inpEvPack" class="post-input" type="number" step="5" value="80" /></label>
+            <label>FSAE CL*A:<input id="inpFsaeCla" class="post-input" type="number" step="0.1" value="3.30" /></label>
+            <label>FSAE CD*A:<input id="inpFsaeCda" class="post-input" type="number" step="0.05" value="1.35" /></label>
+            <button class="tb-btn tb-btn-run" id="btnRunEnergy">${zh ? "计算续航与 FSAE 积分" : "Evaluate Range & Points"}</button>
+          </div>
+          ${elts ? `
+          <div class="post-kpi-grid">
+            <div class="post-kpi-tile"><div class="post-kpi-lbl">${ev.cycle.toUpperCase()} ${zh ? "续驶里程" : "EV Range"}</div><div class="post-kpi-val">${ev.range_km.toFixed(1)} km</div></div>
+            <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "每 1 count 增程" : "km / Drag Count"}</div><div class="post-kpi-val">${ev.km_per_drag_count.toFixed(3)} km</div></div>
+            <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "减阻 10 cts 省电池" : "Pack Saved / 10 cts"}</div><div class="post-kpi-val">${ev.kwh_per_10_counts.toFixed(2)} kWh ($${ev.usd_per_10_counts.toFixed(0)})</div></div>
+            <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "FSAE 动态总分" : "FSAE Total Pts"}</div><div class="post-kpi-val">${fs.total_points.toFixed(2)} pts</div></div>
+            <div class="post-kpi-tile"><div class="post-kpi-lbl">+0.1 CL*A ${zh ? "积分收益" : "Gain"}</div><div class="post-kpi-val">${fs.pts_per_plus_01_cla >= 0 ? "+" : ""}${fs.pts_per_plus_01_cla.toFixed(2)} pts</div></div>
+            <div class="post-kpi-tile"><div class="post-kpi-lbl">-0.1 CD*A ${zh ? "积分收益" : "Gain"}</div><div class="post-kpi-val">${fs.pts_per_minus_01_cda >= 0 ? "+" : ""}${fs.pts_per_minus_01_cda.toFixed(2)} pts</div></div>
+          </div>` : `<p style="color:${tc.sub}">${zh ? "点击上方按钮同步评估乘用车 WLTC/CLTC 电耗续航灵敏度与 FSAE 5 项动态积分收益。" : "Click above to compute OEM EV range sensitivity and FSAE 5-event points LTS."}</p>`}
+        </section>`);
+    }
+
     els.postMainCanvas.innerHTML = cards.join("");
+    const bEmpty = document.getElementById("btnPostEmptyRun");
+    if (bEmpty) bEmpty.addEventListener("click", () => dispatchAction("run_post_suite"));
+    const bDelta = document.getElementById("btnRunDelta");
+    if (bDelta) bDelta.addEventListener("click", async () => {
+      try {
+        const sc = Number(document.getElementById("inpDeltaScale")?.value || 0.94);
+        const rad = Number(document.getElementById("inpSobolevRad")?.value || 0.08);
+        state.pipeline = (await api("/api/post/delta", "POST", { variant_scale: sc, sobolev_radius: rad })).pipeline;
+        renderPostStudioPage();
+      } catch (err) { logEngine(`[ERROR] ${err.message}`); els.statusMsg.textContent = `Error: ${err.message}`; }
+    });
+    const bSample = document.getElementById("btnCoastSample");
+    if (bSample) bSample.addEventListener("click", () => {
+      const box = document.getElementById("inpCoastCsv");
+      if (box) {
+        box.value = "t,v,z\n0.0,34.0,0.0\n1.0,31.6,0.0\n2.0,29.5,0.0\n3.0,27.7,0.0\n4.0,26.1,0.0\n5.0,24.6,0.0\n6.0,23.3,0.0\n7.0,22.1,0.0\n8.0,21.0,0.0\n9.0,20.0,0.0\n10.0,19.1,0.0";
+        state._coastCsvDraft = box.value;
+      }
+    });
+    const bCoast = document.getElementById("btnRunCoast");
+    if (bCoast) bCoast.addEventListener("click", async () => {
+      try {
+        const mode = document.getElementById("inpCoastMode")?.value || "single";
+        const mass = Number(document.getElementById("inpCoastMass")?.value || 270);
+        const aref = Number(document.getElementById("inpCoastAref")?.value || 1.10);
+        const csvText = document.getElementById("inpCoastCsv")?.value || "";
+        state._coastCsvDraft = csvText;
+        state.pipeline = (await api("/api/post/coastdown", "POST", { mode, mass_kg: mass, a_ref: aref, csv_text: csvText })).pipeline;
+        renderPostStudioPage();
+      } catch (err) { logEngine(`[ERROR] ${err.message}`); els.statusMsg.textContent = `Error: ${err.message}`; }
+    });
+    const bEnergy = document.getElementById("btnRunEnergy");
+    if (bEnergy) bEnergy.addEventListener("click", async () => {
+      try {
+        state.pipeline = (await api("/api/post/energy-lts", "POST", {
+          cycle: document.getElementById("inpEvCycle")?.value || "wltc",
+          cd: Number(document.getElementById("inpEvCd")?.value || 0.255),
+          e_pack_kwh: Number(document.getElementById("inpEvPack")?.value || 80.0),
+          cla: Number(document.getElementById("inpFsaeCla")?.value || 3.30),
+          cda: Number(document.getElementById("inpFsaeCda")?.value || 1.35),
+        })).pipeline;
+        renderPostStudioPage();
+      } catch (err) { logEngine(`[ERROR] ${err.message}`); els.statusMsg.textContent = `Error: ${err.message}`; }
+    });
   }
 
   function renderWorkspace() {
@@ -838,6 +982,8 @@
             children: [
               { id: "phys_fluid", label: tr("t_pf"), ico: "ico-phys", stage: "physics_fsi", status: st.physics_fsi },
               { id: "phys_solid", label: tr("t_ps"), ico: "ico-phys", stage: "physics_fsi", status: st.physics_fsi },
+              { id: "phys_wheel", label: tr("t_pw"), ico: "ico-phys", stage: "physics_fsi", status: st.physics_fsi },
+              { id: "phys_cooling", label: tr("t_pc"), ico: "ico-phys", stage: "physics_fsi", status: st.physics_fsi },
             ],
           },
           {
@@ -847,7 +993,12 @@
               { id: "reg_fsi", label: tr("t_rfsi"), ico: "ico-reg", stage: "physics_fsi", status: st.physics_fsi },
             ],
           },
-          { id: "solvers", label: tr("t_sol"), ico: "ico-sol", stage: "solve", status: st.solve },
+          {
+            id: "solvers", label: tr("t_sol"), ico: "ico-sol", stage: "solve", status: st.solve,
+            children: [
+              { id: "sol_hw", label: tr("t_sol_hw"), ico: "ico-sol", stage: "solve", status: st.solve },
+            ],
+          },
           { id: "stopping", label: tr("t_stop"), ico: "ico-sol", stage: "solve", status: st.solve },
           { id: "reports", label: tr("t_rep"), ico: "ico-rep", stage: "aeromap_tolerance", status: st.aeromap_tolerance },
           { id: "monitors", label: tr("t_mon"), ico: "ico-rep", stage: "solve", status: st.solve },
@@ -952,6 +1103,14 @@
     cad_region: ["CAD 目标区域 / Target Region", "对外部整车 CAD 框选局部优化区域 (前翼/尾翼/扩散器/侧箱)。"],
     cad_opt_mode: ["CAD 参数化模式 / Param Mode", "ffd 为 3D 自由变形控制笼，rigid_rig 为连通壳体刚体攻角与缝道调节。"],
     linear_solver: ["伴随线性求解器 / Linear Solver", "auto 在大网格 (>4096 单元) 自动切换至 4x4 块 Jacobi 预条件 GMRES 迭代求解。"],
+    wheel_model: ["旋转车轮模型 / Wheel Model", "rwbc 为边界旋转壁面+接地切片，mrf 为轮辋多参考系 Coriolis 源项，wm_ibm 为运动壁面函数 IBM，rotor_disk 为制动盘/辐条阻力源。"],
+    wheel_radius: ["车轮外半径 / Wheel Radius", "用于旋转线速度 omega = v / R 及接地防锯齿切片高度计算 (m)。"],
+    wheel_width: ["轮胎断面宽度 / Tire Width", "轮罩轴向扫描圆柱包络厚度 (m)。"],
+    ags_opening: ["主动格栅开度 / AGS Opening", "0..1 区间无量纲开度；闭合降低冷却阻力同时按 1/ags^2 增大散热芯体等效阻损。"],
+    fan_rpm: ["冷却电子扇转速 / Fan RPM", "三维促动盘风扇转速 (rpm)，怠速或低速过弯提供附加压升并改善 Weltens 均匀度 gamma。"],
+    radiator_D: ["散热器 Darcy D", "Darcy 粘性渗透率倒数 (1/m²)，可通过台架 Δp(v) NNLS 零截距标定。"],
+    radiator_F: ["散热器 Forchheimer F", "Forchheimer 惯性阻力系数 (1/m)，决定高速工况压降与局部节点隐式步长。"],
+    residual_interval: ["残差同步步长 / Residual Interval", "auto 按盲测 MPI_Allreduce 延时自动选取 ≤5% 通信预算的同步步长。"],
   };
 
   function renderProperties(nodeLabel = null) {
@@ -970,7 +1129,12 @@
         : `<input id="prop-${sid}-${p.key}" name="${p.key}" class="prop-input" type="number" step="${p.step || "any"}" data-key="${p.key}" value="${p.value}" />`;
       return `<tr data-prop="${p.key}"><td>${lbl} (${p.unit})</td><td>${ctrl}</td></tr>`;
     }).join("");
-    const extra = st && st.summary ? Object.entries(st.summary).filter(([, v]) => typeof v !== "object").map(([k, v]) => `<tr><td>${k}</td><td class="tabular-nums">${v}</td></tr>`).join("") : "";
+    let extra = st && st.summary ? Object.entries(st.summary).filter(([, v]) => typeof v !== "object").map(([k, v]) => `<tr><td>${k}</td><td class="tabular-nums">${v}</td></tr>`).join("") : "";
+    if (state.selectedNodeId === "phys_cooling" && state.pipeline?.cooling_summary) {
+      extra += Object.entries(state.pipeline.cooling_summary).map(([k, v]) => `<tr><td>[Cool] ${k}</td><td class="tabular-nums">${typeof v === "number" ? Number(v).toPrecision(4) : v}</td></tr>`).join("");
+    } else if (state.selectedNodeId === "sol_hw" && state.pipeline?.blind_hardware) {
+      extra += Object.entries(state.pipeline.blind_hardware).map(([k, v]) => `<tr><td>[Blind] ${k}</td><td class="tabular-nums">${v}</td></tr>`).join("");
+    }
     els.propBody.innerHTML = rows + extra;
     els.propBody.querySelectorAll("tr[data-prop]").forEach((tr) => {
       tr.addEventListener("click", () => {
@@ -1033,6 +1197,11 @@
     renderExplorer();
     renderProperties();
     renderOutput();
+    const bh = state.pipeline?.blind_hardware;
+    if (els.statusKernel && bh) {
+      const bw = bh.gpu_triad_gb_s > 0 ? `${bh.gpu_triad_gb_s} GB/s GPU` : `${bh.cpu_triad_gb_s} GB/s CPU`;
+      els.statusKernel.textContent = `${bh.scheduler_source || "blind_test"}: ${bh.device} · ${bw} · FP64/32=${bh.fp64_to_fp32_ratio ?? "-"} (${bh.extension_precision || "f64"})`;
+    }
     if (state.activeCaseId === "live_pipeline") {
       updateFieldOptions();
       renderWorkspace();

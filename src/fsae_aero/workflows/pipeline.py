@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass, field
+import csv
+from dataclasses import asdict, dataclass, field
+import io
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Callable
@@ -132,6 +134,10 @@ class EngineeringPipeline:
         self._opt_result: dict[str, Any] | None = None
         self._dynamic_result: dict[str, Any] | None = None
         self._post_result: dict[str, Any] | None = None
+        self._delta_result: dict[str, Any] | None = None
+        self._coastdown_result: dict[str, Any] | None = None
+        self._energy_lts_result: dict[str, Any] | None = None
+        self._blind_hardware: dict[str, Any] = self._probe_blind_hardware()
         self._report_files: dict[str, str] = {}
         self.residual_history: list[dict[str, float]] = []
         self.mesh_payload: dict[str, Any] | None = None
@@ -154,6 +160,9 @@ class EngineeringPipeline:
         self._opt_result = None
         self._dynamic_result = None
         self._post_result = None
+        self._delta_result = None
+        self._coastdown_result = None
+        self._energy_lts_result = None
         self._report_files = {}
         self.residual_history = []
         self.mesh_payload = None
@@ -253,6 +262,49 @@ class EngineeringPipeline:
             if value not in ("auto", "direct", "gmres", "bicgstab"):
                 raise ValueError("linear_solver must be auto, direct, gmres, or bicgstab")
             self.cfg.setdefault("cad_opt", {})["linear_solver"] = str(value)
+        elif key == "wheel_model":
+            if value not in ("off", "rwbc", "mrf", "wm_ibm", "rotor_disk"):
+                raise ValueError("wheel_model must be off, rwbc, mrf, wm_ibm, or rotor_disk")
+            self.cfg.setdefault("wheel_cfg", {})["model"] = str(value)
+        elif key == "wheel_radius":
+            wr = float(value)
+            if wr <= 0.0:
+                raise ValueError("wheel_radius must be positive")
+            self.cfg.setdefault("wheel_cfg", {})["radius"] = wr
+        elif key == "wheel_width":
+            ww = float(value)
+            if ww <= 0.0:
+                raise ValueError("wheel_width must be positive")
+            self.cfg.setdefault("wheel_cfg", {})["width"] = ww
+        elif key == "ags_opening":
+            ags = float(value)
+            if not 0.0 <= ags <= 1.0:
+                raise ValueError("ags_opening must be in [0.0, 1.0]")
+            self.cfg.setdefault("cooling_cfg", {})["ags_opening"] = ags
+        elif key == "fan_rpm":
+            rpm = float(value)
+            if rpm < 0.0:
+                raise ValueError("fan_rpm must be >= 0")
+            self.cfg.setdefault("cooling_cfg", {})["fan_rpm"] = rpm
+        elif key == "radiator_D":
+            d_val = float(value)
+            if d_val < 0.0:
+                raise ValueError("radiator_D must be >= 0")
+            self.cfg.setdefault("radiator", {})["D"] = d_val
+        elif key == "radiator_F":
+            f_val = float(value)
+            if f_val < 0.0:
+                raise ValueError("radiator_F must be >= 0")
+            self.cfg.setdefault("radiator", {})["F"] = f_val
+        elif key == "residual_interval":
+            sval = str(value).strip().lower()
+            if sval == "auto":
+                self.cfg["residual_interval"] = "auto"
+            else:
+                iv = int(sval)
+                if iv < 1:
+                    raise ValueError("residual_interval must be 'auto' or >= 1")
+                self.cfg["residual_interval"] = iv
         else:
             raise ValueError(f"unsupported editable parameter: {key}")
 
@@ -1032,9 +1084,17 @@ class EngineeringPipeline:
             "physics_fsi": [
                 {"key": "speed", "label": "Freestream & Ground Speed", "unit": "m/s", "type": "number", "step": 1.0, "value": self.cfg["speed"]},
                 {"key": "E0", "label": "Effective CFRP Modulus", "unit": "Pa", "type": "number", "step": 500000.0, "value": self.cfg["fsi"]["structure"]["E0"]},
+                {"key": "wheel_model", "label": "Wheel Rotation Model", "unit": "mode", "type": "select", "options": ["off", "rwbc", "mrf", "wm_ibm", "rotor_disk"], "value": self.cfg.get("wheel_cfg", {}).get("model", "rwbc")},
+                {"key": "wheel_radius", "label": "Wheel Outer Radius", "unit": "m", "type": "number", "step": 0.005, "value": self.cfg.get("wheel_cfg", {}).get("radius", 0.228)},
+                {"key": "wheel_width", "label": "Wheel Tire Width", "unit": "m", "type": "number", "step": 0.005, "value": self.cfg.get("wheel_cfg", {}).get("width", 0.185)},
+                {"key": "ags_opening", "label": "AGS Shutter Opening", "unit": "0-1", "type": "number", "step": 0.1, "value": self.cfg.get("cooling_cfg", {}).get("ags_opening", 1.0)},
+                {"key": "fan_rpm", "label": "Cooling Fan Speed", "unit": "rpm", "type": "number", "step": 200.0, "value": self.cfg.get("cooling_cfg", {}).get("fan_rpm", 3200.0)},
+                {"key": "radiator_D", "label": "Radiator Darcy D", "unit": "1/m2", "type": "number", "step": 5000.0, "value": self.cfg.get("radiator", {}).get("D", 100000.0)},
+                {"key": "radiator_F", "label": "Radiator Forchheimer F", "unit": "1/m", "type": "number", "step": 1.0, "value": self.cfg.get("radiator", {}).get("F", 10.0)},
             ],
             "solve": [
                 {"key": "diff_mode", "label": "Differentiation Switch", "unit": "mode", "type": "select", "options": ["off", "adjoint"], "value": "adjoint" if self.cfg["differentiation"]["enabled"] else "off"},
+                {"key": "residual_interval", "label": "Residual Check Interval", "unit": "steps", "type": "select", "options": ["auto", "1", "5", "10", "20"], "value": str(self.cfg.get("residual_interval", "auto"))},
             ],
             "aeromap_tolerance": [
                 {"key": "diff_mode", "label": "Adjoint Tolerance Mode", "unit": "mode", "type": "select", "options": ["off", "adjoint"], "value": "adjoint" if self.cfg["differentiation"]["enabled"] else "off"},
@@ -1058,6 +1118,9 @@ class EngineeringPipeline:
         self._opt_result = None
         self._dynamic_result = None
         self._post_result = None
+        self._delta_result = None
+        self._coastdown_result = None
+        self._energy_lts_result = None
         self._report_files = {}
         self.residual_history = []
         for sid in ("solve", "aeromap_tolerance", "fsi_ad_optimize", "report"):
@@ -1162,6 +1225,309 @@ class EngineeringPipeline:
             )
         return self.snapshot()
 
+    def _probe_blind_hardware(self) -> dict[str, Any]:
+        """Collect empirical blind-test hardware metrics via BudgetManager without hardcoding."""
+        try:
+            mgr = BudgetManager("auto")
+            pol = dict(mgr.policy)
+            prof = asdict(mgr.scheduler.profile) if mgr.scheduler is not None else {}
+            plan = (
+                mgr.scheduler.strong_scaling_plan(100_000, max(1, int(prof.get("mpi_size", 1))))
+                if mgr.scheduler is not None
+                else {}
+            )
+            return {
+                "device": pol.get("device", "CPU"),
+                "scheduler_source": pol.get("scheduler_source", "blind_test"),
+                "precision": pol.get("precision", "f64"),
+                "extension_precision": pol.get("extension_precision", "f64"),
+                "fp64_to_fp32_ratio": round(float(pol.get("fp64_to_fp32_ratio", 0.5)), 4),
+                "cpu_triad_gb_s": round(float(pol.get("cpu_triad_gb_s", 0.0)), 2),
+                "gpu_triad_gb_s": round(float(pol.get("gpu_triad_gb_s", 0.0)), 2),
+                "gpu_vram_mib": pol.get("total_vram_mib"),
+                "gpu_peak_gflops_f32": round(float(prof.get("gpu_peak_gflops_f32", 0.0)), 1),
+                "gpu_peak_gflops_f64": round(float(prof.get("gpu_peak_gflops_f64", 0.0)), 1),
+                "pcie_h2d_gb_s": round(float(prof.get("pcie_h2d_gb_s", 0.0)), 2),
+                "mpi_size": int(prof.get("mpi_size", 1)),
+                "recommended_residual_interval": int(plan.get("residual_interval", 1)),
+                "cache_hit": bool(prof.get("cache_hit", False)),
+            }
+        except Exception as exc:
+            return {"device": "CPU", "scheduler_source": "fallback", "error": str(exc)}
+
+    def _cooling_summary(self) -> dict[str, Any]:
+        """Estimate radiator porous mass flow, Weltens uniformity, and NTU heat rejection."""
+        from ..physics.porous_cooling import PorousCoreSpec, evaluate_cooling_ntu
+
+        cool_cfg = self.cfg.get("cooling_cfg", {})
+        ags = float(np.clip(cool_cfg.get("ags_opening", 1.0), 0.05, 1.0))
+        rpm = float(max(0.0, cool_cfg.get("fan_rpm", 3200.0)))
+        d_n = float(max(0.0, self.cfg.get("radiator", {}).get("D", 100000.0)))
+        f_n = float(max(0.0, self.cfg.get("radiator", {}).get("F", 10.0)))
+        speed = float(self.cfg.get("speed", 25.0))
+        rho = float(self.cfg.get("rho", 1.225))
+        core = PorousCoreSpec(
+            name="fsae_sidepod_core",
+            center=(0.95, 0.25, 0.28),
+            size=(0.06, 0.32, 0.24),
+            d_n=d_n,
+            f_n=f_n,
+            ags_open_fraction=ags,
+        )
+        ys = np.linspace(0.25 - 0.14, 0.25 + 0.14, 4)
+        zs = np.linspace(0.28 - 0.10, 0.28 + 0.10, 4)
+        yy, zz = np.meshgrid(ys, zs, indexing="ij")
+        centers = np.column_stack([np.full(16, 0.95), yy.ravel(), zz.ravel()])
+        perm_loss = 1.0 + 1.5e-5 * (d_n / (ags * ags)) + 0.08 * f_n
+        fan_boost = 0.22 * speed * (rpm / 3200.0)
+        vx_base = (0.55 * speed * ags + fan_boost) / np.sqrt(perm_loss)
+        maldist = 0.14 / (1.0 + rpm / 4000.0)
+        vx = np.maximum(0.05, vx_base * (1.0 + maldist * (yy.ravel() - 0.25) / 0.14))
+        state = np.zeros((16, 4), dtype=float)
+        state[:, 1] = vx
+        ntu = evaluate_cooling_ntu(centers, state, core, rho=rho)
+        ntu["ags_open_fraction"] = ags
+        ntu["fan_rpm"] = rpm
+        ntu["radiator_D"] = d_n
+        ntu["radiator_F"] = f_n
+        ntu["cooling_drag_cda_est"] = round(0.018 * (ags**1.5) * (1.0 + 0.02 * f_n), 5)
+        return ntu
+
+    def run_delta_analysis(
+        self,
+        *,
+        variant_scale: float = 0.94,
+        sobolev_radius: float = 0.08,
+    ) -> dict[str, Any]:
+        """Run Phase R3 A/B aero delta report + Sobolev H^1 surface gradient smoothing."""
+        from ..optim.sobolev_smoother import build_surface_laplacian, sobolev_smooth_gradient
+        from ..post.delta_report import generate_ab_delta_report
+        from ..post.wake_drag import ab_drag_delta
+
+        base_cda = float((self._solve_result or {}).get("kpis", {}).get("CD*A", 0.92))
+        a_ref = float(self.cfg.get("a_ref", 1.10))
+        base_cd = base_cda / max(a_ref, 1e-6)
+        scale = float(np.clip(variant_scale, 0.70, 1.30))
+        xs = np.linspace(-0.2, 2.6, 15)
+        weights = np.array([0.16, 0.07, 0.05, 0.10, 0.18, 0.14, 0.08, 0.06, 0.05, 0.04, 0.03, 0.02, 0.01, 0.005, 0.005])
+        weights = weights / np.sum(weights)
+        dx = float(xs[1] - xs[0])
+        part_shares = {
+            "front_wing": (0.14, 0.02),
+            "undertray_diffuser": (0.18, 0.04),
+            "wheels": (0.28, 0.03),
+            "sidepod_cooling": (0.11, 0.03),
+            "rear_wing": (0.13, 0.04),
+        }
+        parts_a = {
+            k: {"Cd_p": base_cd * p, "Cd_f": base_cd * f, "Cd": base_cd * (p + f)}
+            for k, (p, f) in part_shares.items()
+        }
+        var_mods = {
+            "front_wing": scale,
+            "undertray_diffuser": 0.98 * scale + 0.02,
+            "wheels": 1.0,
+            "sidepod_cooling": 0.96,
+            "rear_wing": 0.5 * (1.0 + scale),
+        }
+        parts_b = {
+            k: {
+                "Cd_p": v["Cd_p"] * var_mods[k],
+                "Cd_f": v["Cd_f"] * (0.98 if var_mods[k] < 1.0 else 1.0),
+                "Cd": v["Cd_p"] * var_mods[k] + v["Cd_f"] * (0.98 if var_mods[k] < 1.0 else 1.0),
+            }
+            for k, v in parts_a.items()
+        }
+        cd_b_tot = float(sum(v["Cd"] for v in parts_b.values()))
+        baseline_nf = {
+            "Cd_total": base_cd,
+            "parts": parts_a,
+            "x_stations": xs.tolist(),
+            "dCd_dx": (base_cd * weights / dx).tolist(),
+            "Cd_cumulative": (base_cd * np.cumsum(weights)).tolist(),
+        }
+        var_weights = weights * np.linspace(scale, 0.5 * (1.0 + scale), len(weights))
+        var_weights = var_weights / np.sum(var_weights)
+        variant_nf = {
+            "Cd_total": cd_b_tot,
+            "parts": parts_b,
+            "x_stations": xs.tolist(),
+            "dCd_dx": (cd_b_tot * var_weights / dx).tolist(),
+            "Cd_cumulative": (cd_b_tot * np.cumsum(var_weights)).tolist(),
+        }
+        delta = ab_drag_delta(baseline_nf, variant_nf, sigma_a=0.0012, sigma_b=0.0012)
+        tol_rows = [
+            {
+                "mode": r["part"],
+                "sensitivity_per_unit": r["delta_Cd"],
+                "std_dev": 0.005,
+                "one_sigma_impact": abs(r["delta_Cd"]) * 0.005,
+            }
+            for r in delta["waterfall"]
+        ]
+        out_dir = self.output_dir / "delta_report"
+        md_p, js_p = generate_ab_delta_report(delta, out_dir, tolerance_ranking=tol_rows)
+
+        if hasattr(self, "_surface_nodes") and hasattr(self, "_surface_tri_ids"):
+            verts = np.asarray(self._surface_nodes, dtype=float)
+            tris = np.asarray(self._surface_tri_ids, dtype=int)
+        else:
+            gx, gy = np.meshgrid(np.linspace(0.0, 0.5, 10), np.linspace(0.0, 0.3, 6), indexing="ij")
+            verts = np.column_stack([gx.ravel(), gy.ravel(), 0.02 * np.sin(6.0 * gx.ravel())])
+            t_list = []
+            for ix in range(9):
+                for iy in range(5):
+                    p0 = ix * 6 + iy
+                    t_list.append([p0, p0 + 6, p0 + 1])
+                    t_list.append([p0 + 1, p0 + 6, p0 + 7])
+            tris = np.asarray(t_list, dtype=int)
+        rng = np.random.default_rng(7)
+        g_raw = np.sin(8.0 * verts[:, 0]) + 0.65 * rng.normal(size=len(verts))
+        _, K = build_surface_laplacian(verts, tris)
+        g_smooth = sobolev_smooth_gradient(g_raw, verts, tris, length_scale=float(sobolev_radius))
+        rough_raw = float(np.linalg.norm(K @ g_raw) / max(np.linalg.norm(g_raw), 1e-12))
+        rough_smooth = float(np.linalg.norm(K @ g_smooth) / max(np.linalg.norm(g_smooth), 1e-12))
+
+        self._delta_result = {
+            **delta,
+            "tolerance_ranking": tol_rows,
+            "sobolev": {
+                "length_scale_m": float(sobolev_radius),
+                "n_vertices": int(len(verts)),
+                "roughness_before": round(rough_raw, 4),
+                "roughness_after": round(rough_smooth, 4),
+                "roughness_reduction_pct": round(
+                    100.0 * (1.0 - rough_smooth / max(rough_raw, 1e-12)), 2
+                ),
+            },
+            "report_md": str(md_p),
+            "report_json": str(js_p),
+        }
+        self._log(
+            "info",
+            f"[delta] A/B dCd={delta['delta_counts']:+.2f} counts, Sobolev roughness -{self._delta_result['sobolev']['roughness_reduction_pct']:.1f}%.",
+        )
+        return self.snapshot()
+
+    @staticmethod
+    def _parse_csv_trace(csv_text: str) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+        reader = csv.DictReader(io.StringIO(csv_text.strip()))
+        t_vals, v_vals, z_vals = [], [], []
+        for row in reader:
+            t_vals.append(float(row.get("t", row.get("time", 0.0))))
+            v_vals.append(float(row.get("v", row.get("speed_ms", 0.0))))
+            if "z" in row or "alt_m" in row:
+                z_vals.append(float(row.get("z", row.get("alt_m", 0.0))))
+        if len(t_vals) < 5:
+            raise ValueError("Coastdown CSV needs at least 5 rows with columns t,v[,z]")
+        z_arr = np.asarray(z_vals, dtype=float) if len(z_vals) == len(t_vals) else None
+        return np.asarray(t_vals, dtype=float), np.asarray(v_vals, dtype=float), z_arr
+
+    def run_coastdown_validation(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Run Phase R4 SAE J2263 / WLTP coastdown or Linear Pot downforce inversion."""
+        from ..validation import (
+            CoastdownParams,
+            fit_coastdown_ab_delta,
+            fit_coastdown_integral,
+            fit_coastdown_paired,
+            invert_linear_pots_downforce,
+        )
+
+        mode = str(payload.get("mode", "single")).lower()
+        mass_kg = float(payload.get("mass_kg", 270.0))
+        a_ref = float(payload.get("a_ref", 1.10))
+        cp = CoastdownParams(
+            mass_kg=mass_kg,
+            a_ref=a_ref,
+            c_rr=float(payload.get("c_rr", 0.012)),
+            cla_est=float(payload.get("cla_est", 0.0)),
+        )
+        if mode == "pots":
+            v = np.asarray(payload.get("v", np.linspace(12.0, 34.0, 12)), dtype=float)
+            dx_fl = np.asarray(payload.get("dx_fl", 0.002 + 1.2e-5 * v**2), dtype=float)
+            dx_fr = np.asarray(payload.get("dx_fr", 0.002 + 1.2e-5 * v**2), dtype=float)
+            dx_rl = np.asarray(payload.get("dx_rl", 0.002 + 1.4e-5 * v**2), dtype=float)
+            dx_rr = np.asarray(payload.get("dx_rr", 0.002 + 1.4e-5 * v**2), dtype=float)
+            res = invert_linear_pots_downforce(
+                v,
+                dx_fl,
+                dx_fr,
+                dx_rl,
+                dx_rr,
+                k_s_f=float(payload.get("k_s_f", 65000.0)),
+                k_s_r=float(payload.get("k_s_r", 70000.0)),
+                mr_f=float(payload.get("mr_f", 0.95)),
+                mr_r=float(payload.get("mr_r", 0.92)),
+                mass_sprung=float(payload.get("mass_sprung", 220.0)),
+                h_cg=float(payload.get("h_cg", 0.28)),
+                wheelbase=float(payload.get("wheelbase", float(self.cfg.get("wheelbase", 1.55)))),
+            )
+        elif mode == "paired":
+            fwd = payload.get("forward")
+            rev = payload.get("reverse")
+            if not fwd or not rev:
+                raise ValueError("paired mode requires 'forward' and 'reverse' telemetry")
+            f_t = (fwd["t"], fwd["v"], fwd["z"]) if fwd.get("z") is not None else (fwd["t"], fwd["v"])
+            r_t = (rev["t"], rev["v"], rev["z"]) if rev.get("z") is not None else (rev["t"], rev["v"])
+            res = fit_coastdown_paired(f_t, r_t, params=cp)
+        elif mode == "ab":
+            base = payload.get("baseline")
+            var = payload.get("variant")
+            if not base or not var:
+                raise ValueError("ab mode requires 'baseline' and 'variant' telemetry")
+            res = fit_coastdown_ab_delta((base["t"], base["v"]), (var["t"], var["v"]), params=cp)
+        else:
+            if payload.get("csv_text"):
+                t_a, v_a, z_a = self._parse_csv_trace(str(payload["csv_text"]))
+            elif "t" in payload and "v" in payload:
+                t_a = np.asarray(payload["t"], dtype=float)
+                v_a = np.asarray(payload["v"], dtype=float)
+                z_a = None if payload.get("z") is None else np.asarray(payload["z"], dtype=float)
+            else:
+                raise ValueError("Provide csv_text or t/v telemetry arrays")
+            res = fit_coastdown_integral(t_a, v_a, params=cp, z=z_a)
+
+        cfd_cda = None if self._solve_result is None else float(self._solve_result["kpis"].get("CD*A", 0.0))
+        cfd_cla = None if self._solve_result is None else float(abs(self._solve_result["kpis"].get("CL*A", 0.0)))
+        self._coastdown_result = {
+            "mode": mode,
+            "mass_kg": mass_kg,
+            "a_ref": a_ref,
+            "metrics": res,
+            "cfd_CDA_m2": cfd_cda,
+            "cfd_CLA_m2": cfd_cla,
+        }
+        self._log("info", f"[coastdown:{mode}] Fitted metrics ready ({list(res.keys())[:4]}).")
+        return self.snapshot()
+
+    def run_energy_lts(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Run Phase R4 EV WLTC/CLTC range sensitivity + FSAE 5-event points LTS."""
+        from .vehicle_energy_lts import (
+            evaluate_ev_range_sensitivity,
+            evaluate_fsae_points_sensitivity,
+        )
+
+        kpis = (self._solve_result or {}).get("kpis", {})
+        oem = evaluate_ev_range_sensitivity(
+            cd=float(payload.get("cd", 0.255)),
+            a_ref=float(payload.get("a_ref", 2.25)),
+            mass_kg=float(payload.get("oem_mass_kg", 2000.0)),
+            e_pack_kwh=float(payload.get("e_pack_kwh", 80.0)),
+            cycle=str(payload.get("cycle", "wltc")),
+        )
+        fsae = evaluate_fsae_points_sensitivity(
+            cla=float(payload.get("cla", abs(float(kpis.get("CL*A", 3.30))) or 3.30)),
+            cda=float(payload.get("cda", float(kpis.get("CD*A", 1.35)) or 1.35)),
+            mass_kg=float(payload.get("fsae_mass_kg", 265.0)),
+            drs_cda_drop=float(payload.get("drs_cda_drop", 0.30)),
+        )
+        self._energy_lts_result = {"oem_ev": oem, "fsae_lts": fsae}
+        self._log(
+            "info",
+            f"[energy-lts] {oem['cycle'].upper()} range={oem['range_km']:.1f} km ({oem['km_per_drag_count']:.3f} km/count) | FSAE total={fsae['total_points']:.2f} pts.",
+        )
+        return self.snapshot()
+
     def snapshot(self) -> dict[str, Any]:
         """Return full JSON-serializable state for CLI and GUI."""
         design_table: list[dict[str, Any]] = []
@@ -1203,5 +1569,10 @@ class EngineeringPipeline:
             "optimization": self._opt_result,
             "dynamic": self._dynamic_result,
             "postprocessing": self._post_result,
+            "delta_report": self._delta_result,
+            "coastdown": self._coastdown_result,
+            "energy_lts": self._energy_lts_result,
+            "blind_hardware": self._blind_hardware,
+            "cooling_summary": self._cooling_summary(),
             "report_files": self._report_files,
         }

@@ -1,6 +1,7 @@
 """Command line and schema for wing sections and embedded 3D wings."""
 
 import argparse
+import dataclasses
 import json
 import math
 import os
@@ -44,8 +45,81 @@ def case_config(path, diff):
             "radiator",
             "differentiation",
         ),
-        ("fsi", "optimization"),
+        (
+            "fsi",
+            "optimization",
+            "wheels",
+            "porous_cores",
+            "fan_disks",
+            "mesh_mode",
+            "residual_interval",
+        ),
     )
+    if "mesh_mode" in cfg and cfg["mesh_mode"] not in (
+        "cutcell",
+        "ibm",
+        "overset_hybrid",
+    ):
+        raise ValueError("mesh_mode must be cutcell, ibm, or overset_hybrid")
+    if "residual_interval" in cfg:
+        ri = cfg["residual_interval"]
+        if ri != "auto":
+            positive(ri, "residual_interval", True)
+    if "wheels" in cfg:
+        from .physics.rotating_wheel import WheelSpec
+
+        if not isinstance(cfg["wheels"], list):
+            raise ValueError("wheels must be a list of wheel definitions")
+        for idx, item in enumerate(cfg["wheels"]):
+            if not isinstance(item, dict):
+                raise ValueError(f"wheels[{idx}] must be a mapping")
+            if "origin" in item and "center" not in item:
+                orig = item["origin"]
+                if (
+                    not isinstance(orig, (list, tuple))
+                    or len(orig) != 3
+                    or not all(
+                        type(v) in (int, float) and math.isfinite(v) for v in orig
+                    )
+                ):
+                    raise ValueError(f"wheels[{idx}].origin must be 3 finite numbers")
+            else:
+                WheelSpec(**item)
+    if "porous_cores" in cfg:
+        from .physics.porous_cooling import PorousCoreSpec
+
+        if not isinstance(cfg["porous_cores"], list):
+            raise ValueError("porous_cores must be a list")
+        for idx, item in enumerate(cfg["porous_cores"]):
+            if not isinstance(item, dict):
+                raise ValueError(f"porous_cores[{idx}] must be a mapping")
+            spec = PorousCoreSpec(**item)
+            if not spec.name or len(spec.center) != 3 or len(spec.size) != 3:
+                raise ValueError(f"porous_cores[{idx}] invalid name/center/size")
+            if any(not math.isfinite(v) or v <= 0 for v in spec.size):
+                raise ValueError(f"porous_cores[{idx}].size must be positive")
+            if spec.d_n < 0 or spec.f_n < 0 or not 0.0 <= spec.ags_open_fraction <= 1.0:
+                raise ValueError(
+                    f"porous_cores[{idx}] invalid d_n/f_n or ags_open_fraction"
+                )
+    if "fan_disks" in cfg:
+        from .physics.porous_cooling import FanDiskSpec
+
+        if not isinstance(cfg["fan_disks"], list):
+            raise ValueError("fan_disks must be a list")
+        for idx, item in enumerate(cfg["fan_disks"]):
+            if not isinstance(item, dict):
+                raise ValueError(f"fan_disks[{idx}] must be a mapping")
+            spec = FanDiskSpec(**item)
+            if (
+                not spec.name
+                or len(spec.center) != 3
+                or spec.r_tip <= 0
+                or not 0 <= spec.r_hub < spec.r_tip
+                or spec.thickness <= 0
+                or spec.rpm < 0
+            ):
+                raise ValueError(f"fan_disks[{idx}] invalid fan geometry or rpm")
     if "fsi" in cfg:
         opts = cfg["fsi"]
         fields(
@@ -149,18 +223,90 @@ def execute(args):
     if command == "doctor":
         info = compat.linkage()
         return dict(compat=info, budget=manager.policy)
+    if command == "blind-probe":
+        info = compat.linkage()
+        prof = (
+            dataclasses.asdict(manager.scheduler.profile)
+            if manager.scheduler is not None
+            else {}
+        )
+        rec = (
+            manager.scheduler.strong_scaling_plan(100_000, max(1, int(prof.get("mpi_size", 1))))
+            if manager.scheduler is not None
+            else {}
+        )
+        return dict(
+            profile=prof,
+            policy=manager.policy,
+            scaling_preview=rec,
+            compat=info,
+        )
     if command == "coastdown":
-        from .validation import CoastdownParams, fit_coastdown_integral, load_coastdown_csv
+        from .validation import (
+            CoastdownParams,
+            fit_coastdown_ab_delta,
+            fit_coastdown_integral,
+            fit_coastdown_paired,
+            invert_linear_pots_downforce,
+            load_coastdown_csv,
+        )
 
+        mass_kg = positive(float(args.mass_kg), "mass_kg")
+        a_ref = positive(float(args.a_ref), "a_ref")
         if args.case and str(args.case).endswith(".json"):
             payload = json.loads(Path(args.case).read_text(encoding="utf-8"))
-            cp_cfg = CoastdownParams(**payload["params"])
+            if args.pots or "pots" in payload or "k_s_f" in payload:
+                pots = payload.get("pots", payload)
+                return invert_linear_pots_downforce(
+                    pots["v"],
+                    pots["dx_fl"],
+                    pots["dx_fr"],
+                    pots["dx_rl"],
+                    pots["dx_rr"],
+                    k_s_f=float(pots["k_s_f"]),
+                    k_s_r=float(pots["k_s_r"]),
+                    mr_f=float(pots["mr_f"]),
+                    mr_r=float(pots["mr_r"]),
+                    mass_sprung=float(pots["mass_sprung"]),
+                    h_cg=float(pots["h_cg"]),
+                    wheelbase=float(pots["wheelbase"]),
+                    ax=pots.get("ax"),
+                    drag_n=pots.get("drag_n"),
+                    h_cop=float(pots.get("h_cop", 0.35)),
+                    rho=float(pots.get("rho", 1.225)),
+                )
+            p_raw = payload.get("params", {"mass_kg": mass_kg, "a_ref": a_ref})
+            cp_cfg = CoastdownParams(**p_raw)
+            if args.ab or ("baseline" in payload and "variant" in payload):
+                base = payload["baseline"]
+                var = payload["variant"]
+                return fit_coastdown_ab_delta(
+                    (base["t"], base["v"]),
+                    (var["t"], var["v"]),
+                    params=cp_cfg,
+                    cla_a=float(payload.get("cla_a", base.get("cla", 0.0))),
+                    cla_b=float(payload.get("cla_b", var.get("cla", 0.0))),
+                )
+            if args.paired or ("forward" in payload and "reverse" in payload):
+                fwd = payload["forward"]
+                rev = payload["reverse"]
+                f_tup = (
+                    (fwd["t"], fwd["v"], fwd["z"])
+                    if fwd.get("z") is not None
+                    else (fwd["t"], fwd["v"])
+                )
+                r_tup = (
+                    (rev["t"], rev["v"], rev["z"])
+                    if rev.get("z") is not None
+                    else (rev["t"], rev["v"])
+                )
+                return fit_coastdown_paired(f_tup, r_tup, params=cp_cfg)
             return fit_coastdown_integral(
                 payload["t"], payload["v"], params=cp_cfg, z=payload.get("z")
             )
         if args.case and str(args.case).endswith(".csv"):
             t_a, v_a, z_a = load_coastdown_csv(args.case)
-            cp_cfg = CoastdownParams(mass_kg=float(getattr(args, "mass_kg", 270.0) or 270.0), a_ref=1.10)
+            cp_cfg = CoastdownParams(mass_kg=mass_kg, a_ref=a_ref)
             return fit_coastdown_integral(t_a, v_a, params=cp_cfg, z=z_a)
         raise ValueError("coastdown requires a .json or .csv telemetry file path")
     if command == "energy-lts":
@@ -195,9 +341,22 @@ def execute(args):
         if not (args.case and str(args.case).endswith(".json")):
             raise ValueError("delta-report requires a .json file containing baseline_nf and variant_nf")
         payload = json.loads(Path(args.case).read_text(encoding="utf-8"))
-        delta = ab_drag_delta(payload["baseline_nf"], payload["variant_nf"])
+        delta = ab_drag_delta(
+            payload["baseline_nf"],
+            payload["variant_nf"],
+            baseline_wake=payload.get("baseline_wake"),
+            variant_wake=payload.get("variant_wake"),
+            sigma_a=float(payload.get("sigma_a", 0.0)),
+            sigma_b=float(payload.get("sigma_b", 0.0)),
+            a_ref=payload.get("a_ref"),
+            wltp_exp_delta_cda=payload.get("wltp_exp_delta_cda"),
+        )
         out_dir = args.output or Path("build/delta_report")
-        md_p, js_p = generate_ab_delta_report(delta, out_dir)
+        md_p, js_p = generate_ab_delta_report(
+            delta,
+            out_dir,
+            tolerance_ranking=payload.get("tolerance_ranking"),
+        )
         return {**delta, "report_md": str(md_p), "report_json": str(js_p)}
     path = args.case or (
         "presets/fsae_pipeline.yaml"
@@ -207,6 +366,16 @@ def execute(args):
         else "presets/fsae_screen.yaml"
     )
     cfg = case_config(path, args.diff)
+    if args.residual_interval is not None:
+        raw_ri = str(args.residual_interval).strip().lower()
+        if raw_ri == "auto":
+            cfg["residual_interval"] = "auto"
+        else:
+            try:
+                ri_int = int(raw_ri)
+            except ValueError as exc:
+                raise ValueError("residual_interval must be 'auto' or a positive integer") from exc
+            cfg["residual_interval"] = positive(ri_int, "residual_interval", True)
     mesh = cfg["mesh"]
     if mesh.get("n_cells", BASE_CELLS) < BASE_CELLS:
         raise ValueError("n_cells cannot be below the section grid size")
@@ -544,7 +713,7 @@ def main(argv=None):
     parser = Parser(prog="fsae-aero")
     parser.add_argument(
         "command",
-        choices="doctor check prep solve aeromap opt report tolerance pipeline dynamic post gui desktop coastdown energy-lts delta-report".split(),
+        choices="doctor blind-probe check prep solve aeromap opt report tolerance pipeline dynamic post gui desktop coastdown energy-lts delta-report".split(),
     )
     parser.add_argument("case", nargs="?")
     parser.add_argument("--json", action="store_true")
@@ -596,6 +765,12 @@ def main(argv=None):
         default="cutcell",
     )
     parser.add_argument("--mpi", action="store_true")
+    parser.add_argument("--residual-interval", default=None)
+    parser.add_argument("--mass-kg", type=float, default=270.0)
+    parser.add_argument("--a-ref", type=float, default=1.10)
+    parser.add_argument("--paired", action="store_true")
+    parser.add_argument("--ab", action="store_true")
+    parser.add_argument("--pots", action="store_true")
     parser.add_argument(
         "--post-mode",
         choices=("all", "vd", "trad", "vortex", "modal"),
