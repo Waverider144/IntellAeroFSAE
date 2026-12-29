@@ -1,0 +1,269 @@
+{
+  "host": {
+    "machine": "x86_64",
+    "processor": "",
+    "python": "3.13.11",
+    "omp_num_threads": 1
+  },
+  "rank_counts": [
+    1,
+    2,
+    4,
+    8
+  ],
+  "steps_measured": 20,
+  "strong_ibm": [
+    {
+      "mode": "strong_ibm",
+      "ranks": 1,
+      "n_steps": 20,
+      "n_cells": 34455,
+      "cells_per_rank_avg": 34455.0,
+      "owned_min": 34455,
+      "owned_max": 34455,
+      "ghost_total": 0,
+      "load_imbalance": 1.0,
+      "wall_s": 0.9478233480003837,
+      "step_ms": 47.391167400019185,
+      "cells_per_s": 727034.2110202175,
+      "forces": [
+        473.0716787075689,
+        -0.04152583363402369,
+        -73.78307305145597
+      ],
+      "speedup": 1.0,
+      "efficiency": 1.0
+    },
+    {
+      "mode": "strong_ibm",
+      "ranks": 2,
+      "n_steps": 20,
+      "n_cells": 34455,
+      "cells_per_rank_avg": 17227.5,
+      "owned_min": 16945,
+      "owned_max": 17510,
+      "ghost_total": 2414,
+      "load_imbalance": 1.0000721101843617,
+      "wall_s": 0.5870603700022912,
+      "step_ms": 29.35301850011456,
+      "cells_per_s": 1173814.5431232406,
+      "forces": [
+        473.07167870756865,
+        -0.0415258336340214,
+        -73.78307305145604
+      ],
+      "speedup": 1.6145,
+      "efficiency": 0.8073
+    },
+    {
+      "mode": "strong_ibm",
+      "ranks": 4,
+      "n_steps": 20,
+      "n_cells": 34455,
+      "cells_per_rank_avg": 8613.75,
+      "owned_min": 8025,
+      "owned_max": 9485,
+      "ghost_total": 6833,
+      "load_imbalance": 1.0001201836406028,
+      "wall_s": 0.41511014299976523,
+      "step_ms": 20.75550714998826,
+      "cells_per_s": 1660041.3447386895,
+      "forces": [
+        473.0716787075691,
+        -0.04152583363402246,
+        -73.78307305145631
+      ],
+      "speedup": 2.2833,
+      "efficiency": 0.5708
+    },
+    {
+      "mode": "strong_ibm",
+      "ranks": 8,
+      "n_steps": 20,
+      "n_cells": 34455,
+      "cells_per_rank_avg": 4306.875,
+      "owned_min": 3895,
+      "owned_max": 5115,
+      "ghost_total": 10949,
+      "load_imbalance": 1.0003124774655674,
+      "wall_s": 0.4079343670018716,
+      "step_ms": 20.39671835009358,
+      "cells_per_s": 1689242.3285259476,
+      "forces": [
+        473.07167870756916,
+        -0.04152583363401963,
+        -73.78307305145634
+      ],
+      "speedup": 2.3235,
+      "efficiency": 0.2904
+    }
+  ],
+  "strong_cutcell": [
+    {
+      "mode": "strong_cutcell",
+      "ranks": 1,
+      "n_steps": 20,
+      "n_cells": 36548,
+      "cells_per_rank_avg": 36548.0,
+      "owned_min": 36548,
+      "owned_max": 36548,
+      "ghost_total": 0,
+      "load_imbalance": 1.0,
+      "wall_s": 0.4599306349991821,
+      "step_ms": 22.996531749959104,
+      "cells_per_s": 1589283.1317950801,
+      "forces": [
+        90.39112737200936,
+        5.894086663411498e-05,
+        -149.5445979365069
+      ],
+      "speedup": 1.0,
+      "efficiency": 1.0
+    },
+    {
+      "mode": "strong_cutcell",
+      "ranks": 2,
+      "n_steps": 20,
+      "n_cells": 36548,
+      "cells_per_rank_avg": 18274.0,
+      "owned_min": 18099,
+      "owned_max": 18449,
+      "ghost_total": 2199,
+      "load_imbalance": 1.0000438692695766,
+      "wall_s": 0.2914607810016605,
+      "step_ms": 14.573039050083025,
+      "cells_per_s": 2507918.895598635,
+      "forces": [
+        90.39112737200956,
+        5.894086662028286e-05,
+        -149.54459793650733
+      ],
+      "speedup": 1.578,
+      "efficiency": 0.789
+    },
+    {
+      "mode": "strong_cutcell",
+      "ranks": 4,
+      "n_steps": 20,
+      "n_cells": 36548,
+      "cells_per_rank_avg": 9137.0,
+      "owned_min": 7858,
+      "owned_max": 10591,
+      "ghost_total": 6619,
+      "load_imbalance": 1.0000438692695766,
+      "wall_s": 0.4190860550006619,
+      "step_ms": 20.954302750033094,
+      "cells_per_s": 1744176.384009832,
+      "forces": [
+        90.39112737200968,
+        5.894086664381959e-05,
+        -149.54459793650753
+      ],
+      "speedup": 1.0975,
+      "efficiency": 0.2744
+    },
+    {
+      "mode": "strong_cutcell",
+      "ranks": 8,
+      "n_steps": 20,
+      "n_cells": 36548,
+      "cells_per_rank_avg": 4568.5,
+      "owned_min": 3816,
+      "owned_max": 5700,
+      "ghost_total": 10335,
+      "load_imbalance": 1.0002193463478832,
+      "wall_s": 0.3307819390029181,
+      "step_ms": 16.539096950145904,
+      "cells_per_s": 2209794.1689420706,
+      "forces": [
+        90.39112737200973,
+        5.89408666393787e-05,
+        -149.54459793650733
+      ],
+      "speedup": 1.3904,
+      "efficiency": 0.1738
+    }
+  ],
+  "weak_ibm": [
+    {
+      "mode": "weak_ibm",
+      "ranks": 1,
+      "n_steps": 20,
+      "n_cells": 8905,
+      "cells_per_rank_avg": 8905.0,
+      "owned_min": 8905,
+      "owned_max": 8905,
+      "ghost_total": 0,
+      "load_imbalance": 1.0,
+      "wall_s": 0.18266360200141207,
+      "step_ms": 9.133180100070604,
+      "cells_per_s": 975016.3582048666,
+      "forces": [
+        313.47722133694487,
+        0.0021623973051296606,
+        1.8332276218527424
+      ],
+      "weak_efficiency": 1.0
+    },
+    {
+      "mode": "weak_ibm",
+      "ranks": 2,
+      "n_steps": 20,
+      "n_cells": 17088,
+      "cells_per_rank_avg": 8544.0,
+      "owned_min": 8543,
+      "owned_max": 8545,
+      "ghost_total": 542,
+      "load_imbalance": 1.000104297037964,
+      "wall_s": 0.21023584399881656,
+      "step_ms": 10.511792199940828,
+      "cells_per_s": 1625602.9109951574,
+      "forces": [
+        626.9544426738905,
+        4.870452999239383e-15,
+        3.6664552437054834
+      ],
+      "weak_efficiency": 0.8689
+    },
+    {
+      "mode": "weak_ibm",
+      "ranks": 4,
+      "n_steps": 20,
+      "n_cells": 31354,
+      "cells_per_rank_avg": 7838.5,
+      "owned_min": 7815,
+      "owned_max": 7863,
+      "ghost_total": 3763,
+      "load_imbalance": 1.0000561829316255,
+      "wall_s": 0.3133190240005206,
+      "step_ms": 15.66595120002603,
+      "cells_per_s": 2001410.5495201533,
+      "forces": [
+        1257.24167277908,
+        3.774758283725532e-15,
+        7.321165111894905
+      ],
+      "weak_efficiency": 0.583
+    },
+    {
+      "mode": "weak_ibm",
+      "ranks": 8,
+      "n_steps": 20,
+      "n_cells": 63274,
+      "cells_per_rank_avg": 7909.25,
+      "owned_min": 7692,
+      "owned_max": 8176,
+      "ghost_total": 14115,
+      "load_imbalance": 1.0001674761346508,
+      "wall_s": 0.5535207310022088,
+      "step_ms": 27.67603655011044,
+      "cells_per_s": 2286237.766937315,
+      "forces": [
+        2546.0678975657543,
+        3.7969627442180354e-14,
+        7.3167454455058385
+      ],
+      "weak_efficiency": 0.33
+    }
+  ]
+}

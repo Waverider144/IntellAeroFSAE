@@ -8,6 +8,7 @@ from .distributed_overset import (
 )
 from .distributed_solver import DistributedCutCellACSolver, DistributedIBMACSolver
 from .domain_mesh import DistributedSubdomain, decompose_cutcell_mesh, decompose_ibm_mesh
+from .io_pvtu import write_distributed_pvtu
 from .krylov import (
     DistributedIBMAdjoint,
     DistributedIBMLinearization,
@@ -35,4 +36,5 @@ __all__ = [
     "DistributedIBMLinearization",
     "distributed_ibm_steady_solve",
     "DistributedIBMAdjoint",
+    "write_distributed_pvtu",
 ]

@@ -350,11 +350,20 @@ def execute(args):
             )
         )
         return result
-    if command == "solve" and args.mesh_mode != "cutcell":
-        from .geometry import ingest
+    if command == "solve" and getattr(args, "mpi", False):
+        from .geometry import cutcell_builder, ingest
+        from .geometry.sdf_field import SignedDistanceField
+        from .parallel import (
+            DistributedCutCellACSolver,
+            DistributedIBMACSolver,
+            get_mpi_comm,
+            write_distributed_pvtu,
+        )
+        from .physics.ibm_ac_solver import build_background_octree
         from .workflows import optimization
-        from .workflows.hybrid_solver import run_hybrid_cfd
+        from .workflows.hybrid_solver import _domain_from_surface
 
+        comm = get_mpi_comm()
         if args.cad is not None:
             surf = ingest.load(
                 args.cad,
@@ -373,16 +382,48 @@ def execute(args):
                 ride_height=float(cfg.get("fsi", {}).get("clearance", 0.027)),
                 orient=False,
             )
-        result.update(
-            run_hybrid_cfd(
-                surf,
-                cfg,
-                plan,
-                mesh_mode=args.mesh_mode,
-                backend=args.backend,
-                output_dir=args.output,
+        length, origin = _domain_from_surface(surf)
+        level = max(4, min(6, int(cfg.get("fsi", {}).get("level", 4))))
+        if args.mesh_mode == "ibm":
+            sdf = SignedDistanceField(surf)
+            mesh = build_background_octree(
+                surf, level=level, base_level=2, length=length, origin=origin, sdf=sdf
             )
-        )
+            solver = DistributedIBMACSolver(mesh, sdf, cfg, plan, comm, backend=args.backend)
+        elif args.mesh_mode == "cutcell":
+            mesh = cutcell_builder.build(
+                surf, level=level, base_level=2, length=length, origin=origin, enforce_2to1=True
+            )
+            solver = DistributedCutCellACSolver(mesh, cfg, plan, comm, backend=args.backend)
+        else:
+            raise NotImplementedError("MPI --mpi solve supports --mesh-mode ibm or cutcell")
+
+        sol_res = solver.forward(max_wall_sec=args.max_wall_sec)
+        n_own = solver.sub.n_owned
+        owned_g = solver.sub.local_global_ids[:n_own]
+        out_info = {
+            "mpi_size": int(comm.Get_size()),
+            "mesh_mode": args.mesh_mode,
+            "forces": [float(v) for v in sol_res["forces"]],
+            "residual": float(sol_res["residual"]),
+            "converged": bool(sol_res["converged"]),
+            "steps": int(sol_res["steps"]),
+            "load_imbalance": float(sol_res["load_imbalance"]),
+        }
+        if args.output is not None:
+            pvtu_path = write_distributed_pvtu(
+                args.output,
+                f"solution_{args.mesh_mode}",
+                solver.mesh.centers[owned_g],
+                solver.mesh.dx[owned_g],
+                {
+                    "pressure": solver.state[:n_own, 0] * solver.rho,
+                    "velocity": solver.state[:n_own, 1:4],
+                },
+                comm=comm,
+            )
+            out_info["pvtu_path"] = str(pvtu_path)
+        result.update(out_info)
         return result
     if command == "solve" and args.mesh_mode != "cutcell":
         from .geometry import ingest
@@ -504,6 +545,7 @@ def main(argv=None):
         choices=("cutcell", "ibm", "overset_hybrid"),
         default="cutcell",
     )
+    parser.add_argument("--mpi", action="store_true")
     parser.add_argument(
         "--post-mode",
         choices=("all", "vd", "trad", "vortex", "modal"),
@@ -590,7 +632,14 @@ def main(argv=None):
         warnings=[],
         errors=errors,
     )
-    print(json.dumps(report, indent=None if "--json" in argv else 2, allow_nan=False))
+    args_obj = locals().get("args")
+    if not getattr(args_obj, "mpi", False) or (
+        __import__("fsae_aero.parallel.comm", fromlist=["get_mpi_comm"])
+        .get_mpi_comm()
+        .Get_rank()
+        == 0
+    ):
+        print(json.dumps(report, indent=None if "--json" in argv else 2, allow_nan=False))
     return status
 
 
