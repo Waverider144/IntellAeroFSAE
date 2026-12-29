@@ -53,9 +53,14 @@ def case_config(path, diff):
             "porous_cores",
             "fan_disks",
             "mesh_mode",
+            "turb_model",
             "residual_interval",
         ),
     )
+    if "turb_model" in cfg:
+        from .physics.turbulence import normalize_turb_model
+
+        cfg["turb_model"] = normalize_turb_model(cfg["turb_model"])
     if "mesh_mode" in cfg and cfg["mesh_mode"] not in (
         "cutcell",
         "ibm",
@@ -367,6 +372,8 @@ def execute(args):
         else "presets/fsae_screen.yaml"
     )
     cfg = case_config(path, args.diff)
+    if getattr(args, "turb_model", None) is not None:
+        cfg["turb_model"] = args.turb_model
     if args.residual_interval is not None:
         raw_ri = str(args.residual_interval).strip().lower()
         if raw_ri == "auto":
@@ -764,6 +771,22 @@ def main(argv=None):
         "--mesh-mode",
         choices=("cutcell", "ibm", "overset_hybrid"),
         default="cutcell",
+    )
+    parser.add_argument(
+        "--turb-model",
+        choices=(
+            "mixing_length",
+            "none",
+            "wale",
+            "sa",
+            "sst",
+            "sst_2003",
+            "sst_1994",
+            "sst_wf",
+            "sst_ddes",
+            "sst_iddes",
+        ),
+        default=None,
     )
     parser.add_argument("--mpi", action="store_true")
     parser.add_argument("--residual-interval", default=None)

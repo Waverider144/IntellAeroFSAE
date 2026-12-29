@@ -132,7 +132,7 @@ def _ibm_to_zone(mesh: IBMMesh, *, mixing_length: float = 0.01) -> OversetZone:
         boundary=mesh.boundary,
         wall_faces=None,
         outer_boundary_cells=None,
-        wall_distance=np.full(len(mesh.dx), 1e9, dtype=float),
+        wall_distance=np.maximum(abs_d, 1e-6),
         priority=0,
         origin=mesh.origin,
     )
@@ -145,6 +145,7 @@ def solve_multi_zone_overset_bl(
     *,
     bg_level: int = 5,
     steps: int = 70,
+    turb_model: str | None = None,
     backend: str = "native_cpu",
 ) -> dict[str, Any]:
     """Generate per-element Strand Hex-BL meshes and solve coupled multi-zone Chimera Overset."""
@@ -181,6 +182,7 @@ def solve_multi_zone_overset_bl(
         farfield=True,
         cfl=float(cfg.get("cfl", 0.45)),
         tolerance=float(cfg.get("tolerance", 1e-6)),
+        turb_model=turb_model if turb_model is not None else cfg.get("turb_model", "mixing_length"),
     )
     solver = OversetCoupledACSolver(
         [bg_zone, *fg_zones],
@@ -243,6 +245,7 @@ def solve_multi_zone_overset_bl(
         "cp_profiles": cp_profiles,
         "bl_meshes": bl_meshes,
         "solver": solver,
+        "turbulence": res.get("turbulence"),
     }
 
 

@@ -266,6 +266,10 @@ class EngineeringPipeline:
             if value not in ("off", "rwbc", "mrf", "wm_ibm", "rotor_disk"):
                 raise ValueError("wheel_model must be off, rwbc, mrf, wm_ibm, or rotor_disk")
             self.cfg.setdefault("wheel_cfg", {})["model"] = str(value)
+        elif key == "turb_model":
+            from ..physics.turbulence import normalize_turb_model
+
+            self.cfg["turb_model"] = normalize_turb_model(str(value))
         elif key == "wheel_radius":
             wr = float(value)
             if wr <= 0.0:
@@ -1088,6 +1092,7 @@ class EngineeringPipeline:
             ],
             "physics_fsi": [
                 {"key": "speed", "label": "Freestream & Ground Speed", "unit": "m/s", "type": "number", "step": 1.0, "value": self.cfg["speed"]},
+                {"key": "turb_model", "label": "Turbulence Model", "unit": "model", "type": "select", "options": ["mixing_length", "none", "wale", "sa", "sst", "sst_2003", "sst_1994", "sst_wf", "sst_ddes", "sst_iddes"], "value": self.cfg.get("turb_model", "mixing_length")},
                 {"key": "E0", "label": "Effective CFRP Modulus", "unit": "Pa", "type": "number", "step": 500000.0, "value": self.cfg["fsi"]["structure"]["E0"]},
                 {"key": "wheel_model", "label": "Wheel Rotation Model", "unit": "mode", "type": "select", "options": ["off", "rwbc", "mrf", "wm_ibm", "rotor_disk"], "value": self.cfg.get("wheel_cfg", {}).get("model", "rwbc")},
                 {"key": "wheel_radius", "label": "Wheel Outer Radius", "unit": "m", "type": "number", "step": 0.005, "value": self.cfg.get("wheel_cfg", {}).get("radius", 0.228)},

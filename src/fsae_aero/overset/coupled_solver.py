@@ -12,6 +12,7 @@ from ..budget import BudgetExceededError
 from ..geometry.sdf_field import SignedDistanceField
 from ..physics import kernels
 from ..physics.steady_ac import mv, outer, wall_partials
+from ..physics.turbulence import FVTurbulenceZone, normalize_turb_model
 from .assembly import ACTIVE, HOLE, RECEPTOR, OversetAssembly, OversetZone, assemble_overset
 from .interpolation import OversetWeights, apply_fringe_flux_correction, build_interpolation_operator
 
@@ -139,10 +140,39 @@ class OversetCoupledACSolver:
             self.sigmas.append(sig)
 
         self.states: list[np.ndarray] = []
-        for z in zones:
+        self.turb_model = normalize_turb_model(cfg.get("turb_model", "mixing_length"))
+        self.zone_metrics: list[np.ndarray] = []
+        self.turb_zones: list[FVTurbulenceZone] = []
+        for zi, z in enumerate(zones):
             st = np.zeros((z.n_cells, 4), dtype=float)
             st[:, 1] = self.speed
             self.states.append(st)
+            zm = np.array(z.metrics, dtype=float, copy=True)
+            if self.turb_model == "mixing_length":
+                self.zone_metrics.append(zm)
+            else:
+                zm[:, 2] = 0.0
+                self.zone_metrics.append(zm)
+                wd = (
+                    np.asarray(z.wall_distance, dtype=float)
+                    if z.wall_distance is not None
+                    else np.full(z.n_cells, 1.0, dtype=float)
+                )
+                self.turb_zones.append(
+                    FVTurbulenceZone(
+                        self.turb_model,
+                        n_cells=z.n_cells,
+                        faces_packed=self.faces_packed[zi],
+                        face_area=z.faces[3],
+                        face_dist=zm[:, 1],
+                        volumes=z.volumes,
+                        dx=z.dx,
+                        wall_distance=wd,
+                        rho=self.rho,
+                        mu=self.mu,
+                        speed=self.speed,
+                    )
+                )
 
     def reassemble(self) -> None:
         """Re-run IHC and interpolation operator after rigid/deforming zone motion."""
@@ -188,13 +218,15 @@ class OversetCoupledACSolver:
         vel = state[:, 1:]
         rhs = kernels._ac_faces(
             self.faces_packed[zi],
-            z.metrics,
+            self.zone_metrics[zi],
             state,
             self.c,
             self.mu / self.rho,
             self.dissipation,
             self.cfg.get("fourth", False),
         )
+        if self.turb_zones:
+            rhs[:, 1:] += self.turb_zones[zi].momentum_diffusion_rhs(vel)
         farfield = bool(self.cfg.get("farfield", True))
         for f, (ids, area) in enumerate(z.boundary):
             if not len(ids):
@@ -328,13 +360,28 @@ class OversetCoupledACSolver:
             states = self.exchange_receptors(
                 [(s + 2.0 * (b + d)) / 3.0 for s, b, d in zip(states, s2, d2)]
             )
+            if self.turb_zones:
+                for zi, z in enumerate(self.zones):
+                    self.turb_zones[zi].step(
+                        states[zi],
+                        self.scales[zi],
+                        active_mask=(self.assembly.iblank[zi] == ACTIVE),
+                        wall_faces=z.wall_faces,
+                    )
+                if self.turb_zones[0].n_vars > 0 and len(self.interp.receptor_global):
+                    q_flat = np.vstack([tz.q for tz in self.turb_zones])
+                    ex_q = self.interp.W[self.interp.receptor_global] @ q_flat
+                    for idx, (rzi, rc) in enumerate(
+                        zip(self.interp.receptor_zone, self.interp.receptor_cell)
+                    ):
+                        self.turb_zones[int(rzi)].q[int(rc)] = ex_q[idx]
             if max_wall_sec is not None and perf_counter() - start > max_wall_sec:
                 raise BudgetExceededError("Overset solve exceeded time budget")
 
         self.states = states
         force = self.forces(states)
         q = 0.5 * self.rho * (self.speed**2)
-        return dict(
+        out = dict(
             steps=step,
             residual=float(residual),
             converged=bool(residual < tol),
@@ -344,6 +391,9 @@ class OversetCoupledACSolver:
             orphan_count=self.assembly.orphan_count,
             zone_stats=self.assembly.zone_stats,
         )
+        if self.turb_zones:
+            out["turbulence"] = [tz.summary() for tz in self.turb_zones]
+        return out
 
     def steady_residual(self, states: list[np.ndarray]) -> np.ndarray:
         """Coupled global steady residual vector (ACTIVE balance, RECEPTOR q_r - W q_d, HOLE q_h)."""

@@ -9,6 +9,7 @@ import numpy as np
 from .. import compat
 from ..budget import BudgetExceededError
 from . import aero_kpis, kernels
+from .turbulence import FVTurbulenceZone, normalize_turb_model
 
 
 @dataclass(frozen=True)
@@ -280,8 +281,26 @@ class CutCellACSolver:
         distance = cKDTree(m.facet_center).query(m.x_c)[0]
         if abs(m.origin[2]) < 1e-12:
             distance = np.minimum(distance, m.x_c[:, 2])
-        lm = np.minimum(0.41 * distance, cfg.get("mixing_length", 0.01))
-        self.metrics = np.column_stack([area, d, 0.5 * (lm[i] + lm[j])])
+        self.turb_model = normalize_turb_model(cfg.get("turb_model", "mixing_length"))
+        if self.turb_model == "mixing_length":
+            lm = np.minimum(0.41 * distance, cfg.get("mixing_length", 0.01))
+            self.metrics = np.column_stack([area, d, 0.5 * (lm[i] + lm[j])])
+            self.turb: FVTurbulenceZone | None = None
+        else:
+            self.metrics = np.column_stack([area, d, np.zeros_like(area)])
+            self.turb = FVTurbulenceZone(
+                self.turb_model,
+                n_cells=len(m.dx),
+                faces_packed=self.faces,
+                face_area=area,
+                face_dist=d,
+                volumes=m.volume,
+                dx=m.dx,
+                wall_distance=distance,
+                rho=self.rho,
+                mu=self.mu,
+                speed=self.speed,
+            )
         self.dissipation = cfg.get("dissipation", 1.0)
         self.boundary = []
         end = (m.centers + 0.5 * m.dx[:, None]).max(0)
@@ -422,6 +441,8 @@ class CutCellACSolver:
             else:
                 rhs[ids, axis + 1] -= sign * area * state[ids, 0]
         rhs += self.wall_source(state) if wall is None else wall
+        if self.turb is not None:
+            rhs[:, 1:] += self.turb.momentum_diffusion_rhs(vel)
         w = self.wall_ids
         rhs[w, 1:] -= (state[w, 0] * m.A_wall[w])[:, None] * m.n_wall[w]
         for kind, ids, box in self.boxes:
@@ -510,6 +531,13 @@ class CutCellACSolver:
                 change = factor * (state - mean)
                 state -= chi * change
                 mean += rate * change
+            if self.turb is not None:
+                self.turb.step(
+                    state,
+                    self.scale,
+                    active_mask=(self.mesh.alpha > 0),
+                    wall_faces={"cell": self.mesh.facet_cell, "distance": self.mesh.facet_distance},
+                )
             if max_wall_sec is not None and time.monotonic() - start > max_wall_sec:
                 raise BudgetExceededError("cut-cell solve exceeded time budget")
         self.state = state
@@ -519,7 +547,7 @@ class CutCellACSolver:
         cd = force[0] / (
             0.5 * self.rho * self.speed**2 * self.cfg.get("reference_area", 1.0)
         )
-        return dict(
+        out = dict(
             steps=step,
             residual=float(residual),
             converged=bool(residual < tol),
@@ -527,3 +555,6 @@ class CutCellACSolver:
             CD=float(cd),
             dt=self.dt,
         )
+        if self.turb is not None:
+            out["turbulence"] = self.turb.summary()
+        return out

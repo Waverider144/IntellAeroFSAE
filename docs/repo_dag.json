@@ -2,10 +2,10 @@
   "schema_version": "intellaero-fsae.repo-dag/1",
   "meta": {
     "project": "IntellAero-FSAE",
-    "python_module_count": 87,
-    "internal_edge_count": 265,
+    "python_module_count": 88,
+    "internal_edge_count": 270,
     "cycle_count": 2,
-    "test_file_count": 41,
+    "test_file_count": 42,
     "hard_invariants": [
       "Approach 2A boundary: ONLY src/fsae_aero/compat.py may import intellfoam (enforced by tests/test_repo_hygiene_2a.py).",
       "Zero-overhead AD switch: --diff off bypasses adjoint allocations and solves completely.",
@@ -101,7 +101,8 @@
       "fsae_aero.physics.porous_cooling",
       "fsae_aero.physics.rotating_wheel",
       "fsae_aero.physics.steady_ac",
-      "fsae_aero.physics.struct_wing_fem"
+      "fsae_aero.physics.struct_wing_fem",
+      "fsae_aero.physics.turbulence"
     ],
     "L5_workflows": [
       "fsae_aero.workflows",
@@ -191,6 +192,10 @@
     {
       "from": "fsae_aero.cli",
       "to": "fsae_aero.physics.rotating_wheel"
+    },
+    {
+      "from": "fsae_aero.cli",
+      "to": "fsae_aero.physics.turbulence"
     },
     {
       "from": "fsae_aero.cli",
@@ -601,6 +606,10 @@
       "to": "fsae_aero.physics.steady_ac"
     },
     {
+      "from": "fsae_aero.overset.coupled_solver",
+      "to": "fsae_aero.physics.turbulence"
+    },
+    {
       "from": "fsae_aero.overset.interpolation",
       "to": "fsae_aero.overset.assembly"
     },
@@ -773,6 +782,10 @@
       "to": "fsae_aero.physics.kernels"
     },
     {
+      "from": "fsae_aero.physics.cutcell_ac_solver",
+      "to": "fsae_aero.physics.turbulence"
+    },
+    {
       "from": "fsae_aero.physics.ibm_ac_solver",
       "to": "fsae_aero.budget"
     },
@@ -842,6 +855,10 @@
     },
     {
       "from": "fsae_aero.physics.struct_wing_fem",
+      "to": "fsae_aero.compat"
+    },
+    {
+      "from": "fsae_aero.physics.turbulence",
       "to": "fsae_aero.compat"
     },
     {
@@ -1118,6 +1135,10 @@
     },
     {
       "from": "fsae_aero.workflows.pipeline",
+      "to": "fsae_aero.physics.turbulence"
+    },
+    {
+      "from": "fsae_aero.workflows.pipeline",
       "to": "fsae_aero.post"
     },
     {
@@ -1225,6 +1246,7 @@
         "tests/test_pipeline_gui_showcase.py",
         "tests/test_postprocessing_suite.py",
         "tests/test_tolerance_sensitivity.py",
+        "tests/test_turbulence_suite.py",
         "tests/test_windows_compat.py",
         "tests/test_windows_packaging.py"
       ]
@@ -1275,6 +1297,7 @@
         "tests/test_r1_rotating_wheel.py",
         "tests/test_r2_porous_cooling.py",
         "tests/test_tolerance_sensitivity.py",
+        "tests/test_turbulence_suite.py",
         "tests/test_windows_compat.py"
       ]
     },
@@ -1282,7 +1305,7 @@
       "id": "fsae_aero.cli",
       "path": "src/fsae_aero/cli.py",
       "layer": "L6_cli_gui",
-      "lines": 873,
+      "lines": 896,
       "docstring": "Command line and schema for wing sections and embedded 3D wings.",
       "classes": [
         "Parser"
@@ -1306,6 +1329,7 @@
         "fsae_aero.physics.ibm_ac_solver",
         "fsae_aero.physics.porous_cooling",
         "fsae_aero.physics.rotating_wheel",
+        "fsae_aero.physics.turbulence",
         "fsae_aero.post",
         "fsae_aero.post.delta_report",
         "fsae_aero.post.wake_drag",
@@ -1340,6 +1364,7 @@
         "tests/test_postprocessing_suite.py",
         "tests/test_r4_coastdown_energy_lts.py",
         "tests/test_tolerance_sensitivity.py",
+        "tests/test_turbulence_suite.py",
         "tests/test_windows_packaging.py"
       ]
     },
@@ -1439,6 +1464,7 @@
         "fsae_aero.physics.ibm_ac_solver",
         "fsae_aero.physics.kernels",
         "fsae_aero.physics.struct_wing_fem",
+        "fsae_aero.physics.turbulence",
         "fsae_aero.workflows.pipeline"
       ],
       "related_tests": [
@@ -1497,7 +1523,8 @@
         "tests/test_ibm_wm_adjoint.py",
         "tests/test_qt_gl_viewport.py",
         "tests/test_r1_rotating_wheel.py",
-        "tests/test_r2_porous_cooling.py"
+        "tests/test_r2_porous_cooling.py",
+        "tests/test_turbulence_suite.py"
       ]
     },
     {
@@ -1588,7 +1615,8 @@
         "tests/test_cad_component_adjoint.py",
         "tests/test_dynamic_fsae.py",
         "tests/test_gate1_cutcell_srd.py",
-        "tests/test_gate3_fsi_adjoint_opt.py"
+        "tests/test_gate3_fsi_adjoint_opt.py",
+        "tests/test_turbulence_suite.py"
       ]
     },
     {
@@ -1886,7 +1914,7 @@
       "id": "fsae_aero.gui.qt_app.i18n",
       "path": "src/fsae_aero/gui/qt_app/i18n.py",
       "layer": "L6_cli_gui",
-      "lines": 169,
+      "lines": 170,
       "docstring": "Bilingual ZH/EN strings and property labels for the Qt + OpenGL Studio.",
       "classes": [],
       "public_functions": [
@@ -2265,7 +2293,7 @@
       "id": "fsae_aero.overset.coupled_solver",
       "path": "src/fsae_aero/overset/coupled_solver.py",
       "layer": "L3_parallel_overset",
-      "lines": 629,
+      "lines": 692,
       "docstring": "Multi-zone coupled AC solver & differentiable adjoint with exact dW/dx_r.",
       "classes": [
         "OversetCoupledACSolver"
@@ -2280,7 +2308,8 @@
         "fsae_aero.overset.interpolation",
         "fsae_aero.physics",
         "fsae_aero.physics.kernels",
-        "fsae_aero.physics.steady_ac"
+        "fsae_aero.physics.steady_ac",
+        "fsae_aero.physics.turbulence"
       ],
       "imported_by": [
         "fsae_aero.overset"
@@ -2291,7 +2320,7 @@
       "id": "fsae_aero.overset.interpolation",
       "path": "src/fsae_aero/overset/interpolation.py",
       "layer": "L3_parallel_overset",
-      "lines": 226,
+      "lines": 232,
       "docstring": "Smooth linear-exact MLS overset weights, dW/dxr sensitivity, and mass-flux correction.",
       "classes": [
         "OversetWeights"
@@ -2578,7 +2607,7 @@
       "id": "fsae_aero.physics.cutcell_ac_solver",
       "path": "src/fsae_aero/physics/cutcell_ac_solver.py",
       "layer": "L2_physics",
-      "lines": 529,
+      "lines": 560,
       "docstring": "Gate 0 body-fitted AC-FR section. All distances are in metres.",
       "classes": [
         "ZeroOverheadADSwitch",
@@ -2592,7 +2621,8 @@
         "fsae_aero.budget",
         "fsae_aero.compat",
         "fsae_aero.physics.aero_kpis",
-        "fsae_aero.physics.kernels"
+        "fsae_aero.physics.kernels",
+        "fsae_aero.physics.turbulence"
       ],
       "imported_by": [
         "fsae_aero.cli",
@@ -2609,7 +2639,8 @@
         "tests/test_cad_component_adjoint.py",
         "tests/test_dynamic_fsae.py",
         "tests/test_gate0_foundation.py",
-        "tests/test_gate1_cutcell_srd.py"
+        "tests/test_gate1_cutcell_srd.py",
+        "tests/test_turbulence_suite.py"
       ]
     },
     {
@@ -2857,6 +2888,31 @@
       ],
       "related_tests": [
         "tests/test_gate2_fsi_units.py"
+      ]
+    },
+    {
+      "id": "fsae_aero.physics.turbulence",
+      "path": "src/fsae_aero/physics/turbulence.py",
+      "layer": "L2_physics",
+      "lines": 280,
+      "docstring": "Unified 2D/3D FVM turbulence transport wrapper delegating closures to IntellFOAM.",
+      "classes": [
+        "FVTurbulenceZone"
+      ],
+      "public_functions": [
+        "normalize_turb_model"
+      ],
+      "imports_internal": [
+        "fsae_aero.compat"
+      ],
+      "imported_by": [
+        "fsae_aero.cli",
+        "fsae_aero.overset.coupled_solver",
+        "fsae_aero.physics.cutcell_ac_solver",
+        "fsae_aero.workflows.pipeline"
+      ],
+      "related_tests": [
+        "tests/test_turbulence_suite.py"
       ]
     },
     {
@@ -3229,7 +3285,7 @@
       "id": "fsae_aero.workflows.highlift_wing_opt",
       "path": "src/fsae_aero/workflows/highlift_wing_opt.py",
       "layer": "L5_workflows",
-      "lines": 343,
+      "lines": 346,
       "docstring": "Unified-envelope Katz Fig. 4-50 multi-element high-lift 2D wing optimization & Strand Hex-BL Overset verification.",
       "classes": [
         "UnifiedWingSetup"
@@ -3254,7 +3310,8 @@
       ],
       "imported_by": [],
       "related_tests": [
-        "tests/test_highlift_overset_camber.py"
+        "tests/test_highlift_overset_camber.py",
+        "tests/test_turbulence_suite.py"
       ]
     },
     {
@@ -3326,14 +3383,15 @@
       "related_tests": [
         "tests/test_gate3_fsi_adjoint_opt.py",
         "tests/test_hybrid_e2e.py",
-        "tests/test_tolerance_sensitivity.py"
+        "tests/test_tolerance_sensitivity.py",
+        "tests/test_turbulence_suite.py"
       ]
     },
     {
       "id": "fsae_aero.workflows.pipeline",
       "path": "src/fsae_aero/workflows/pipeline.py",
       "layer": "L5_workflows",
-      "lines": 1603,
+      "lines": 1608,
       "docstring": "7-stage aerostructural engineering pipeline with downstream dirty tracking.",
       "classes": [
         "StageState",
@@ -3352,6 +3410,7 @@
         "fsae_aero.physics.cutcell_ac_solver",
         "fsae_aero.physics.ibm_ac_solver",
         "fsae_aero.physics.porous_cooling",
+        "fsae_aero.physics.turbulence",
         "fsae_aero.post",
         "fsae_aero.post.delta_report",
         "fsae_aero.post.wake_drag",
@@ -3603,7 +3662,7 @@
     },
     {
       "path": "src/fsae_aero/workflows/pipeline.py",
-      "lines": 1603
+      "lines": 1608
     },
     {
       "path": "src/fsae_aero/parallel/distributed_solver.py",
@@ -3615,7 +3674,7 @@
     },
     {
       "path": "src/fsae_aero/cli.py",
-      "lines": 873
+      "lines": 896
     },
     {
       "path": "src/fsae_aero/gui/static/style.css",
@@ -3626,16 +3685,16 @@
       "lines": 759
     },
     {
+      "path": "src/fsae_aero/overset/coupled_solver.py",
+      "lines": 692
+    },
+    {
       "path": "src/fsae_aero/colab/verify.py",
       "lines": 662
     },
     {
       "path": "src/fsae_aero/gui/qt_app/gl_viewport.py",
       "lines": 647
-    },
-    {
-      "path": "src/fsae_aero/overset/coupled_solver.py",
-      "lines": 629
     }
   ],
   "tests": [
@@ -3678,6 +3737,7 @@
     "tests/test_repo_dag_and_security.py",
     "tests/test_repo_hygiene_2a.py",
     "tests/test_tolerance_sensitivity.py",
+    "tests/test_turbulence_suite.py",
     "tests/test_windows_compat.py",
     "tests/test_windows_packaging.py"
   ],

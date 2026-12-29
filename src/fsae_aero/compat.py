@@ -26,7 +26,7 @@ try:
     )
     from intellfoam.case.schema import DifferentiationConfig
     from intellfoam.expr import ad as expr_ad
-    from intellfoam.physics.fluid import rotation
+    from intellfoam.physics.fluid import dg_turbulence, rotation
     from intellfoam.physics.fluid.slip_bc import wall_function
     from intellfoam.physics.fluid.incompressible_ac import (
         CurvedHexDGMesh,
