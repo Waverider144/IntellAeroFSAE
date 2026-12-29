@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 import threading
 import tkinter as tk
-from tkinter import ttk
+from tkinter import filedialog, ttk
 from typing import Any
 
 import numpy as np
@@ -97,6 +97,8 @@ class IntellAeroTkApp:
         self.active_case_id = "opt_3d_dirty_wing_fsiad"
         self.active_case: dict[str, Any] | None = None
         self.pipeline_snap = self.state.pipeline_snapshot()
+        if self.pipeline_snap.get("mesh") is not None:
+            self.active_case_id = "live_pipeline"
         self.selected_stage = "import_cad"
         self.active_field = "Cp"
         self.wireframe = False
@@ -209,6 +211,7 @@ class IntellAeroTkApp:
             self.step_buttons[sid] = btn
 
         for text, cmd, bg in (
+            ("Import CAD", self._on_import_cad, PALETTE["elev"]),
             ("Run Stage", self._on_run_stage, PALETTE["panel"]),
             ("Run All", self._on_run_all, PALETTE["accent"]),
             ("Reset", self._on_reset, PALETTE["elev"]),
@@ -839,6 +842,46 @@ class IntellAeroTkApp:
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _on_import_cad(self) -> None:
+        if self._worker_busy:
+            return
+        chosen = filedialog.askopenfilename(
+            title="Import External CAD Geometry",
+            filetypes=[
+                ("CAD Surfaces", "*.CATPart *.catpart *.cgr *.stl *.obj"),
+                ("CATIA V5", "*.CATPart *.catpart *.cgr"),
+                ("STL / OBJ", "*.stl *.obj"),
+                ("All Files", "*.*"),
+            ],
+        )
+        if not chosen:
+            return
+        self._worker_busy = True
+        self.status_var.set(f"Importing {Path(chosen).name}...")
+
+        def worker() -> None:
+            err: str | None = None
+            try:
+                snap = self.state.import_cad(chosen)
+            except Exception as exc:  # noqa: BLE001
+                err = str(exc)
+                snap = self.state.pipeline_snapshot()
+
+            def finish() -> None:
+                self._worker_busy = False
+                self.pipeline_snap = snap
+                self._select_case("live_pipeline")
+                self._refresh_pipeline_views()
+                self.status_var.set(
+                    f"CAD import error: {err}"
+                    if err
+                    else f"Imported {Path(chosen).name}."
+                )
+
+            self.root.after(0, finish)
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def _on_run_stage(self) -> None:
         self._run_async(self.selected_stage, self.selected_stage)
 
@@ -857,9 +900,12 @@ def launch_tk(
     *,
     preset_path: Path | str = "presets/fsae_pipeline.yaml",
     backend: str = "native_cpu",
+    cad_path: Path | str | None = None,
 ) -> int:
     """Open the pure-Python tkinter desktop workstation."""
-    app_state = StudioAppState(preset_path=preset_path, backend=backend)
+    app_state = StudioAppState(
+        preset_path=preset_path, backend=backend, cad_path=cad_path
+    )
     root = tk.Tk()
     IntellAeroTkApp(root, app_state)
     root.mainloop()

@@ -28,10 +28,12 @@ class StudioAppState:
         *,
         backend: str = "native_cpu",
         output_dir: Path | str = "build/studio_pipeline",
+        cad_path: Path | str | None = None,
     ) -> None:
         self.preset_path = Path(preset_path)
         self.backend = backend
         self.output_dir = Path(output_dir)
+        self.cad_path: Path | None = Path(cad_path) if cad_path is not None else None
         self.lock = threading.Lock()
         self.running = False
         self.pipeline = self._new_pipeline()
@@ -39,13 +41,32 @@ class StudioAppState:
     def _new_pipeline(self) -> EngineeringPipeline:
         cfg = cli.case_config(self.preset_path, "adjoint")
         return EngineeringPipeline(
-            cfg, backend=self.backend, output_dir=self.output_dir
+            cfg,
+            backend=self.backend,
+            output_dir=self.output_dir,
+            cad_path=self.cad_path,
         )
+
+    def import_cad(self, path: str | Path) -> dict[str, Any]:
+        with self.lock:
+            if self.running:
+                raise RuntimeError("Cannot import CAD while a pipeline run is active")
+            self.running = True
+            pipe = self.pipeline
+        try:
+            snap = pipe.load_cad(path)
+            with self.lock:
+                self.cad_path = pipe.cad_path
+            return snap
+        finally:
+            with self.lock:
+                self.running = False
 
     def reset_pipeline(self) -> dict[str, Any]:
         with self.lock:
             if self.running:
                 raise RuntimeError("Cannot reset while a pipeline run is active")
+            self.cad_path = None
             self.pipeline = self._new_pipeline()
             return self.pipeline.snapshot()
 
@@ -181,6 +202,11 @@ class StudioHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
         try:
+            if path == "/api/pipeline/import":
+                body = self._read_json()
+                snap = self.server.app.import_cad(str(body["path"]))
+                self._send_json({"ok": True, "pipeline": snap})
+                return
             if path == "/api/pipeline/param":
                 body = self._read_json()
                 snap = self.server.app.update_param(
@@ -209,7 +235,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "pipeline": snap})
                 return
             self.send_error(HTTPStatus.NOT_FOUND)
-        except (KeyError, ValueError, RuntimeError, TypeError) as exc:
+        except (KeyError, ValueError, RuntimeError, TypeError, OSError) as exc:
             self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
 
 
@@ -219,9 +245,10 @@ def create_server(
     *,
     preset_path: Path | str = "presets/fsae_pipeline.yaml",
     backend: str = "native_cpu",
+    cad_path: Path | str | None = None,
 ) -> StudioServer:
     """Create a configured StudioServer instance without blocking."""
-    app = StudioAppState(preset_path=preset_path, backend=backend)
+    app = StudioAppState(preset_path=preset_path, backend=backend, cad_path=cad_path)
     return StudioServer((host, int(port)), StudioHandler, app)
 
 
@@ -232,9 +259,16 @@ def serve(
     preset_path: Path | str = "presets/fsae_pipeline.yaml",
     backend: str = "native_cpu",
     open_browser: bool = True,
+    cad_path: Path | str | None = None,
 ) -> None:
     """Serve IntellAero-FSAE Studio until interrupted."""
-    server = create_server(host, port, preset_path=preset_path, backend=backend)
+    server = create_server(
+        host,
+        port,
+        preset_path=preset_path,
+        backend=backend,
+        cad_path=cad_path,
+    )
     url = f"http://{server.server_address[0]}:{server.server_address[1]}/"
     print(f"IntellAero-FSAE Studio listening on {url}", flush=True)
     if open_browser:

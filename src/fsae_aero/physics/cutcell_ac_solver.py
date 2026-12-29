@@ -440,13 +440,15 @@ class CutCellACSolver:
             :, None
         ]
 
-    def solve(self, *, compute_grad=None, adjoint=None, max_wall_sec=None):
+    def solve(self, *, compute_grad=None, adjoint=None, max_wall_sec=None, history=None):
         switch = ZeroOverheadADSwitch(
             compat.DifferentiationConfig(**self.cfg.get("differentiation", {}))
         )
-        return switch.run(lambda: self.forward(max_wall_sec), adjoint, compute_grad)
+        return switch.run(
+            lambda: self.forward(max_wall_sec, history=history), adjoint, compute_grad
+        )
 
-    def forward(self, max_wall_sec=None):
+    def forward(self, max_wall_sec=None, *, history=None):
         start = time.monotonic()
         state = self.state
         tol = self.cfg.get("tolerance", 1e-6)
@@ -468,6 +470,14 @@ class CutCellACSolver:
                 max(abs(delta[:, 0]).max() / self.c, abs(delta[:, 1:]).max())
                 / self.speed
             )
+            if history is not None:
+                history.append(
+                    {
+                        "iter": step,
+                        "continuity": float(abs(delta[:, 0]).max() / self.c / self.speed),
+                        "residual": float(residual),
+                    }
+                )
             if not np.isfinite(residual):
                 raise FloatingPointError("cut-cell AC diverged")
             if residual < tol:

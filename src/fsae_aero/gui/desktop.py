@@ -127,15 +127,18 @@ def launch_desktop(
     backend: str = "native_cpu",
     width: int = 1440,
     height: int = 900,
+    cad_path: Path | str | None = None,
 ) -> int:
     """Launch IntellAero-FSAE Studio as a standalone local desktop window."""
     chosen = detect_desktop_backend(window)
     if chosen == "tk":
         from .tk_app import launch_tk
 
-        return launch_tk(preset_path=preset_path, backend=backend)
+        return launch_tk(preset_path=preset_path, backend=backend, cad_path=cad_path)
 
-    server = create_server("127.0.0.1", 0, preset_path=preset_path, backend=backend)
+    server = create_server(
+        "127.0.0.1", 0, preset_path=preset_path, backend=backend, cad_path=cad_path
+    )
     port = server.server_address[1]
     url = f"http://127.0.0.1:{port}/"
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -202,6 +205,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--backend", choices=("native_cpu", "cuda"), default="native_cpu"
     )
+    parser.add_argument("--cad", type=Path, default=None)
     parser.add_argument("--install-shortcut", action="store_true")
     args = parser.parse_args(list(argv) if argv is not None else None)
     if args.install_shortcut:
@@ -212,6 +216,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         window=args.window,
         preset_path=args.case,
         backend=args.backend,
+        cad_path=args.cad,
     )
 
 

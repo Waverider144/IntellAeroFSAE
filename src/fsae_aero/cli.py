@@ -204,6 +204,7 @@ def execute(args):
             cfg,
             backend=args.backend,
             output_dir=args.output or "build/pipeline",
+            cad_path=args.cad,
         )
         result.update(pipe.run(from_stage=args.from_stage, to_stage=args.to_stage))
         return result
@@ -291,6 +292,11 @@ def main(argv=None):
     parser.add_argument("--auto-downgrade", action="store_true")
     parser.add_argument("--sweep", action="append", default=[], metavar="AXIS=v1,v2")
     parser.add_argument("--output", "--output-dir", type=Path)
+    parser.add_argument(
+        "--cad",
+        type=Path,
+        help="External CAD geometry (.CATPart, .cgr, .stl, .obj)",
+    )
     parser.add_argument("--perf-budget-pct", type=float, default=1.0)
     parser.add_argument("--verify-top-k", type=int, default=2)
     parser.add_argument("--from-stage")
@@ -319,6 +325,7 @@ def main(argv=None):
                 window=args.window,
                 preset_path=args.case or "presets/fsae_pipeline.yaml",
                 backend=args.backend,
+                cad_path=args.cad,
             )
         if args.command == "gui":
             from .gui.server import serve
@@ -329,6 +336,7 @@ def main(argv=None):
                 preset_path=args.case or "presets/fsae_pipeline.yaml",
                 backend=args.backend,
                 open_browser=not args.no_browser,
+                cad_path=args.cad,
             )
             return 0
         data = execute(args)

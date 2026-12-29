@@ -349,9 +349,17 @@
 
   function renderDesignTableTab() {
     const dt = state.pipeline?.design_table || [];
-    const kpis = state.activeCase?.kpis || [];
+    const liveKpis = state.activeCaseId === "live_pipeline" && state.pipeline?.kpis
+      ? Object.entries(state.pipeline.kpis).map(([k, v]) => ({
+          name: k,
+          value: typeof v === "number" ? Number(v.toPrecision(5)) : v,
+          unit: k.includes("*") ? "m²" : k.endsWith("_N") ? "N" : k.endsWith("_mm") ? "mm" : "-",
+        }))
+      : null;
+    const kpis = liveKpis || (state.activeCaseId === "live_pipeline" ? [] : state.activeCase?.kpis || []);
+    const kpiTitle = liveKpis ? "Live Simulation Metrics" : (state.activeCase?.title || "Active Metrics");
     const kpiHtml = kpis.length
-      ? `<h4>Active Showcase Metrics (${state.activeCase.title})</h4><table class="data-table"><thead><tr><th>Metric</th><th>Value</th><th>Unit</th></tr></thead><tbody>${kpis.map((k) => `<tr><td>${k.name}</td><td>${k.value}</td><td>${k.unit || "-"}</td></tr>`).join("")}</tbody></table>`
+      ? `<h4>${kpiTitle}</h4><table class="data-table"><thead><tr><th>Metric</th><th>Value</th><th>Unit</th></tr></thead><tbody>${kpis.map((k) => `<tr><td>${k.name}</td><td>${k.value}</td><td>${k.unit || "-"}</td></tr>`).join("")}</tbody></table>`
       : "";
     const dtHtml = dt.length
       ? `<h4>Design Study Table</h4><table class="data-table"><thead><tr><th>Design #</th><th>Status</th><th>Objective (CL*A)</th><th>|Grad|</th><th>Feasible</th><th>Time (s)</th></tr></thead><tbody>${dt.map((r, i) => `<tr class="${r.feasible ? (i === dt.length - 1 ? "row-best" : "row-feasible") : "row-infeasible"}"><td>${r.design}</td><td>${r.status}</td><td>${r.objective.toFixed(5)}</td><td>${r.grad_norm.toExponential(2)}</td><td>${r.feasible}</td><td>${r.wall_time.toFixed(2)}</td></tr>`).join("")}</tbody></table>`
@@ -405,7 +413,7 @@
           {
             id: "geometry", label: "Geometry", ico: "ico-geo", stage: "import_cad", status: st.import_cad,
             children: [
-              { id: "parts", label: "Parts (FrontWing_DirtySTL)", ico: "ico-geo", stage: "import_cad", status: st.import_cad },
+              { id: "parts", label: `Parts (${state.pipeline?.tree?.[0]?.children?.[0]?.label || "Embedded CAD"})`, ico: "ico-geo", stage: "import_cad", status: st.import_cad },
               { id: "ops", label: "Operations (Automated Cut-Cell)", ico: "ico-mesh", stage: "cutcell_mesh", status: st.cutcell_mesh },
             ],
           },
@@ -630,6 +638,13 @@
   async function dispatchAction(action) {
     try {
       if (action === "new_pipeline") { await selectCase("live_pipeline"); }
+      else if (action === "import_cad") {
+        const cadPath = window.prompt("Enter path to CAD file (.CATPart, .cgr, .stl, .obj):", "");
+        if (!cadPath || !cadPath.trim()) return;
+        els.statusMsg.textContent = `Importing ${cadPath.trim()}...`;
+        state.pipeline = (await api("/api/pipeline/import", "POST", { path: cadPath.trim() })).pipeline;
+        await selectCase("live_pipeline");
+      }
       else if (action === "reset_pipeline") {
         state.pipeline = (await api("/api/pipeline/reset", "POST", {})).pipeline;
         refreshAll();
@@ -697,6 +712,9 @@
       });
     });
     els.statusBackend.textContent = `Backend: ${state.pipeline.backend}`;
+    if (state.pipeline && state.pipeline.mesh) {
+      state.activeCaseId = "live_pipeline";
+    }
     refreshAll();
     await selectCase(state.activeCaseId);
   }

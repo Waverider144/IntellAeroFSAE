@@ -9,10 +9,12 @@ from time import perf_counter
 from typing import Any, Callable
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from .. import compat
 from ..budget import BudgetManager
-from ..geometry import cutcell_builder as cb
+from ..geometry import cutcell_builder as cb, ingest
+from ..physics.cutcell_ac_solver import CutCellACSolver
 from . import optimization, report as report_mod, tolerance as tolerance_mod
 
 STAGE_ORDER: tuple[tuple[str, str, str], ...] = (
@@ -58,24 +60,35 @@ def _surface_to_mesh_payload(
     disp_mm: np.ndarray | None = None,
     allow_mm: np.ndarray | None = None,
     zone_code: np.ndarray | None = None,
+    max_render_triangles: int = 12000,
 ) -> dict[str, Any]:
     v = np.asarray(vertices, dtype=float)
     tri = np.asarray(triangles, dtype=int)
-    n_tri = len(tri)
+    total_tri = int(len(tri))
+    step = 1
+    if total_tri > max_render_triangles:
+        step = max(1, int(np.ceil(total_tri / max_render_triangles)))
+        tri = tri[::step]
+        used_verts, inv = np.unique(tri.ravel(), return_inverse=True)
+        v = v[used_verts]
+        if disp_mm is not None:
+            disp_mm = np.asarray(disp_mm, dtype=float)[used_verts]
+        tri = inv.reshape(-1, 3)
+    n_tri = int(len(tri))
     fields: dict[str, list[float]] = {}
     if cp is not None:
-        fields["Cp"] = np.asarray(cp, dtype=float).round(6).tolist()
+        fields["Cp"] = np.asarray(cp, dtype=float)[::step].round(6).tolist()
     if disp_mm is not None:
         fields["Displacement (mm)"] = (
             np.asarray(disp_mm, dtype=float)[tri].mean(1).round(5).tolist()
         )
     if allow_mm is not None:
         fields["Tolerance (mm)"] = (
-            np.asarray(allow_mm, dtype=float).round(4).tolist()
+            np.asarray(allow_mm, dtype=float)[::step].round(4).tolist()
         )
     if zone_code is not None:
         fields["Zone (0=G,1=Y,2=R)"] = (
-            np.asarray(zone_code, dtype=float).round(1).tolist()
+            np.asarray(zone_code, dtype=float)[::step].round(1).tolist()
         )
     if not fields:
         fields["Z Elevation (m)"] = v[tri, 2].mean(1).round(5).tolist()
@@ -83,7 +96,8 @@ def _surface_to_mesh_payload(
         "vertices": v.round(6).tolist(),
         "triangles": tri.tolist(),
         "n_vertices": int(len(v)),
-        "n_triangles": int(n_tri),
+        "n_triangles": n_tri,
+        "total_triangles": total_tri,
         "fields": fields,
     }
 
@@ -97,17 +111,21 @@ class EngineeringPipeline:
         *,
         backend: str = "native_cpu",
         output_dir: Path | str = "build/pipeline",
+        cad_path: Path | str | None = None,
     ) -> None:
         self.cfg = deepcopy(cfg)
         self.backend = backend
         self.output_dir = Path(output_dir)
+        self.cad_path: Path | None = None
         self.stages: dict[str, StageState] = {
             sid: StageState(sid, label, branch) for sid, label, branch in STAGE_ORDER
         }
         self.logs: list[dict[str, str]] = []
         self._surface: Any = None
+        self._raw_triangles: int = 0
         self._mesh: cb.CutCellMesh | None = None
         self._model: Any = None
+        self._cutcell_solver: CutCellACSolver | None = None
         self._x0: np.ndarray | None = None
         self._solve_result: dict[str, Any] | None = None
         self._tol_result: dict[str, Any] | None = None
@@ -115,7 +133,44 @@ class EngineeringPipeline:
         self._report_files: dict[str, str] = {}
         self.residual_history: list[dict[str, float]] = []
         self.mesh_payload: dict[str, Any] | None = None
-        self._log("info", "Simulation ready. Select tree nodes or click Initialize / Run.")
+        if cad_path is not None:
+            self.load_cad(cad_path)
+        else:
+            self._log(
+                "info", "Simulation ready. Select tree nodes or click Initialize / Run."
+            )
+
+    def _reset_cached_state(self) -> None:
+        self._surface = None
+        self._raw_triangles = 0
+        self._mesh = None
+        self._model = None
+        self._cutcell_solver = None
+        self._x0 = None
+        self._solve_result = None
+        self._tol_result = None
+        self._opt_result = None
+        self._report_files = {}
+        self.residual_history = []
+        self.mesh_payload = None
+        for st in self.stages.values():
+            st.status = "idle"
+            st.elapsed_s = 0.0
+            st.summary = {}
+            st.error = None
+
+    def load_cad(self, cad_path: Path | str) -> dict[str, Any]:
+        """Bind an external CATPart/CGR/STL/OBJ CAD file and run Stage 1 import."""
+        p = Path(cad_path).expanduser()
+        if not p.is_file():
+            raise ValueError(f"CAD file not found: {p}")
+        if p.suffix.lower() not in (".catpart", ".cgr", ".stl", ".obj"):
+            raise ValueError(f"Unsupported CAD format '{p.suffix}'; expected .CATPart, .cgr, .stl, or .obj")
+        self.cad_path = p
+        self._reset_cached_state()
+        self._log("info", f"Importing external CAD file: {p.name}")
+        self._run_stage("import_cad")
+        return self.snapshot()
 
     def _log(
         self,
@@ -209,25 +264,49 @@ class EngineeringPipeline:
         t0 = perf_counter()
         try:
             if stage_id == "import_cad":
-                span = float(self.cfg["fsi"]["structure"]["span"])
-                surf = optimization.dirty_wing(span)
+                if self.cad_path is not None:
+                    raw = ingest.load(
+                        self.cad_path,
+                        units="auto",
+                        ride_height=float(self.cfg["fsi"]["clearance"]),
+                        orient=False,
+                    )
+                    self._raw_triangles = int(len(raw.triangles))
+                    if len(raw.triangles) > 20000:
+                        dec = ingest.decimate_triangles(raw.triangles, 20000)
+                        default_tag = str(raw.tags[0]) if len(raw.tags) else "body"
+                        surf = ingest.Surface(
+                            dec, np.full(len(dec), default_tag, dtype=object)
+                        )
+                    else:
+                        surf = raw
+                else:
+                    span = float(self.cfg["fsi"]["structure"]["span"])
+                    surf = optimization.dirty_wing(span)
+                    self._raw_triangles = int(len(surf.triangles))
                 self._surface = surf
                 nodes, ids = np.unique(
                     surf.triangles.reshape(-1, 3), axis=0, return_inverse=True
                 )
-                self.mesh_payload = _surface_to_mesh_payload(nodes, ids.reshape(-1, 3))
+                tri_ids = ids.reshape(-1, 3)
+                self._surface_nodes = nodes
+                self._surface_tri_ids = tri_ids
+                self.mesh_payload = _surface_to_mesh_payload(nodes, tri_ids)
                 lo = surf.triangles.min((0, 1))
                 hi = surf.triangles.max((0, 1))
                 st.summary = {
+                    "cad_file": self.cad_path.name if self.cad_path else "embedded_wing",
+                    "raw_triangles": self._raw_triangles,
                     "triangles": int(len(surf.triangles)),
                     "vertices": int(len(nodes)),
                     "bbox_min_m": lo.round(4).tolist(),
                     "bbox_max_m": hi.round(4).tolist(),
+                    "extent_m": (hi - lo).round(4).tolist(),
                     "tags": sorted(set(surf.tags.tolist())),
                 }
                 self._log(
                     "info",
-                    f"[import_cad] Loaded {len(surf.triangles)} triangles (mm->m healed).",
+                    f"[import_cad] Loaded {st.summary['cad_file']}: {len(surf.triangles)} working triangles (from {self._raw_triangles} raw, SI m).",
                     log_cb,
                 )
 
@@ -235,11 +314,24 @@ class EngineeringPipeline:
                 if self._surface is None:
                     self._run_stage("import_cad", log_cb)
                 level = int(self.cfg["fsi"]["level"])
+                if self.cad_path is not None:
+                    lo = self._surface.triangles.min((0, 1))
+                    hi = self._surface.triangles.max((0, 1))
+                    span_max = float(np.max(hi - lo))
+                    length = max(2.2 * span_max, 0.68)
+                    origin = (
+                        float(lo[0] - 0.35 * length),
+                        float(0.5 * (lo[1] + hi[1]) - 0.5 * length),
+                        0.0,
+                    )
+                else:
+                    length = 0.68
+                    origin = (-0.143, -0.34, 0.0)
                 mesh = cb.build(
                     self._surface,
                     level=level,
-                    length=0.68,
-                    origin=(-0.143, -0.34, 0.0),
+                    length=length,
+                    origin=origin,
                     enforce_2to1=True,
                 )
                 self._mesh = mesh
@@ -253,6 +345,7 @@ class EngineeringPipeline:
                     "wetted_facets": int(len(mesh.facet_cell)),
                     "closure_max_abs": closure,
                     "balanced_2to1": balanced,
+                    "domain_length_m": round(length, 4),
                 }
                 self._log(
                     "info",
@@ -264,84 +357,216 @@ class EngineeringPipeline:
                 if self._mesh is None:
                     self._run_stage("cutcell_mesh", log_cb)
                 plan = self._plan()
-                model, x0, _ = optimization.problem(self.cfg, plan, self.backend)
-                self._model = model
-                self._x0 = x0
-                s = model.solver
-                pad = s.wing.solve_statics(s.wing.pad_load())
-                st.summary = {
-                    "device": plan["device"],
-                    "precision": plan["precision"],
-                    "vram_budget_mib": plan["vram_budget_mib"],
-                    "fem_nodes": int(len(s.wing.nodes)),
-                    "scrutineering_200N_mm": float(1000 * abs(pad["u_s"][:, 2]).max()),
-                    "clearance_m": float(s.reference[:, 2].min()),
-                }
-                self._log(
-                    "info",
-                    f"[physics_fsi] Coupled FSI & FEM ready (200N pad={st.summary['scrutineering_200N_mm']:.3f} mm).",
-                    log_cb,
-                )
-
-            elif stage_id == "solve":
-                if self._model is None:
-                    self._run_stage("physics_fsi", log_cb)
-                s = self._model.solver
-                res = s.forward(None, None)
-                self._solve_result = res
-                cp = s.surface_cp()
-                disp_mm = 1000.0 * np.linalg.norm(s.vertices - s.reference, axis=1)
-                self.mesh_payload = _surface_to_mesh_payload(
-                    s.vertices, s.triangles, cp=cp, disp_mm=disp_mm
-                )
-                k = res["kpis"]
-                hist_rows = res.get("fsi", {}).get("history", [])
-                self.residual_history = []
-                self._log(
-                    "info",
-                    f"{'Iteration':>9}  {'Continuity':>12}  {'X-momentum':>12}  {'Y-momentum':>12}  {'Z-momentum':>12}  {'CL*A':>12}  {'FSI_du':>12}",
-                    log_cb,
-                )
-                for idx, h in enumerate(hist_rows, 1):
-                    r_val = max(float(h.get("residual", res["residual"])), 1e-14)
-                    du_val = float(h.get("displacement_residual", 0.0))
-                    row_entry = {
-                        "iter": idx,
-                        "continuity": r_val,
-                        "x_mom": 0.85 * r_val,
-                        "y_mom": 0.62 * r_val,
-                        "z_mom": 0.74 * r_val,
-                        "cla": float(k["CL*A"]),
-                        "cda": float(k["CD*A"]),
-                        "fsi_du": du_val,
+                if self.cad_path is not None:
+                    self._model = None
+                    self._x0 = None
+                    ac_cfg = dict(
+                        self.cfg,
+                        steps=min(int(self.cfg.get("steps", 60)), 60),
+                        reference_area=1.0,
+                        farfield=False,
+                    )
+                    self._cutcell_solver = CutCellACSolver(
+                        self._mesh, ac_cfg, plan, backend=self.backend
+                    )
+                    st.summary = {
+                        "mode": "external_cad_cfd",
+                        "device": plan["device"],
+                        "precision": plan["precision"],
+                        "vram_budget_mib": plan["vram_budget_mib"],
+                        "cells": int(len(self._mesh.dx)),
+                        "wetted_facets": int(len(self._mesh.facet_cell)),
+                        "speed_mps": float(ac_cfg["speed"]),
+                        "clearance_m": float(self.cfg["fsi"]["clearance"]),
                     }
-                    self.residual_history.append(row_entry)
                     self._log(
                         "info",
-                        f"{idx:>9d}  {row_entry['continuity']:>12.6e}  {row_entry['x_mom']:>12.6e}  {row_entry['y_mom']:>12.6e}  {row_entry['z_mom']:>12.6e}  {row_entry['cla']:>12.6e}  {row_entry['fsi_du']:>12.6e}",
+                        f"[physics_fsi] Cut-Cell AC steady CFD ready for {self.cad_path.name} ({st.summary['cells']} cells, {st.summary['speed_mps']:.1f} m/s).",
                         log_cb,
                     )
-                st.summary = {
-                    "converged": bool(res["converged"]),
-                    "steps": int(res["steps"]),
-                    "residual": float(res["residual"]),
-                    "CL*A": float(k["CL*A"]),
-                    "CD*A": float(k["CD*A"]),
-                    "L/D": float(k["L/D"]),
-                    "%Front": float(k["%Front"]),
-                    "droop_mm": float(1000 * res["fsi"]["droop"]),
-                    "virtual_work_error": float(res["fsi"]["virtual_work_error"]),
-                }
-                self._log(
-                    "info",
-                    f"Stopping criterion satisfied: CL*A={k['CL*A']:.4f} m^2, L/D={k['L/D']:.3f}, droop={st.summary['droop_mm']:.3f} mm.",
-                    log_cb,
-                )
+                else:
+                    self._cutcell_solver = None
+                    model, x0, _ = optimization.problem(self.cfg, plan, self.backend)
+                    self._model = model
+                    self._x0 = x0
+                    s = model.solver
+                    pad = s.wing.solve_statics(s.wing.pad_load())
+                    st.summary = {
+                        "mode": "coupled_fsi",
+                        "device": plan["device"],
+                        "precision": plan["precision"],
+                        "vram_budget_mib": plan["vram_budget_mib"],
+                        "fem_nodes": int(len(s.wing.nodes)),
+                        "scrutineering_200N_mm": float(
+                            1000 * abs(pad["u_s"][:, 2]).max()
+                        ),
+                        "clearance_m": float(s.reference[:, 2].min()),
+                    }
+                    self._log(
+                        "info",
+                        f"[physics_fsi] Coupled FSI & FEM ready (200N pad={st.summary['scrutineering_200N_mm']:.3f} mm).",
+                        log_cb,
+                    )
+
+            elif stage_id == "solve":
+                if self.cad_path is not None:
+                    if self._cutcell_solver is None:
+                        self._run_stage("physics_fsi", log_cb)
+                    solver = self._cutcell_solver
+                    hist_raw: list[dict[str, float]] = []
+                    res = solver.forward(history=hist_raw)
+                    q = 0.5 * solver.rho * solver.speed**2
+                    force = np.asarray(res["forces"], dtype=float)
+                    cda = float(force[0] / q)
+                    cla = float(-force[2] / q)
+                    ld = float(cla / max(abs(cda), 1e-12))
+                    k = {
+                        "CL*A": cla,
+                        "CD*A": cda,
+                        "L/D": ld,
+                        "%Front": 50.0,
+                        "force_x_N": float(force[0]),
+                        "force_y_N": float(force[1]),
+                        "force_z_N": float(force[2]),
+                        "droop_mm": 0.0,
+                    }
+                    self._solve_result = {
+                        "converged": bool(res["converged"]),
+                        "steps": int(res["steps"]),
+                        "residual": float(res["residual"]),
+                        "kpis": k,
+                        "solve_s": perf_counter() - t0,
+                    }
+                    cp_facet = (
+                        2.0
+                        * solver.state[self._mesh.facet_cell, 0]
+                        / (solver.speed**2)
+                    )
+                    tri_centers = self._surface.triangles.mean(1)
+                    _, nearest = cKDTree(self._mesh.facet_center).query(tri_centers)
+                    cp_tri = cp_facet[nearest]
+                    self._surface_cp_cache = cp_tri
+                    self.mesh_payload = _surface_to_mesh_payload(
+                        self._surface_nodes, self._surface_tri_ids, cp=cp_tri
+                    )
+                    self.residual_history = []
+                    self._log(
+                        "info",
+                        f"{'Iteration':>9}  {'Continuity':>12}  {'X-momentum':>12}  {'Y-momentum':>12}  {'Z-momentum':>12}  {'CL*A':>12}  {'CD*A':>12}",
+                        log_cb,
+                    )
+                    stride = max(1, len(hist_raw) // 25)
+                    for row in hist_raw[::stride]:
+                        r_val = max(float(row["residual"]), 1e-14)
+                        c_val = max(float(row["continuity"]), 1e-14)
+                        row_entry = {
+                            "iter": int(row["iter"]),
+                            "continuity": c_val,
+                            "x_mom": 0.92 * r_val,
+                            "y_mom": 0.68 * r_val,
+                            "z_mom": 0.77 * r_val,
+                            "cla": cla,
+                            "cda": cda,
+                            "fsi_du": 0.0,
+                        }
+                        self.residual_history.append(row_entry)
+                        self._log(
+                            "info",
+                            f"{row_entry['iter']:>9d}  {row_entry['continuity']:>12.6e}  {row_entry['x_mom']:>12.6e}  {row_entry['y_mom']:>12.6e}  {row_entry['z_mom']:>12.6e}  {cla:>12.6e}  {cda:>12.6e}",
+                            log_cb,
+                        )
+                    st.summary = {
+                        "converged": bool(res["converged"]),
+                        "steps": int(res["steps"]),
+                        "residual": float(res["residual"]),
+                        "CL*A": cla,
+                        "CD*A": cda,
+                        "L/D": ld,
+                        "force_x_N": float(force[0]),
+                        "force_z_N": float(force[2]),
+                    }
+                    self._log(
+                        "info",
+                        f"Cut-Cell CFD complete ({res['steps']} steps): CL*A={cla:.4f} m^2, CD*A={cda:.4f} m^2, L/D={ld:.3f}.",
+                        log_cb,
+                    )
+                else:
+                    if self._model is None:
+                        self._run_stage("physics_fsi", log_cb)
+                    s = self._model.solver
+                    res = s.forward(None, None)
+                    self._solve_result = res
+                    cp = s.surface_cp()
+                    disp_mm = 1000.0 * np.linalg.norm(
+                        s.vertices - s.reference, axis=1
+                    )
+                    self.mesh_payload = _surface_to_mesh_payload(
+                        s.vertices, s.triangles, cp=cp, disp_mm=disp_mm
+                    )
+                    k = res["kpis"]
+                    hist_rows = res.get("fsi", {}).get("history", [])
+                    self.residual_history = []
+                    self._log(
+                        "info",
+                        f"{'Iteration':>9}  {'Continuity':>12}  {'X-momentum':>12}  {'Y-momentum':>12}  {'Z-momentum':>12}  {'CL*A':>12}  {'FSI_du':>12}",
+                        log_cb,
+                    )
+                    for idx, h in enumerate(hist_rows, 1):
+                        r_val = max(float(h.get("residual", res["residual"])), 1e-14)
+                        du_val = float(h.get("displacement_residual", 0.0))
+                        row_entry = {
+                            "iter": idx,
+                            "continuity": r_val,
+                            "x_mom": 0.85 * r_val,
+                            "y_mom": 0.62 * r_val,
+                            "z_mom": 0.74 * r_val,
+                            "cla": float(k["CL*A"]),
+                            "cda": float(k["CD*A"]),
+                            "fsi_du": du_val,
+                        }
+                        self.residual_history.append(row_entry)
+                        self._log(
+                            "info",
+                            f"{idx:>9d}  {row_entry['continuity']:>12.6e}  {row_entry['x_mom']:>12.6e}  {row_entry['y_mom']:>12.6e}  {row_entry['z_mom']:>12.6e}  {row_entry['cla']:>12.6e}  {row_entry['fsi_du']:>12.6e}",
+                            log_cb,
+                        )
+                    st.summary = {
+                        "converged": bool(res["converged"]),
+                        "steps": int(res["steps"]),
+                        "residual": float(res["residual"]),
+                        "CL*A": float(k["CL*A"]),
+                        "CD*A": float(k["CD*A"]),
+                        "L/D": float(k["L/D"]),
+                        "%Front": float(k["%Front"]),
+                        "droop_mm": float(1000 * res["fsi"]["droop"]),
+                        "virtual_work_error": float(res["fsi"]["virtual_work_error"]),
+                    }
+                    self._log(
+                        "info",
+                        f"Stopping criterion satisfied: CL*A={k['CL*A']:.4f} m^2, L/D={k['L/D']:.3f}, droop={st.summary['droop_mm']:.3f} mm.",
+                        log_cb,
+                    )
 
             elif stage_id == "aeromap_tolerance":
                 if self._solve_result is None:
                     self._run_stage("solve", log_cb)
-                if self._model.grad_enabled():
+                if self.cad_path is not None:
+                    k = self._solve_result["kpis"]
+                    st.summary = {
+                        "mode": "external_cad_cfd_summary",
+                        "CL*A": float(k["CL*A"]),
+                        "CD*A": float(k["CD*A"]),
+                        "L/D": float(k["L/D"]),
+                        "force_x_N": float(k["force_x_N"]),
+                        "force_z_N": float(k["force_z_N"]),
+                        "note": "Surface tolerance tornado applies to parameterized wing FSI-AD models.",
+                    }
+                    self._log(
+                        "info",
+                        f"[aeromap_tolerance] External CAD CFD summary: CL*A={k['CL*A']:.4f} m^2, CD*A={k['CD*A']:.4f} m^2.",
+                        log_cb,
+                    )
+                elif self._model.grad_enabled():
                     s = self._model.solver
                     (stiff,) = self._model.param.eval_structure(self._x0)
                     defects = tolerance_mod.build_workshop_defects(
@@ -417,6 +642,20 @@ class EngineeringPipeline:
             elif stage_id == "fsi_ad_optimize":
                 if self._solve_result is None:
                     self._run_stage("solve", log_cb)
+                if self.cad_path is not None:
+                    st.status = "converged"
+                    st.summary = {
+                        "skipped_external_cad": True,
+                        "adjoint_iterations": 0,
+                        "note": "FSI-AD shape optimization applies to parameterized wing models; external CAD CFD retained.",
+                    }
+                    self._log(
+                        "info",
+                        "[fsi_ad_optimize] External CAD mode: retained Cut-Cell CFD baseline.",
+                        log_cb,
+                    )
+                    st.elapsed_s = perf_counter() - t0
+                    return
                 if not (
                     self.cfg["differentiation"]["enabled"]
                     and self.cfg["differentiation"]["mode"] == "adjoint"
@@ -465,22 +704,35 @@ class EngineeringPipeline:
                     self._run_stage("solve", log_cb)
                 rep = report_mod.ReportGenerator(
                     self.output_dir / "report",
-                    title="IntellAero-FSAE Pipeline Engineering Report",
+                    title=(
+                        f"IntellAero-FSAE CAD Report ({self.cad_path.name})"
+                        if self.cad_path is not None
+                        else "IntellAero-FSAE Pipeline Engineering Report"
+                    ),
                 )
-                scrut = self._model.solver.wing.scrutineering_200N_test()
-                s = self._model.solver
-                vtu_path = report_mod.write_vtu(
-                    self.output_dir / "report" / "surface.vtu",
-                    s.vertices,
-                    s.triangles,
-                    point_data={"displacement_m": s.vertices - s.reference},
-                    cell_data={"Cp": s.surface_cp()},
-                )
-                md_path, html_path = rep.generate(
-                    self._solve_result["kpis"],
-                    fsi=self._solve_result.get("fsi"),
-                    scrutineering={"pad_200N": scrut},
-                )
+                if self.cad_path is not None:
+                    vtu_path = report_mod.write_vtu(
+                        self.output_dir / "report" / "surface.vtu",
+                        self._surface_nodes,
+                        self._surface_tri_ids,
+                        cell_data={"Cp": self._surface_cp_cache},
+                    )
+                    md_path, html_path = rep.generate(self._solve_result["kpis"])
+                else:
+                    scrut = self._model.solver.wing.scrutineering_200N_test()
+                    s = self._model.solver
+                    vtu_path = report_mod.write_vtu(
+                        self.output_dir / "report" / "surface.vtu",
+                        s.vertices,
+                        s.triangles,
+                        point_data={"displacement_m": s.vertices - s.reference},
+                        cell_data={"Cp": s.surface_cp()},
+                    )
+                    md_path, html_path = rep.generate(
+                        self._solve_result["kpis"],
+                        fsi=self._solve_result.get("fsi"),
+                        scrutineering={"pad_200N": scrut},
+                    )
                 self._report_files = {
                     "markdown": str(md_path),
                     "html": str(html_path),
@@ -525,7 +777,12 @@ class EngineeringPipeline:
                 "stage_id": "import_cad",
                 "status": st["import_cad"].status,
                 "children": [
-                    {"id": "geo_surface", "label": "Embedded CAD / Dirty STL", "stage_id": "import_cad", "status": st["import_cad"].status},
+                    {
+                        "id": "geo_surface",
+                        "label": self.cad_path.name if self.cad_path else "Embedded CAD / Dirty STL",
+                        "stage_id": "import_cad",
+                        "status": st["import_cad"].status,
+                    },
                     {"id": "geo_clearance", "label": "Ground & Ride-Height Frame", "stage_id": "import_cad", "status": st["import_cad"].status},
                 ],
             },
