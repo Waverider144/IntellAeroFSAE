@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PySide6.QtCore import QByteArray, QSettings, Qt
+from PySide6.QtCore import QByteArray, QSettings, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
@@ -171,6 +171,9 @@ class _CurvePlotWidget(QWidget):
 
 class StudioMainWindow(QMainWindow):
     """STAR-CCM+-style Qt 6 + OpenGL 3.3 Core workstation shell."""
+
+    operationCompleted = Signal(str, dict)
+    operationFailed = Signal(str, str)
 
     def __init__(
         self,
@@ -530,12 +533,14 @@ class StudioMainWindow(QMainWindow):
         self.cmb_case.blockSignals(False)
         self.refresh_all(snap)
         self.lbl_status.setText(f"Done: {op_name}")
+        self.operationCompleted.emit(op_name, snap)
 
     def _on_worker_failed(self, op_name: str, err: str) -> None:
         self.lbl_status.setText(f"Error ({op_name}): {err}")
         self.console.appendPlainText(f"[ERROR] {op_name}: {err}")
         if op_name in ("coastdown", "delta"):
             self.post_studio.show_panel_error(op_name, err)
+        self.operationFailed.emit(op_name, err)
 
     def select_case(self, case_id: str) -> None:
         self._active_case_id = case_id
