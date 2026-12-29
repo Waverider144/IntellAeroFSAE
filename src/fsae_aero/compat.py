@@ -31,6 +31,7 @@ try:
         CurvedHexDGMesh,
         IncompressibleACHexFR,
     )
+    from intellfoam.parallel import halo as parallel_halo, partition as parallel_partition
     from intellfoam.solvers import native
     from intellfoam.spaces.mesh_topology import HexMesh
     from intellfoam.timeint.dual_time_pmg import step_rk324_embedded
