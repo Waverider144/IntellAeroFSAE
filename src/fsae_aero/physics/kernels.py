@@ -394,3 +394,22 @@ def cutcell_rk3_update_cuda_dev(
     )
     if rc:
         raise RuntimeError(f"fsae_cutcell_rk3_update_cuda_dev failed with code {rc}")
+
+
+def mrf_coriolis_cuda_dev(d_cell_ids, d_vol, d_omega, d_state, d_rhs, *, stream=0):
+    """Apply conservative MRF Coriolis sink -vol * (omega x u) directly on d_rhs."""
+    n_mrf = int(len(d_cell_ids))
+    if not n_mrf:
+        return
+    lib = extension()
+    fn = lib.fsae_mrf_coriolis_cuda_dev
+    fn.argtypes = [
+        ct.c_int, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_void_p
+    ]
+    fn.restype = ct.c_int
+    rc = fn(
+        n_mrf, int(d_cell_ids.data.ptr), int(d_vol.data.ptr), int(d_omega.data.ptr),
+        int(d_state.data.ptr), int(d_rhs.data.ptr), int(stream),
+    )
+    if rc:
+        raise RuntimeError(f"fsae_mrf_coriolis_cuda_dev failed with code {rc}")

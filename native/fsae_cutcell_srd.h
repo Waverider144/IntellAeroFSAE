@@ -65,6 +65,10 @@ int fsae_cutcell_rk3_update_cuda_dev(int n_own, int inc_row_stride,
                                      const double *d_inc, const double *d_n_inv,
                                      int stage_mode, double *d_out,
                                      void *stream);
+int fsae_mrf_coriolis_cuda_dev(int n_mrf, const int *d_cell_ids,
+                               const double *d_vol, const double *d_omega,
+                               const double *d_state, double *d_rhs,
+                               void *stream);
 int fsae_srd_local_bytes(void);
 #endif
 #undef DECLARE_SRD

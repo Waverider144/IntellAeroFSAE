@@ -12,6 +12,13 @@ from ..budget import BudgetExceededError
 from ..geometry.sdf_field import SignedDistanceField
 from ..physics import kernels
 from ..physics.ibm_ac_solver import IBMMesh
+from ..physics.rotating_wheel import (
+    coerce_wheels,
+    mrf_coriolis_source,
+    wheel_cylinder_mask,
+    wheel_omega_vector,
+    wheel_wall_velocity,
+)
 from .comm import get_mpi_comm, select_local_gpu
 from .domain_mesh import DistributedSubdomain, decompose_cutcell_mesh, decompose_ibm_mesh
 from .partition import compute_cell_weights, weighted_sfc_partition
@@ -127,6 +134,7 @@ class DistributedIBMACSolver:
         lg = self.sub.local_global_ids
         self.local_volume = mesh.volume[lg]
         self.local_dx = mesh.dx[lg]
+        self.local_centers = mesh.centers[lg]
         self.local_scale = self.dt / self.local_volume
         self.local_chi = sdf.indicator(phi[lg], self.eps)
         self.local_sigma = self.local_chi / self.eta
@@ -134,6 +142,38 @@ class DistributedIBMACSolver:
             np.asarray(cfg.get("body_velocity", (0.0, 0.0, 0.0)), dtype=float),
             (self.sub.n_total, 3),
         ).copy()
+        self.wheels = coerce_wheels(cfg.get("wheels"))
+        self._has_mrf_wheels = any(w.mode in ("mrf", "rotor_disk") for w in self.wheels)
+        self._wheel_band_vel = np.zeros((0, 3), dtype=float)
+        self._mrf_ids_l = np.empty(0, dtype=np.int32)
+        self._mrf_vol = np.empty(0, dtype=float)
+        self._mrf_omega = np.empty((0, 3), dtype=float)
+        if self.wheels:
+            w_vel, w_hit = wheel_wall_velocity(self.local_centers, self.wheels, self.speed)
+            self.local_body_vel[w_hit] = w_vel[w_hit]
+            if len(owned_band_g):
+                self._wheel_band_vel = wheel_wall_velocity(
+                    mesh.centers[owned_band_g],
+                    self.wheels,
+                    self.speed,
+                    normals=self.band_normals,
+                    tangential_only=True,
+                )[0]
+            own_pts = self.local_centers[: self.sub.n_owned]
+            mrf_idx_parts, mrf_w_parts = [], []
+            for w in self.wheels:
+                if w.mode == "mrf":
+                    r_rim = float(w.rim_radius or 0.72 * w.radius)
+                    mask = wheel_cylinder_mask(own_pts, w, radial_max=r_rim, pad=1.0)
+                    if np.any(mask):
+                        ids_m = np.flatnonzero(mask).astype(np.int32)
+                        om = wheel_omega_vector(w, self.speed)
+                        mrf_idx_parts.append(ids_m)
+                        mrf_w_parts.append(np.broadcast_to(om[None, :], (len(ids_m), 3)).copy())
+            if mrf_idx_parts:
+                self._mrf_ids_l = np.concatenate(mrf_idx_parts)
+                self._mrf_vol = self.local_volume[self._mrf_ids_l]
+                self._mrf_omega = np.vstack(mrf_w_parts)
         self.faces_packed = np.column_stack(
             [self.sub.faces[0], self.sub.faces[1], self.sub.face_dir_signed]
         ).astype(np.int32)
@@ -216,6 +256,16 @@ class DistributedIBMACSolver:
             self._d_wm_in = cp.asarray(wmin_host, dtype=cp.float64)
             self._d_wm_out = cp.empty((len(self.owned_band_l), 4), dtype=cp.float64)
             self._d_wm_a_rho = cp.asarray(self.band_area / self.rho, dtype=cp.float64)
+        self._has_wheel_band_vel = bool(
+            self._has_wm_gpu and len(self._wheel_band_vel) and np.any(self._wheel_band_vel != 0.0)
+        )
+        if self._has_wheel_band_vel:
+            self._d_wheel_band_vel = cp.asarray(self._wheel_band_vel, dtype=cp.float64)
+        self._has_mrf_gpu = bool(len(self._mrf_ids_l))
+        if self._has_mrf_gpu:
+            self._d_mrf_ids = cp.asarray(self._mrf_ids_l, dtype=cp.int32)
+            self._d_mrf_vol = cp.asarray(self._mrf_vol, dtype=cp.float64)
+            self._d_mrf_omega = cp.asarray(self._mrf_omega, dtype=cp.float64)
         self._cuda_ready = True
 
     def _gpu_stage(
@@ -295,11 +345,18 @@ class DistributedIBMACSolver:
                     self._d_band_ref_l, self._d_band_ref_w, d_eval, self._d_wm_in,
                     k_nn=self._k_nn, stream=self._c_stream.ptr,
                 )
+                if self._has_wheel_band_vel:
+                    self._d_wm_in[:, :3] -= self._d_wheel_band_vel
                 kernels.offwall_wall_model_cuda_dev(
                     self._d_wm_in, self._d_wm_out, self.rho, self.mu, law=self.law, stream=self._c_stream.ptr,
                 )
                 kernels.wm_scatter_cuda_dev(
                     self._d_band_l, self._d_wm_a_rho, self._d_wm_out, self._d_rhs, stream=self._c_stream.ptr,
+                )
+            if self._has_mrf_gpu:
+                kernels.mrf_coriolis_cuda_dev(
+                    self._d_mrf_ids, self._d_mrf_vol, self._d_mrf_omega,
+                    d_eval, self._d_rhs, stream=self._c_stream.ptr,
                 )
             if n_own:
                 kernels.ibm_rk3_stage_cuda_dev(
@@ -429,10 +486,15 @@ class DistributedIBMACSolver:
 
         if self.enable_wm and len(self.owned_band_l):
             u_ref = np.einsum("bk,bkj->bj", self.band_ref_weights, state[self.band_ref_l, 1:])
+            if len(self._wheel_band_vel):
+                u_ref = u_ref - self._wheel_band_vel
             shear = kernels.offwall_wall_model(
                 u_ref, self.band_normals, self.band_h_wm, self.rho, self.mu, law=self.law, **self.opts
             )[:, :3]
             rhs[self.owned_band_l, 1:] += shear * (self.band_area / self.rho)[:, None]
+        if self._has_mrf_wheels:
+            f_mrf = mrf_coriolis_source(self.local_centers, state, self.wheels, self.rho, self.speed)
+            rhs[:, 1:] += (self.local_volume / self.rho)[:, None] * f_mrf
         return rhs[:n_own]
 
     def _implicit_stage_owned(self, base: np.ndarray, state_eval: np.ndarray) -> np.ndarray:
@@ -458,6 +520,8 @@ class DistributedIBMACSolver:
         ).sum(0)
         if self.enable_wm and len(self.owned_band_l):
             u_ref = np.einsum("bk,bkj->bj", self.band_ref_weights, st[self.band_ref_l, 1:])
+            if len(self._wheel_band_vel):
+                u_ref = u_ref - self._wheel_band_vel
             shear = kernels.offwall_wall_model(
                 u_ref, self.band_normals, self.band_h_wm, self.rho, self.mu, law=self.law, **self.opts
             )[:, :3]

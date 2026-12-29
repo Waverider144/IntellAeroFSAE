@@ -469,6 +469,38 @@ extern "C" int fsae_cutcell_rk3_update_cuda_dev(
   return (int)cudaGetLastError();
 }
 
+__global__ void __launch_bounds__(128)
+mrf_coriolis_kernel(int n_mrf, const int *cell_ids, const double *vol,
+                    const double *omega, const double *state, double *rhs) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n_mrf)
+    return;
+  int c = cell_ids[i];
+  double v = vol[i];
+  double wx = omega[i * 3 + 0], wy = omega[i * 3 + 1], wz = omega[i * 3 + 2];
+  int o = c * 4;
+  double ux = state[o + 1], uy = state[o + 2], uz = state[o + 3];
+  rhs[o + 1] -= v * (wy * uz - wz * uy);
+  rhs[o + 2] -= v * (wz * ux - wx * uz);
+  rhs[o + 3] -= v * (wx * uy - wy * ux);
+}
+
+extern "C" int fsae_mrf_coriolis_cuda_dev(int n_mrf, const int *d_cell_ids,
+                                          const double *d_vol,
+                                          const double *d_omega,
+                                          const double *d_state, double *d_rhs,
+                                          void *stream) {
+  if (n_mrf < 0)
+    return -1;
+  if (n_mrf == 0)
+    return 0;
+  if (!d_cell_ids || !d_vol || !d_omega || !d_state || !d_rhs)
+    return -1;
+  mrf_coriolis_kernel<<<(n_mrf + 127u) / 128, 128, 0, (cudaStream_t)stream>>>(
+      n_mrf, d_cell_ids, d_vol, d_omega, d_state, d_rhs);
+  return (int)cudaGetLastError();
+}
+
 extern "C" int fsae_srd_local_bytes(void) {
   cudaFuncAttributes a, b;
   if (cudaFuncGetAttributes(&a, gather64_kernel) ||

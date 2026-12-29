@@ -15,6 +15,7 @@ from ..geometry import cutcell_builder
 from ..geometry.ingest import Surface, from_triangles
 from ..geometry.sdf_field import SignedDistanceField
 from . import kernels
+from .rotating_wheel import coerce_wheels, mrf_coriolis_source, wheel_wall_velocity
 
 
 @dataclass
@@ -170,6 +171,11 @@ class IBMACSolver:
             np.asarray(cfg.get("body_velocity", (0.0, 0.0, 0.0)), dtype=float),
             (len(mesh.dx), 3),
         ).copy()
+        self.wheels = coerce_wheels(cfg.get("wheels"))
+        self._has_mrf_wheels = any(w.mode in ("mrf", "rotor_disk") for w in self.wheels)
+        if self.wheels:
+            w_vel, w_hit = wheel_wall_velocity(mesh.centers, self.wheels, self.speed)
+            self.body_velocity[w_hit] = w_vel[w_hit]
 
         # Conservation-consistent Tamaki & Kawai (2021) WM-IBM off-wall reconstruction
         self.enable_wm = bool(cfg.get("ibm_wall_model", True))
@@ -178,6 +184,16 @@ class IBMACSolver:
         self.band_normals = mesh.sdf_data["normals"][self.band_ids]
         self.band_h_wm = 2.0 * mesh.dx[self.band_ids]
         self.band_area = mesh.dx[self.band_ids] ** 2
+        if self.wheels and len(self.band_ids):
+            self._wheel_band_vel = wheel_wall_velocity(
+                mesh.centers[self.band_ids],
+                self.wheels,
+                self.speed,
+                normals=self.band_normals,
+                tangential_only=True,
+            )[0]
+        else:
+            self._wheel_band_vel = np.zeros((0, 3), dtype=float)
         fluid_ids = np.flatnonzero(phi > 0.0)
         if len(self.band_ids) and len(fluid_ids):
             x_ref = (
@@ -213,6 +229,8 @@ class IBMACSolver:
         if not (self.enable_wm and len(self.band_ids)):
             return np.zeros((0, 3), dtype=float)
         u_ref = np.einsum("bk,bkj->bj", self.band_ref_weights, state[self.band_ref_cells, 1:])
+        if len(self._wheel_band_vel):
+            u_ref = u_ref - self._wheel_band_vel
         return kernels.offwall_wall_model(
             u_ref,
             self.band_normals,
@@ -277,6 +295,10 @@ class IBMACSolver:
         if self.enable_wm and len(self.band_ids):
             shear = self.wall_model_shear(state)
             rhs[self.band_ids, 1:] += shear * (self.band_area / self.rho)[:, None]
+
+        if self._has_mrf_wheels:
+            f_mrf = mrf_coriolis_source(self.mesh.centers, state, self.wheels, self.rho, self.speed)
+            rhs[:, 1:] += (self.mesh.volume / self.rho)[:, None] * f_mrf
 
         return rhs
 
