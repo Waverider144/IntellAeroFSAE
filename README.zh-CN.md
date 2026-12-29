@@ -21,9 +21,9 @@ flowchart LR
 ### 2. 三片式 FSAE 前翼高精度流固伴随优化（下压力提升 +223.8%，L/D 从 0.82 升至 2.20）
 ![FSAE Front Wing Adjoint Optimization E2E](docs/figures/front_wing_opt_e2e.svg)
 
-| Gate 3 二维三段翼 CST 伴随优化 | Gate 3 三维嵌入式前翼流固伴随优化 |
+| 二维三段翼高解析度 CST 流固伴随优化 | 三维高解析度三片式带端板 FSAE 前翼流固伴随优化 |
 | :---: | :---: |
-| ![Gate 3 2D Optimization](benchmarks/reports/gate3_2d.svg) | ![Gate 3 3D Optimization](benchmarks/reports/gate3_3d.svg) |
+| ![2D High-Res CST Section Optimization](docs/figures/fsae_wing_2d_section.svg) | ![3D High-Res 3-Element Front Wing Optimization](docs/figures/fsae_wing_3d_highres.svg) |
 
 ### 3. 多卡 MPI + 融合 CUDA 核函数与零硬编码盲测调度（8×RTX 4090 D）
 ![8x RTX 4090 D Fused CUDA Scaling](docs/figures/gpu_v3_scaling_speedup.svg)

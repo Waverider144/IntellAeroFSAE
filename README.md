@@ -21,9 +21,9 @@ flowchart LR
 ### 2. High-Precision FSAE Front Wing Adjoint Optimization (+223.8% Downforce, L/D 0.82 -> 2.20)
 ![FSAE Front Wing Adjoint Optimization E2E](docs/figures/front_wing_opt_e2e.svg)
 
-| Gate 3 2D Three-Element CST FSI-AD | Gate 3 3D Embedded Wing FSI-AD |
+| 2D Three-Element CST Wing FSI-AD | 3D High-Res Parametric Front Wing + Endplates FSI-AD |
 | :---: | :---: |
-| ![Gate 3 2D Optimization](benchmarks/reports/gate3_2d.svg) | ![Gate 3 3D Optimization](benchmarks/reports/gate3_3d.svg) |
+| ![2D High-Res CST Section Optimization](docs/figures/fsae_wing_2d_section.svg) | ![3D High-Res 3-Element Front Wing Optimization](docs/figures/fsae_wing_3d_highres.svg) |
 
 ### 3. Multi-GPU MPI + Fused CUDA Kernels & Zero-Hardcoding Blind Scheduler (8×RTX 4090 D)
 ![8x RTX 4090 D Fused CUDA Scaling](docs/figures/gpu_v3_scaling_speedup.svg)

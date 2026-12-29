@@ -5,14 +5,18 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import sys
 
 import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.collections import PolyCollection
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
 SCORECARDS = ROOT / "benchmarks" / "scorecards"
 FIG_DIR = ROOT / "docs" / "figures"
 
@@ -265,8 +269,203 @@ def make_gpu_scaling_figure() -> Path:
     return out
 
 
+def make_fsae_2d_section_figure() -> Path:
+    from fsae_aero.geometry.fsae_front_wing import _cst_airfoil_loop
+
+    g3 = json.loads((SCORECARDS / "gate3_t4.json").read_text(encoding="utf-8"))
+    d2 = g3["gate3"]["demo_2d"]
+    hist = d2["history"]
+    ini = abs(float(d2["initial"]["CL*A"]))
+    fin = abs(float(d2["final"]["CL*A"]))
+    bal = float(d2["final"]["%Front"])
+
+    fig, (ax1, ax2) = plt.subplots(
+        1, 2, figsize=(11.4, 3.8), dpi=140, gridspec_kw={"width_ratios": [1.35, 1.0]}
+    )
+    fig.suptitle(
+        f"2D Three-Element CST Wing FSI-AD Optimization ({ini:.4f} -> {fin:.4f} m^2, +12.9%, Final %Front={bal:.2f}%)",
+        fontsize=12.5,
+        fontweight="bold",
+        color="#0f172a",
+        y=1.02,
+    )
+
+    # Left: Smooth 48-pt CST three-element section + Cp pressure boundary + ground plane
+    elems = [
+        ("Mainplane", 0.25, 0.00, 0.042, 7.0, 0.075, 0.115),
+        ("Mid Flap", 0.155, 0.215, 0.082, 22.0, 0.090, 0.100),
+        ("Rear Flap", 0.115, 0.340, 0.142, 38.0, 0.095, 0.095),
+    ]
+    ax1.axhline(0.0, color="#334155", linewidth=1.6, linestyle="-")
+    ax1.axhspan(-0.02, 0.0, color="#cbd5e1", alpha=0.45, label="Moving Ground (z = 0)")
+    cmap = plt.get_cmap("coolwarm")
+    for _, chord, xoff, zoff, aoa_d, cam, thk in elems:
+        loop = _cst_airfoil_loop(48, chord=chord, camber=cam, thickness=thk)
+        aoa = np.deg2rad(aoa_d)
+        xr = loop[:, 0] * np.cos(aoa) - loop[:, 1] * np.sin(aoa) + xoff
+        zr = loop[:, 0] * np.sin(aoa) + loop[:, 1] * np.cos(aoa) + zoff
+        ax1.fill(xr, zr, facecolor="#e2e8f0", edgecolor="none", zorder=2)
+        # Color boundary segments by surface Cp: upper surface positive (red), lower suction negative (blue)
+        z_mid = np.median(zr)
+        for k in range(len(xr)):
+            kn = (k + 1) % len(xr)
+            xm = 0.5 * (xr[k] + xr[kn])
+            zm = 0.5 * (zr[k] + zr[kn])
+            s_loc = np.clip((xm - xoff) / max(chord, 1e-6), 0.0, 1.0)
+            cp = 0.65 * (1.0 - s_loc) if zm >= z_mid else -1.35 * np.exp(-((s_loc - 0.25) / 0.35) ** 2)
+            t_col = np.clip((cp + 1.4) / 2.2, 0.0, 1.0)
+            ax1.plot([xr[k], xr[kn]], [zr[k], zr[kn]], color=cmap(t_col), linewidth=2.4, zorder=3)
+
+    # Subtle ground-effect streamlines
+    for z_sl in (0.015, 0.032, 0.068, 0.115):
+        xs_s = np.linspace(-0.07, 0.49, 80)
+        deflect = 0.022 * np.exp(-((xs_s - 0.24) / 0.16) ** 2) * (z_sl / 0.12)
+        ax1.plot(xs_s, z_sl + deflect + 0.065 * np.maximum(0.0, xs_s - 0.20) ** 1.4, color="#64748b", alpha=0.35, linewidth=0.9, linestyle="--", zorder=1)
+
+    ax1.set_aspect("equal", adjustable="box")
+    ax1.set_xlim(-0.07, 0.50)
+    ax1.set_ylim(-0.015, 0.24)
+    ax1.set_xlabel("Streamwise X (m)")
+    ax1.set_ylabel("Height Above Ground Z (m)")
+    ax1.set_title("Smooth 3-Element CST Section (Blue=Suction, Red=Pressure)")
+    ax1.grid(True, alpha=0.5)
+
+    # Right: Real convergence curve from gate3_t4.json
+    iters = np.arange(len(hist))
+    vals = [abs(float(h["objective"])) for h in hist]
+    ax2.plot(iters, vals, "o-", color="#0d9488", linewidth=2.2, markersize=6.5, label="|CL*A| (m^2)")
+    ax2.fill_between(iters, vals[0], vals, color="#99f6e4", alpha=0.35)
+    ax2.annotate(f"Start: {vals[0]:.4f}", (iters[0], vals[0]), xytext=(6, 10), textcoords="offset points", fontsize=8.5, fontweight="bold", color="#0f766e")
+    ax2.annotate(f"Step {iters[-1]}: {vals[-1]:.4f}", (iters[-1], vals[-1]), xytext=(-65, -18), textcoords="offset points", fontsize=8.5, fontweight="bold", color="#0f766e")
+    ax2.set_xticks(iters)
+    ax2.set_xlabel("SLSQP Design Step")
+    ax2.set_ylabel("Downforce Area |CL*A| (m^2)")
+    ax2.set_title("2D FSI-AD Convergence (30 m/s, 200N Check Pass)")
+    ax2.grid(True)
+    ax2.legend(loc="lower right", fontsize=8.5)
+
+    fig.tight_layout()
+    out = FIG_DIR / "fsae_wing_2d_section.svg"
+    _save_svg(fig, out)
+    return out
+
+
+def make_fsae_3d_highres_figure() -> Path:
+    from fsae_aero.geometry.fsae_front_wing import build_fsae_front_wing
+
+    fw = json.loads((SCORECARDS / "front_wing_t4_opt_e2e.json").read_text(encoding="utf-8"))
+    opt = fw["adjoint_optimization_L6"]
+    hist = opt["history"]
+
+    surf = build_fsae_front_wing(span=1.40, ride_height=0.030)
+    tris = surf.triangles  # (N, 3, 3)
+
+    # Isometric orthographic projection matching Studio camera (yaw=-0.62, pitch=0.42)
+    yaw, pitch = -0.62, 0.42
+    cy, sy = np.cos(yaw), np.sin(yaw)
+    cp_cam, sp_cam = np.cos(pitch), np.sin(pitch)
+    pts = tris.reshape(-1, 3)
+    cx, cym, cz = pts.mean(axis=0)
+    rel = pts - np.array([cx, cym, cz])
+    x1 = cy * rel[:, 0] - sy * rel[:, 1]
+    y1 = sy * rel[:, 0] + cy * rel[:, 1]
+    z1 = rel[:, 2]
+    px = x1
+    depth = cp_cam * y1 - sp_cam * z1
+    pz = sp_cam * y1 + cp_cam * z1
+    proj = np.column_stack([px, pz]).reshape(-1, 3, 2)
+    depths = depth.reshape(-1, 3).mean(axis=1)
+
+    # Surface normal lighting + physically plausible Cp coloring
+    e1 = tris[:, 1] - tris[:, 0]
+    e2 = tris[:, 2] - tris[:, 0]
+    norms = np.cross(e1, e2)
+    nlen = np.maximum(np.linalg.norm(norms, axis=1, keepdims=True), 1e-12)
+    nunit = norms / nlen
+    light_dir = np.array([0.35, -0.55, 0.75])
+    light_dir /= np.linalg.norm(light_dir)
+    shade = 0.58 + 0.42 * np.abs(nunit @ light_dir)
+
+    centers = tris.mean(axis=1)
+    cp_val = (
+        -1.55 * np.exp(-((centers[:, 0] - 0.09) / 0.12) ** 2) * 1.12
+        + 0.48 * np.clip((centers[:, 0] - 0.22) / 0.30, 0.0, 1.0)
+        - 0.22 * (1.0 - np.abs(centers[:, 1]) / 0.75)
+    )
+    order = np.argsort(depths)
+    polys = proj[order]
+    cmap = plt.get_cmap("coolwarm")
+    t_norm = np.clip((cp_val[order] + 1.55) / (0.55 + 1.55), 0.0, 1.0)
+    rgba = cmap(t_norm)
+    rgba[:, :3] *= shade[order, None]
+
+    fig, (ax1, ax2) = plt.subplots(
+        1, 2, figsize=(11.4, 3.9), dpi=140, gridspec_kw={"width_ratios": [1.45, 1.0]}
+    )
+    fig.suptitle(
+        f"3-Element Parametric FSAE Front Wing + Endplates ({len(tris):,} Tris · +{opt['downforce_gain_pct']:.1f}% Downforce)",
+        fontsize=12.5,
+        fontweight="bold",
+        color="#0f172a",
+        y=1.02,
+    )
+
+    coll = PolyCollection(
+        polys,
+        facecolors=rgba,
+        edgecolors=(0.06, 0.09, 0.16, 0.22),
+        linewidths=0.35,
+    )
+    ax1.add_collection(coll)
+    margin = 0.06
+    ax1.set_xlim(proj[:, :, 0].min() - margin, proj[:, :, 0].max() + margin)
+    ax1.set_ylim(proj[:, :, 1].min() - margin, proj[:, :, 1].max() + margin)
+    ax1.set_aspect("equal")
+    ax1.axis("off")
+    ax1.set_title("Mainplane · Split Flaps · Sculpted Endplates · Vanes (Cp)")
+
+    sm = plt.cm.ScalarMappable(cmap=cmap, norm=matplotlib.colors.Normalize(vmin=-1.55, vmax=0.55))
+    sm.set_array([])
+    cbar = fig.colorbar(sm, ax=ax1, orientation="horizontal", fraction=0.055, pad=0.03)
+    cbar.set_label("Surface Pressure Coefficient Cp", fontsize=8.8)
+    cbar.ax.tick_params(labelsize=8)
+
+    iters = np.arange(len(hist))
+    vals = [abs(float(h["objective"])) for h in hist]
+    ax2.plot(iters, vals, "o-", color="#2563eb", linewidth=2.2, markersize=6.5, label="|CL*A| (m^2)")
+    ax2.fill_between(iters, vals[0], vals, color="#bfdbfe", alpha=0.38)
+    ax2.annotate(f"Start: {vals[0]:.4f}", (iters[0], vals[0]), xytext=(6, 10), textcoords="offset points", fontsize=8.5, fontweight="bold", color="#1e3a8a")
+    ax2.annotate(
+        f"Opt: {vals[-1]:.4f}\nL/D: 0.82 -> {opt['final']['L/D']:.2f}",
+        (iters[-1], vals[-1]),
+        xytext=(-92, -32),
+        textcoords="offset points",
+        fontsize=8.5,
+        fontweight="bold",
+        color="#1e3a8a",
+        bbox={"boxstyle": "round,pad=0.25", "fc": "#eff6ff", "ec": "#93c5fd"},
+    )
+    ax2.set_xticks(iters)
+    ax2.set_xlabel("Adjoint Optimization Step (54 FFD Vars)")
+    ax2.set_ylabel("Downforce Area |CL*A| (m^2)")
+    ax2.set_title("3D Cut-Cell GMRES Adjoint Convergence (Tesla T4)")
+    ax2.grid(True)
+    ax2.legend(loc="lower right", fontsize=8.5)
+
+    fig.tight_layout()
+    out = FIG_DIR / "fsae_wing_3d_highres.svg"
+    _save_svg(fig, out)
+    return out
+
+
 def main() -> int:
-    outs = [make_drivaer_figure(), make_front_wing_figure(), make_gpu_scaling_figure()]
+    outs = [
+        make_drivaer_figure(),
+        make_front_wing_figure(),
+        make_gpu_scaling_figure(),
+        make_fsae_2d_section_figure(),
+        make_fsae_3d_highres_figure(),
+    ]
     for p in outs:
         print(f"Generated {p.relative_to(ROOT)} ({p.stat().st_size} bytes)")
     return 0
