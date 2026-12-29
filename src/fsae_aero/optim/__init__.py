@@ -3,6 +3,7 @@
 from .fsi_adjoint import CoupledFSIAdjoint, RigidAeroAdjoint
 from .driver import FSAEAeroStructOptimizer, FSAEConstraintSet
 from .parameterization import (
+    CamberThicknessCST,
     CompositeAeroStructParam,
     CSTAirfoil,
     FFDCage,
@@ -10,6 +11,7 @@ from .parameterization import (
 )
 
 __all__ = [
+    "CamberThicknessCST",
     "CoupledFSIAdjoint",
     "RigidAeroAdjoint",
     "CompositeAeroStructParam",

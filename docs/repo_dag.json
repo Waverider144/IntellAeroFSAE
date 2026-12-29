@@ -5,7 +5,7 @@
     "python_module_count": 86,
     "internal_edge_count": 254,
     "cycle_count": 2,
-    "test_file_count": 39,
+    "test_file_count": 40,
     "hard_invariants": [
       "Approach 2A boundary: ONLY src/fsae_aero/compat.py may import intellfoam (enforced by tests/test_repo_hygiene_2a.py).",
       "Zero-overhead AD switch: --diff off bypasses adjoint allocations and solves completely.",
@@ -2048,7 +2048,7 @@
       "id": "fsae_aero.optim",
       "path": "src/fsae_aero/optim/__init__.py",
       "layer": "L4_optim_post_validation",
-      "lines": 21,
+      "lines": 23,
       "docstring": "Independent shape maps and constrained aerostructural optimization.",
       "classes": [],
       "public_functions": [],
@@ -2063,6 +2063,7 @@
       ],
       "related_tests": [
         "tests/test_cad_component_adjoint.py",
+        "tests/test_camber_thickness_cst.py",
         "tests/test_gate3_optim_units.py",
         "tests/test_tolerance_sensitivity.py"
       ]
@@ -2120,11 +2121,12 @@
       "id": "fsae_aero.optim.parameterization",
       "path": "src/fsae_aero/optim/parameterization.py",
       "layer": "L4_optim_post_validation",
-      "lines": 287,
+      "lines": 417,
       "docstring": "Surface maps with flat design vectors and matrix-free reverse products.",
       "classes": [
         "FFDCage",
         "CSTAirfoil",
+        "CamberThicknessCST",
         "MultiElementWingParam",
         "CompositeAeroStructParam"
       ],
@@ -3551,6 +3553,7 @@
     "tests/test_audit_hardening.py",
     "tests/test_blind_scheduler.py",
     "tests/test_cad_component_adjoint.py",
+    "tests/test_camber_thickness_cst.py",
     "tests/test_catpart_e2e.py",
     "tests/test_cli_gui_r1_r4_parity.py",
     "tests/test_desktop_client.py",

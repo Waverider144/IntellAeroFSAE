@@ -190,6 +190,136 @@ class CSTAirfoil(_Surface):
         return self._dz.T @ dz.reshape(-1, len(self._x)).sum(axis=0)
 
 
+class CamberThicknessCST(_Surface):
+    """Decoupled chordwise camber and thickness CST section with analytical VJP.
+
+    Design vector order is [camber_weights (n_camber), thickness_weights
+    (n_thickness), te_thickness]. Camber weights deform the mean camber line
+    z_c(t) without altering section thickness, while thickness weights and
+    te_thickness scale the symmetric half-thickness envelope z_t(t).
+    """
+
+    def __init__(
+        self,
+        n_camber=4,
+        n_thickness=3,
+        *,
+        chord=1.0,
+        n_points=81,
+        span_stations=None,
+        min_thickness_ratio=0.06,
+    ):
+        n_c, n_t, m = index(n_camber), index(n_thickness), index(n_points)
+        if (
+            n_c < 1
+            or n_t < 1
+            or m < 3
+            or not np.isfinite(chord)
+            or chord <= 0
+            or not np.isfinite(min_thickness_ratio)
+            or min_thickness_ratio < 0
+        ):
+            raise ValueError("invalid CamberThicknessCST counts, chord or min_thickness_ratio")
+
+        self.n_camber = n_c
+        self.n_thickness = n_t
+        self.chord = float(chord)
+        self.min_thickness_ratio = float(min_thickness_ratio)
+        self.n_design = n_c + n_t + 1
+
+        t = (1.0 - np.cos(np.linspace(0.0, np.pi, m))) / 2.0
+        self._t = t
+        self._c_basis = (self.chord * t * (1.0 - t))[:, None] * _bernstein(t, n_c)
+        self._t_basis = (0.5 * self.chord * np.sqrt(t) * (1.0 - t))[:, None] * _bernstein(t, n_t)
+
+        self._dz = np.zeros((2 * m - 1, self.n_design))
+        self._dz[:m, :n_c] = self._c_basis[::-1]
+        self._dz[m:, :n_c] = self._c_basis[1:]
+        self._dz[:m, n_c : n_c + n_t] = self._t_basis[::-1]
+        self._dz[m:, n_c : n_c + n_t] = -self._t_basis[1:]
+        self._dz[:, -1] = np.r_[t[::-1], -t[1:]] / 2.0
+
+        self._x = self.chord * np.r_[t[::-1], t[1:]]
+        self.stations = None
+        if span_stations is None:
+            self.surface_shape = (len(self._x), 2)
+        else:
+            self.stations = _array(span_stations, (len(span_stations),)).copy()
+            if not self.stations.size:
+                raise ValueError("expected at least one span station")
+            self.surface_shape = (self.stations.size * len(self._x), 3)
+
+    def camber_line(self, x_d):
+        """Return (m, 2) chordwise (x, z_c) points of the mean camber line."""
+        x = _array(x_d, (self.n_design,))
+        zc = self._c_basis @ x[: self.n_camber]
+        return np.column_stack((self.chord * self._t, zc))
+
+    def thickness_distribution(self, x_d):
+        """Return (m, 2) chordwise (x, thickness) points independent of camber."""
+        x = _array(x_d, (self.n_design,))
+        n_c, n_t = self.n_camber, self.n_thickness
+        wt = x[n_c : n_c + n_t]
+        te = x[-1]
+        thick = 2.0 * (self._t_basis @ wt) + te * self._t
+        return np.column_stack((self.chord * self._t, thick))
+
+    def thickness_constraint(self, x_d):
+        """Return (margin >= 0, analytical grad) enforcing interior t/c >= min_thickness_ratio."""
+        x = _array(x_d, (self.n_design,))
+        n_c, n_t = self.n_camber, self.n_thickness
+        wt = x[n_c : n_c + n_t]
+        te = x[-1]
+        ratio = (2.0 * (self._t_basis @ wt) + te * self._t) / self.chord
+        interior = (self._t >= 0.15) & (self._t <= 0.85)
+        idxs = np.flatnonzero(interior)
+        if not idxs.size:
+            idxs = np.array([len(self._t) // 2])
+        idx = int(idxs[int(np.argmin(ratio[idxs]))])
+        margin = float(ratio[idx] - self.min_thickness_ratio)
+        grad = np.zeros(self.n_design)
+        grad[n_c : n_c + n_t] = 2.0 * self._t_basis[idx] / self.chord
+        grad[-1] = self._t[idx] / self.chord
+        return margin, grad
+
+    def safe_bounds(
+        self,
+        x_d,
+        *,
+        camber_radius=0.22,
+        thickness_radius=0.06,
+        te_radius=0.0,
+        min_t_weight=0.08,
+    ):
+        """Return (lower, upper) design bounds guaranteeing strictly positive interior thickness."""
+        x = _array(x_d, (self.n_design,))
+        n_c, n_t = self.n_camber, self.n_thickness
+        lo = np.empty(self.n_design)
+        hi = np.empty(self.n_design)
+        lo[:n_c] = x[:n_c] - camber_radius
+        hi[:n_c] = x[:n_c] + camber_radius
+        lo[n_c : n_c + n_t] = np.maximum(min_t_weight, x[n_c : n_c + n_t] - thickness_radius)
+        hi[n_c : n_c + n_t] = np.maximum(lo[n_c : n_c + n_t], x[n_c : n_c + n_t] + thickness_radius)
+        lo[-1] = max(0.0, x[-1] - te_radius)
+        hi[-1] = max(lo[-1], x[-1] + te_radius)
+        return lo, hi
+
+    def eval_surface(self, x_d):
+        z = self._dz @ _array(x_d, (self.n_design,))
+        if self.stations is None:
+            return np.column_stack((self._x, z))
+        result = np.empty(self.surface_shape).reshape(len(self.stations), -1, 3)
+        result[..., 0] = self._x
+        result[..., 1] = self.stations[:, None]
+        result[..., 2] = z
+        return result.reshape(self.surface_shape)
+
+    def vjp(self, x_d, dL_dXs):
+        _array(x_d, (self.n_design,))
+        dz = _array(dL_dXs, self.surface_shape)[:, -1]
+        return self._dz.T @ dz.reshape(-1, len(self._x)).sum(axis=0)
+
+
 class MultiElementWingParam(_Surface):
     """Rig fixed point clouds or independent parametric wing elements.
 
