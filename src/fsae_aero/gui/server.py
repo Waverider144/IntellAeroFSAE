@@ -49,6 +49,24 @@ class StudioAppState:
             self.pipeline = self._new_pipeline()
             return self.pipeline.snapshot()
 
+    def clear_solution(self) -> dict[str, Any]:
+        with self.lock:
+            if self.running:
+                raise RuntimeError("Cannot clear while a pipeline run is active")
+            return self.pipeline.clear_solution()
+
+    def initialize_solution(self) -> dict[str, Any]:
+        with self.lock:
+            if self.running:
+                raise RuntimeError("Cannot initialize while a pipeline run is active")
+            self.running = True
+            pipe = self.pipeline
+        try:
+            return pipe.initialize_solution()
+        finally:
+            with self.lock:
+                self.running = False
+
     def update_param(self, stage_id: str, key: str, value: Any) -> dict[str, Any]:
         with self.lock:
             if self.running:
@@ -180,6 +198,14 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/pipeline/reset":
                 snap = self.server.app.reset_pipeline()
+                self._send_json({"ok": True, "pipeline": snap})
+                return
+            if path == "/api/pipeline/clear":
+                snap = self.server.app.clear_solution()
+                self._send_json({"ok": True, "pipeline": snap})
+                return
+            if path == "/api/pipeline/init":
+                snap = self.server.app.initialize_solution()
                 self._send_json({"ok": True, "pipeline": snap})
                 return
             self.send_error(HTTPStatus.NOT_FOUND)

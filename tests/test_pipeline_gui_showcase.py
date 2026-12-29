@@ -108,6 +108,28 @@ def test_cli_pipeline_with_adjoint_and_gui_server(tmp_path, capsys):
         assert ran["ok"]
         assert all(s["status"] == "converged" for s in ran["pipeline"]["stages"])
         assert ran["pipeline"]["tolerance"]["tornado"][0]["cla_1sigma_pct"] > 0
+        assert len(ran["pipeline"]["residual_history"]) >= 1
+        assert len(ran["pipeline"]["design_table"]) >= 1
+
+        req_clr = Request(
+            f"{base}/api/pipeline/clear",
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        clr = json.loads(urlopen(req_clr, timeout=15).read().decode("utf-8"))
+        assert clr["ok"] and clr["pipeline"]["residual_history"] == []
+
+        req_init = Request(
+            f"{base}/api/pipeline/init",
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        inited = json.loads(urlopen(req_init, timeout=30).read().decode("utf-8"))
+        assert inited["ok"]
+        inited_st = {s["stage_id"]: s["status"] for s in inited["pipeline"]["stages"]}
+        assert inited_st["physics_fsi"] == "converged" and inited_st["solve"] == "idle"
     finally:
         server.shutdown()
         server.server_close()

@@ -15,18 +15,18 @@ from .server import StudioAppState
 from ..workflows.showcase import load_showcase_case, load_showcase_catalog
 
 PALETTE = {
-    "bg": "#14181f",
-    "panel": "#1b2029",
-    "elev": "#222834",
-    "input": "#12161d",
-    "border": "#2e3646",
-    "text": "#e6ecf5",
-    "sec": "#94a3b8",
-    "accent": "#3b82f6",
-    "ok": "#22c55e",
-    "warn": "#f59e0b",
-    "err": "#ef4444",
-    "cyan": "#0ea5e9",
+    "bg": "#e2e5ea",
+    "panel": "#ffffff",
+    "elev": "#eef0f3",
+    "input": "#ffffff",
+    "border": "#c5cbd3",
+    "text": "#1e293b",
+    "sec": "#475569",
+    "accent": "#2563eb",
+    "ok": "#16a34a",
+    "warn": "#d97706",
+    "err": "#dc2626",
+    "cyan": "#0284c7",
 }
 
 SHORT_LABELS = {
@@ -317,7 +317,7 @@ class IntellAeroTkApp:
         )
 
         self.scene_canvas = tk.Canvas(
-            tab_scene, bg="#10151e", highlightthickness=0
+            tab_scene, bg="#e4eef9", highlightthickness=0
         )
         self.scene_canvas.pack(fill=tk.BOTH, expand=True)
         self.scene_canvas.bind("<ButtonPress-1>", self._on_drag_start)
@@ -461,6 +461,16 @@ class IntellAeroTkApp:
         c.delete("all")
         W = max(c.winfo_width(), 400)
         H = max(c.winfo_height(), 280)
+        # Classic sky-blue-to-white vertical gradient background
+        bands = 16
+        for b in range(bands):
+            t = b / (bands - 1)
+            r = int(175 + t * (255 - 175))
+            g = int(198 + t * (255 - 198))
+            bl = int(226 + t * (255 - 226))
+            y0 = int(b * H / bands)
+            y1 = int((b + 1) * H / bands) + 1
+            c.create_rectangle(0, y0, W, y1, fill=f"#{r:02x}{g:02x}{bl:02x}", outline="")
         mesh = self._current_mesh()
         if not mesh or not mesh.get("triangles"):
             c.create_text(
@@ -520,17 +530,34 @@ class IntellAeroTkApp:
             fill=PALETTE["text"],
             font=("Monospace", 9),
         )
-        # Orientation triad
+        # Classic horizontal bottom-right colorbar + bottom-left triad
+        cb_w, cb_x0, cb_y0 = 210, W - 230, H - 30
+        c.create_text(
+            cb_x0 + cb_w / 2,
+            cb_y0 - 20,
+            text=field_name,
+            fill="#0f172a",
+            font=("Sans", 9, "bold"),
+        )
+        c.create_text(cb_x0, cb_y0 - 6, anchor=tk.SW, text=f"{vmin:.3g}", fill="#0f172a", font=("Monospace", 8))
+        c.create_text(cb_x0 + cb_w / 2, cb_y0 - 6, anchor=tk.S, text=f"{(vmin+vmax)/2:.3g}", fill="#0f172a", font=("Monospace", 8))
+        c.create_text(cb_x0 + cb_w, cb_y0 - 6, anchor=tk.SE, text=f"{vmax:.3g}", fill="#0f172a", font=("Monospace", 8))
+        for s in range(28):
+            sx0 = cb_x0 + s * cb_w / 28
+            sx1 = cb_x0 + (s + 1) * cb_w / 28 + 1
+            c.create_rectangle(sx0, cb_y0, sx1, cb_y0 + 12, fill=lut_hex(s / 27.0, field_name), outline="")
+        c.create_rectangle(cb_x0, cb_y0, cb_x0 + cb_w, cb_y0 + 12, outline="#475569")
+
         tx, ty = 46, H - 46
         for vec, col, lbl in (
-            ([1, 0, 0], "#ef4444", "X"),
-            ([0, 1, 0], "#22c55e", "Y"),
-            ([0, 0, 1], "#3b82f6", "Z"),
+            ([1, 0, 0], "#dc2626", "X"),
+            ([0, 1, 0], "#16a34a", "Y"),
+            ([0, 0, 1], "#2563eb", "Z"),
         ):
             q = project_vertices(np.asarray([vec]), self.yaw, self.pitch)[0]
             ex, ey = tx + 22 * q[0], ty - 22 * q[2]
             c.create_line(tx, ty, ex, ey, fill=col, width=2)
-            c.create_text(ex + 5, ey, text=lbl, fill=col, font=("Sans", 8, "bold"))
+            c.create_text(ex + 5, ey, text=lbl, fill="#0f172a", font=("Sans", 8, "bold"))
 
     def _render_plot(self) -> None:
         c = self.plot_canvas
