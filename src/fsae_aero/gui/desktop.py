@@ -74,9 +74,11 @@ def _has_tkinter() -> bool:
 def detect_desktop_backend(preferred: str = "auto") -> str:
     """Pick best available native desktop window backend."""
     if preferred != "auto":
-        if preferred not in ("webview", "qt", "app", "tk"):
+        if preferred not in ("webview", "qt", "qt_gl", "app", "tk"):
             raise ValueError(f"Unsupported desktop backend: {preferred}")
         return preferred
+    if find_spec("PySide6") is not None and find_spec("OpenGL") is not None:
+        return "qt_gl"
     if find_spec("webview") is not None:
         return "webview"
     if _has_qt_webengine() is not None:
@@ -85,7 +87,7 @@ def detect_desktop_backend(preferred: str = "auto") -> str:
         return "app"
     if _has_tkinter():
         return "tk"
-    raise RuntimeError("No local desktop GUI toolkit (webview, qt, app, or tk) found")
+    raise RuntimeError("No local desktop GUI toolkit (qt_gl, webview, qt, app, or tk) found")
 
 
 def _launch_app_window(
@@ -153,6 +155,10 @@ def launch_desktop(
 ) -> int:
     """Launch IntellAero-FSAE Studio as a standalone local desktop window."""
     chosen = detect_desktop_backend(window)
+    if chosen == "qt_gl":
+        from .qt_app import launch_qt_gl
+
+        return launch_qt_gl(preset_path=preset_path, backend=backend, cad_path=cad_path)
     if chosen == "tk":
         from .tk_app import launch_tk
 
@@ -238,7 +244,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("case", nargs="?", default="presets/fsae_pipeline.yaml")
     parser.add_argument(
         "--window",
-        choices=("auto", "webview", "qt", "app", "tk"),
+        choices=("auto", "qt_gl", "webview", "qt", "app", "tk"),
         default="auto",
     )
     parser.add_argument(

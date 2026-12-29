@@ -13,6 +13,8 @@ geom = ["trimesh>=4.0"]
 torch = ["torch>=2.2"]
 viz = ["matplotlib>=3.8"]
 desktop = ["pywebview>=5.0"]
+qt = ["PySide6>=6.7", "PyOpenGL>=3.1.7"]
+qt-test = ["pytest-qt>=4.4"]
 test = ["pytest>=8.0"]
 
 [project.scripts]

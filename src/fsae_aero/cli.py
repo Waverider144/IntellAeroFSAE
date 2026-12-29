@@ -790,7 +790,7 @@ def main(argv=None):
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument(
         "--window",
-        choices=("auto", "webview", "qt", "app", "tk"),
+        choices=("auto", "qt_gl", "webview", "qt", "app", "tk"),
         default="auto",
     )
     parser.add_argument("--install-shortcut", action="store_true")
