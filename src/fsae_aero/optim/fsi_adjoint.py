@@ -14,9 +14,11 @@ import numpy as np
 
 from .. import compat
 from ..budget import BudgetExceededError
+from ..geometry import cutcell_builder, ingest
 from ..geometry.ingest import Surface
 from ..geometry.sensitivity import CutCellVJP
-from ..physics.steady_ac import Linearization
+from ..physics.cutcell_ac_solver import CutCellACSolver
+from ..physics.steady_ac import Linearization, steady_solve
 
 
 class LoadTransfer:
@@ -245,4 +247,166 @@ class CoupledFSIAdjoint:
         stiff_grads["objective"] = stiff_grads["CL*A"]
         self.last_surface_gradients = surface_grads
         self.last_stiffness_gradients = stiff_grads
+        return values, grad
+
+
+class RigidAeroAdjoint:
+    """Pure-fluid discrete adjoint optimizer model for external 3D CAD surfaces."""
+
+    def __init__(
+        self,
+        vertices: np.ndarray,
+        triangles: np.ndarray,
+        tags: np.ndarray,
+        param: Any,
+        cfg: dict[str, Any],
+        plan: dict[str, Any],
+        backend: str = "native_cpu",
+        *,
+        domain: dict[str, Any],
+        linear_solver: str = "auto",
+        max_wall_sec: float | None = None,
+    ) -> None:
+        self.reference = np.asarray(vertices, dtype=float).copy()
+        self.triangles = np.asarray(triangles, dtype=int).copy()
+        self.tags = np.asarray(tags)
+        self.param = param
+        self.cfg = cfg
+        self.plan = plan
+        self.backend = backend
+        self.domain = dict(domain)
+        self.linear_solver = linear_solver
+        self.deadline = None if max_wall_sec is None else perf_counter() + max_wall_sec
+        ad = cfg.get("differentiation", {})
+        self.enabled = ad.get("enabled", True) and ad.get("mode", "adjoint") == "adjoint"
+        self.flow_cfg = dict(
+            cfg,
+            steps=max(25, int(cfg.get("steps", 25))),
+            farfield=True,
+            cfl=0.8,
+            tolerance=max(float(cfg.get("fsi", {}).get("fluid_tol", 1e-6)), 1e-7),
+            linear_solver=linear_solver,
+        )
+        self.evaluations = 0
+        self.iterations = 0
+        self.fluid: CutCellACSolver | None = None
+        self.vertices = self.reference.copy()
+        self.last_surface_gradients: dict[str, np.ndarray] = {}
+        self.last_metrics: dict[str, float] | None = None
+
+    def remaining(self) -> float | None:
+        if self.deadline is not None:
+            t = self.deadline - perf_counter()
+            if t <= 0:
+                raise BudgetExceededError("CAD adjoint optimization exceeded --max-wall-sec")
+            return t
+        return None
+
+    def grad_enabled(self) -> bool:
+        torch = sys.modules.get("torch")
+        return self.enabled and (torch is None or torch.is_grad_enabled())
+
+    def forward(self, x: np.ndarray) -> dict[str, float]:
+        self.remaining()
+        verts = self.param.eval_surface(x)
+        if not np.isfinite(verts).all() or verts[:, 2].min() <= 0:
+            raise ValueError("Deformed CAD geometry intersects ground or is non-finite")
+        self.vertices = verts
+        surface = Surface(verts[self.triangles], self.tags)
+        mesh = cutcell_builder.build(surface, enforce_2to1=True, **self.domain)
+        if float(np.max(abs(mesh.closure()))) > 1e-12:
+            raise ValueError("Invalid Cut-Cell closure during CAD optimization")
+        ac = CutCellACSolver(mesh, self.flow_cfg, self.plan, self.backend)
+        if self.fluid is not None:
+            from ..physics.coupled_fsi import _warm_start
+
+            _warm_start(ac, self.fluid)
+        else:
+            warm_cfg = dict(self.flow_cfg, steps=min(20, int(self.flow_cfg.get("steps", 20))))
+            ac_warm = CutCellACSolver(mesh, warm_cfg, self.plan, self.backend)
+            ac_warm.state = ac.state
+            ac_warm.forward(self.remaining())
+        try:
+            res = steady_solve(ac, self.remaining(), linear_solver=self.linear_solver)
+        except RuntimeError:
+            warm_cfg = dict(self.flow_cfg, steps=35)
+            prev_cfg = ac.cfg
+            ac.cfg = warm_cfg
+            ac.forward(self.remaining())
+            ac.cfg = prev_cfg
+            res = steady_solve(ac, self.remaining(), linear_solver=self.linear_solver)
+
+        self.fluid = ac
+        self.evaluations += 1
+        force = ac.forces(ac.state)
+        q = 0.5 * ac.rho * ac.speed**2
+        total_f = force.sum(0)
+        lift = float(total_f[2] / q)
+        drag = float(total_f[0] / q)
+        wb = float(self.cfg.get("wheelbase", 1.55))
+        front_pct = (
+            float(100.0 * (force[:, 2] * (1.0 - mesh.facet_center[:, 0] / wb)).sum() / max(abs(total_f[2]), 1e-12))
+            if abs(total_f[2]) > 1e-12
+            else 50.0
+        )
+        metrics = {
+            "objective": lift,
+            "CL*A": lift,
+            "CD*A": drag,
+            "L/D": float(-lift / max(abs(drag), 1e-12)),
+            "%Front": front_pct,
+            "h_front_mm": float(1000.0 * verts[:, 2].min()),
+            "steps": int(res["steps"]),
+            "residual": float(res["residual"]),
+        }
+        self.last_metrics = metrics
+        return metrics
+
+    def __call__(
+        self, x: np.ndarray, *, compute_grad: bool = True
+    ) -> dict[str, float] | tuple[dict[str, float], dict[str, np.ndarray]]:
+        if not compute_grad or not self.grad_enabled():
+            return self.forward(x)
+        return self._differentiate(x)
+
+    def _differentiate(self, x: np.ndarray) -> tuple[dict[str, float], dict[str, np.ndarray]]:
+        values = self.forward(x)
+        assert self.fluid is not None
+        ac = self.fluid
+        m = ac.mesh
+        lin = Linearization(ac, linear_solver=self.linear_solver)
+        geom = CutCellVJP(Surface(self.vertices[self.triangles], self.tags), m, **ac.opts)
+        force = ac.forces(ac.state)
+        q = 0.5 * ac.rho * ac.speed**2
+        wb = float(self.cfg.get("wheelbase", 1.55))
+        grad: dict[str, np.ndarray] = {}
+        surface_grads: dict[str, np.ndarray] = {}
+        zero = np.zeros_like(self.vertices)
+        height = zero.copy()
+        height[self.vertices[:, 2].argmin(), 2] = 1000.0
+        grad["h_front_mm"] = self.param.vjp(x, height)
+        surface_grads["h_front_mm"] = height
+
+        for name in ("CL*A", "CD*A", "%Front"):
+            bf = np.zeros_like(force)
+            centroid = np.zeros_like(bf)
+            if name in ("CL*A", "CD*A"):
+                bf[:, 2 if name == "CL*A" else 0] = 1.0 / q
+            else:
+                denom = q * values["CL*A"]
+                if abs(denom) > 1e-12:
+                    bf[:, 2] = (100.0 * (1.0 - m.facet_center[:, 0] / wb) - values["%Front"]) / denom
+                    centroid[:, 0] = -100.0 * force[:, 2] / (wb * denom)
+            psi = lin.transpose(-lin.load_state(bf))
+            seeds = lin.geometry(psi, bf, centroid)
+            gx = geom(**seeds)
+            bx = zero.copy()
+            np.add.at(bx, self.triangles, gx)
+            self.iterations += 1
+            surface_grads[name] = bx
+            grad[name] = self.param.vjp(x, bx)
+
+        grad["objective"] = grad["CL*A"]
+        surface_grads["objective"] = surface_grads["CL*A"]
+        self.last_surface_gradients = surface_grads
         return values, grad

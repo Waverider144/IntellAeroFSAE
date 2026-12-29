@@ -65,7 +65,13 @@ class Linearization:
     pullback. The graph and discrete donor choices are locally constant.
     """
 
-    def __init__(self, ac: Any) -> None:
+    def __init__(
+        self,
+        ac: Any,
+        *,
+        linear_solver: str | None = None,
+        direct_limit: int = 4096,
+    ) -> None:
         if (
             not ac.cfg.get("farfield")
             or ac.boxes
@@ -74,6 +80,9 @@ class Linearization:
             or ac.wheel_velocity.any()
         ):
             raise ValueError("steady linearization requires the wing farfield model")
+        mode = linear_solver or ac.cfg.get("linear_solver", "auto")
+        if mode not in ("auto", "direct", "gmres", "bicgstab"):
+            raise ValueError(f"unsupported linear_solver: {mode}")
         self.ac = ac
         m = ac.mesh
         U = ac.state
@@ -164,10 +173,78 @@ class Linearization:
         L = g.M @ sparse.diags(1 / g.N)
         self.P = L.T @ sparse.diags(ac.dt / np.where(g.V_hat > 0, g.V_hat, ac.dt)) @ L
         self.J = sparse.kron(self.P, sparse.eye(4), format="csc") @ J
-        self.lu = sparse.linalg.splu(self.J.tocsc())
+        self.solver_mode = (
+            ("direct" if len(U) <= direct_limit else "gmres")
+            if mode == "auto"
+            else mode
+        )
+        self.lu = None
+        self._M = None
+        self._MT = None
+        if self.solver_mode == "direct":
+            self.lu = sparse.linalg.splu(self.J.tocsc())
+        else:
+            coo = self.J.tocoo()
+            same_cell = (coo.row // 4) == (coo.col // 4)
+            n_cells = len(U)
+            diag_blocks = np.zeros((n_cells, 4, 4), dtype=float)
+            np.add.at(
+                diag_blocks,
+                (coo.row[same_cell] // 4, coo.row[same_cell] % 4, coo.col[same_cell] % 4),
+                coo.data[same_cell],
+            )
+            dets = np.linalg.det(diag_blocks)
+            bad = ~np.isfinite(dets) | (np.abs(dets) < 1e-24)
+            if np.any(bad):
+                diag_blocks[bad] += 1e-12 * np.eye(4)
+            inv_blocks = np.linalg.inv(diag_blocks)
+            inv_blocks_t = inv_blocks.transpose(0, 2, 1)
+            n_dof = U.size
+            self._M = sparse.linalg.LinearOperator(
+                (n_dof, n_dof),
+                matvec=lambda x: np.einsum("nij,nj->ni", inv_blocks, x.reshape(-1, 4)).ravel(),
+                dtype=float,
+            )
+            self._MT = sparse.linalg.LinearOperator(
+                (n_dof, n_dof),
+                matvec=lambda x: np.einsum("nji,nj->ni", inv_blocks, x.reshape(-1, 4)).ravel(),
+                dtype=float,
+            )
+
+    def solve(
+        self,
+        rhs: np.ndarray,
+        *,
+        transpose: bool = False,
+        rtol: float = 1e-10,
+        maxiter: int = 400,
+    ) -> np.ndarray:
+        """Solve J x = rhs (or J^T x = rhs) using direct LU or preconditioned Krylov."""
+        b = np.asarray(rhs, dtype=float).ravel()
+        norm_b = float(np.linalg.norm(b))
+        if norm_b == 0.0:
+            return np.zeros_like(b)
+        if self.lu is not None:
+            return self.lu.solve(b, trans="T" if transpose else "N")
+        A = (self.J.T if transpose else self.J).tocsr()
+        M = self._MT if transpose else self._M
+        method = sparse.linalg.gmres if self.solver_mode == "gmres" else sparse.linalg.bicgstab
+        kw = {"restart": 50} if self.solver_mode == "gmres" else {}
+        x, _info = method(A, b, M=M, rtol=rtol, atol=0.0, maxiter=maxiter, **kw)
+        rel = float(np.linalg.norm(A @ x - b) / norm_b)
+        tol_ok = max(1e-5, rtol * 1e3)
+        if not np.isfinite(rel) or rel > tol_ok:
+            if len(b) <= 60_000:
+                ilu = sparse.linalg.spilu(A.tocsc(), drop_tol=1e-3, fill_factor=10)
+                M_ilu = sparse.linalg.LinearOperator(A.shape, matvec=ilu.solve, dtype=float)
+                x, _ = method(A, b, M=M_ilu, rtol=rtol, atol=0.0, maxiter=maxiter, **kw)
+                rel = float(np.linalg.norm(A @ x - b) / norm_b)
+            if not np.isfinite(rel) or rel > tol_ok:
+                raise RuntimeError(f"Krylov linear solve failed (rel={rel:.3e})")
+        return x
 
     def transpose(self, rhs: np.ndarray) -> np.ndarray:
-        return self.P.T @ self.lu.solve(rhs.ravel(), trans="T").reshape(-1, 4)
+        return self.P.T @ self.solve(rhs, transpose=True).reshape(-1, 4)
 
     def geometry(
         self, psi: np.ndarray, force_bar: np.ndarray, center_bar: np.ndarray
@@ -217,15 +294,32 @@ class Linearization:
         return b
 
 
-def steady_solve(ac: Any, max_wall_sec: float | None) -> dict[str, Any]:
+def steady_solve(
+    ac: Any,
+    max_wall_sec: float | None,
+    *,
+    linear_solver: str | None = None,
+) -> dict[str, Any]:
     start = perf_counter()
     for step in range(1, ac.cfg["steps"] + 1):
         if max_wall_sec is not None and perf_counter() - start > max_wall_sec:
             raise BudgetExceededError("steady solve exceeded time budget")
         delta = ac.increment(ac.state)
-        residual = np.max(abs(delta) / [ac.c, 1, 1, 1]) / ac.speed
+        residual = float(np.max(abs(delta) / [ac.c, 1, 1, 1]) / ac.speed)
         if residual < ac.cfg["tolerance"]:
-            return dict(converged=True, steps=step, residual=float(residual))
-        lin = Linearization(ac)
-        ac.state -= lin.lu.solve(delta.ravel()).reshape(-1, 4)
+            return dict(converged=True, steps=step, residual=residual)
+        lin = Linearization(ac, linear_solver=linear_solver)
+        step_vec = lin.solve(delta).reshape(-1, 4)
+        base_state = ac.state.copy()
+        accepted = False
+        for alpha in (1.0, 0.5, 0.25, 0.125):
+            trial = base_state - alpha * step_vec
+            trial_delta = ac.increment(trial)
+            trial_res = float(np.max(abs(trial_delta) / [ac.c, 1, 1, 1]) / ac.speed)
+            if np.isfinite(trial_res) and trial_res < residual:
+                ac.state = trial
+                accepted = True
+                break
+        if not accepted:
+            ac.state = base_state - 0.25 * step_vec
     raise RuntimeError(f"steady AC Newton failed at residual {residual:g}")

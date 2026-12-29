@@ -1,6 +1,6 @@
 """Independent shape maps and constrained aerostructural optimization."""
 
-from .fsi_adjoint import CoupledFSIAdjoint
+from .fsi_adjoint import CoupledFSIAdjoint, RigidAeroAdjoint
 from .driver import FSAEAeroStructOptimizer, FSAEConstraintSet
 from .parameterization import (
     CompositeAeroStructParam,
@@ -11,6 +11,7 @@ from .parameterization import (
 
 __all__ = [
     "CoupledFSIAdjoint",
+    "RigidAeroAdjoint",
     "CompositeAeroStructParam",
     "CSTAirfoil",
     "FFDCage",

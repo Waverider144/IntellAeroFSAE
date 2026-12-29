@@ -248,6 +248,13 @@ def execute(args):
     if command == "pipeline":
         from .workflows.pipeline import EngineeringPipeline
 
+        cfg.setdefault("cad_opt", {}).update(
+            {
+                "region": args.region,
+                "mode": args.opt_mode,
+                "linear_solver": args.linear_solver,
+            }
+        )
         pipe = EngineeringPipeline(
             cfg,
             backend=args.backend,
@@ -277,6 +284,35 @@ def execute(args):
         )
         return result
     if command == "opt":
+        if args.cad is not None:
+            from .geometry import ingest
+            from .workflows.cad_optimize import optimize_cad_component
+
+            if args.diff is None:
+                cfg["differentiation"] = {"enabled": True, "mode": "adjoint"}
+            surf = ingest.load(
+                args.cad,
+                units="auto",
+                ride_height=float(cfg.get("fsi", {}).get("clearance", 0.025)),
+                orient=False,
+                max_triangles=20000,
+            )
+            maxiter = int(cfg.get("optimization", {}).get("maxiter", 4))
+            res = optimize_cad_component(
+                surf,
+                cfg,
+                plan,
+                args.backend,
+                region=args.region,
+                mode=args.opt_mode,
+                maxiter=min(maxiter, 8),
+                linear_solver=args.linear_solver,
+                output_dir=args.output or "build/cad_opt",
+                max_wall_sec=args.max_wall_sec,
+            )
+            result.update(res["summary"])
+            return result
+
         from .workflows.optimization import optimize
 
         if "optimization" not in cfg:
@@ -357,6 +393,21 @@ def main(argv=None):
         default="all",
     )
     parser.add_argument("--cfd-cornering", action="store_true")
+    parser.add_argument(
+        "--region",
+        choices=("front_wing", "rear_wing", "diffuser", "sidepod", "all"),
+        default="front_wing",
+    )
+    parser.add_argument(
+        "--opt-mode",
+        choices=("ffd", "rigid_rig"),
+        default="ffd",
+    )
+    parser.add_argument(
+        "--linear-solver",
+        choices=("auto", "direct", "gmres", "bicgstab"),
+        default="auto",
+    )
     parser.add_argument("--perf-budget-pct", type=float, default=1.0)
     parser.add_argument("--verify-top-k", type=int, default=2)
     parser.add_argument("--from-stage")

@@ -15,7 +15,7 @@ from .. import compat
 from ..budget import BudgetManager
 from ..geometry import cutcell_builder as cb, ingest
 from ..physics.cutcell_ac_solver import CutCellACSolver
-from . import dynamic_sim, optimization, report as report_mod, tolerance as tolerance_mod
+from . import cad_optimize, dynamic_sim, optimization, report as report_mod, tolerance as tolerance_mod
 
 STAGE_ORDER: tuple[tuple[str, str, str], ...] = (
     ("import_cad", "1. Import CAD", "Geometry"),
@@ -235,6 +235,18 @@ class EngineeringPipeline:
             if it < 1:
                 raise ValueError("maxiter must be >= 1")
             self.cfg.setdefault("optimization", {})["maxiter"] = it
+        elif key == "cad_region":
+            if value not in ("front_wing", "rear_wing", "diffuser", "sidepod", "all"):
+                raise ValueError("cad_region must be front_wing, rear_wing, diffuser, sidepod, or all")
+            self.cfg.setdefault("cad_opt", {})["region"] = str(value)
+        elif key == "cad_opt_mode":
+            if value not in ("ffd", "rigid_rig"):
+                raise ValueError("cad_opt_mode must be 'ffd' or 'rigid_rig'")
+            self.cfg.setdefault("cad_opt", {})["mode"] = str(value)
+        elif key == "linear_solver":
+            if value not in ("auto", "direct", "gmres", "bicgstab"):
+                raise ValueError("linear_solver must be auto, direct, gmres, or bicgstab")
+            self.cfg.setdefault("cad_opt", {})["linear_solver"] = str(value)
         else:
             raise ValueError(f"unsupported editable parameter: {key}")
 
@@ -644,20 +656,6 @@ class EngineeringPipeline:
             elif stage_id == "fsi_ad_optimize":
                 if self._solve_result is None:
                     self._run_stage("solve", log_cb)
-                if self.cad_path is not None:
-                    st.status = "converged"
-                    st.summary = {
-                        "skipped_external_cad": True,
-                        "adjoint_iterations": 0,
-                        "note": "FSI-AD shape optimization applies to parameterized wing models; external CAD CFD retained.",
-                    }
-                    self._log(
-                        "info",
-                        "[fsi_ad_optimize] External CAD mode: retained Cut-Cell CFD baseline.",
-                        log_cb,
-                    )
-                    st.elapsed_s = perf_counter() - t0
-                    return
                 if not (
                     self.cfg["differentiation"]["enabled"]
                     and self.cfg["differentiation"]["mode"] == "adjoint"
@@ -673,6 +671,57 @@ class EngineeringPipeline:
                         "[fsi_ad_optimize] --diff off: short-circuited with zero adjoint solves.",
                         log_cb,
                     )
+                    st.elapsed_s = perf_counter() - t0
+                    return
+                if self.cad_path is not None:
+                    cad_opt = self.cfg.get("cad_opt", {})
+                    region = str(cad_opt.get("region", "front_wing"))
+                    mode = str(cad_opt.get("mode", "ffd"))
+                    lin_solver = str(cad_opt.get("linear_solver", "auto"))
+                    maxiter = min(int(self.cfg.get("optimization", {}).get("maxiter", 4)), 6)
+                    cad_res = cad_optimize.optimize_cad_component(
+                        self._surface,
+                        deepcopy(self.cfg),
+                        self._plan(),
+                        self.backend,
+                        region=region,
+                        mode=mode,
+                        maxiter=maxiter,
+                        linear_solver=lin_solver,
+                        output_dir=self.output_dir / "optimization",
+                    )
+                    opt_verts = cad_res["optimized_vertices"]
+                    tris = cad_res["triangles"]
+                    disp_mm = 1000.0 * np.linalg.norm(cad_res["displacement_m"], axis=1)
+                    self._surface_nodes = opt_verts
+                    self._surface_tri_ids = tris
+                    self._surface_cp_cache = cad_res["cp"]
+                    self._surface = ingest.Surface(opt_verts[tris], self._surface.tags)
+                    self.mesh_payload = _surface_to_mesh_payload(
+                        opt_verts, tris, cp=cad_res["cp"], disp_mm=disp_mm
+                    )
+                    opt_sum = cad_res["summary"]
+                    self._opt_result = opt_sum
+                    st.summary = {
+                        "skipped_diff_off": False,
+                        "cad_component_opt": True,
+                        "region": region,
+                        "mode": mode,
+                        "linear_solver": lin_solver,
+                        "initial_CLA": opt_sum["initial"]["CL*A"],
+                        "final_CLA": opt_sum["final"]["CL*A"],
+                        "downforce_gain_pct": opt_sum["downforce_gain_pct"],
+                        "feasible": opt_sum["feasible"],
+                        "adjoint_iterations": opt_sum["adjoint_iterations"],
+                        "files": opt_sum["files"],
+                        "history": opt_sum["history"],
+                    }
+                    self._log(
+                        "info",
+                        f"[fsi_ad_optimize] CAD {region} ({mode}, {lin_solver}) downforce {opt_sum['downforce_gain_pct']:+.2f}%, STL: {opt_sum['files'].get('stl', '-')}.",
+                        log_cb,
+                    )
+                    st.status = "converged"
                     st.elapsed_s = perf_counter() - t0
                     return
                 opt_res = optimization.optimize(
@@ -888,6 +937,9 @@ class EngineeringPipeline:
             ],
             "fsi_ad_optimize": [
                 {"key": "diff_mode", "label": "AD Mode (--diff)", "unit": "mode", "type": "select", "options": ["off", "adjoint"], "value": "adjoint" if self.cfg["differentiation"]["enabled"] else "off"},
+                {"key": "cad_region", "label": "CAD Target Region", "unit": "box", "type": "select", "options": ["front_wing", "rear_wing", "diffuser", "sidepod", "all"], "value": self.cfg.get("cad_opt", {}).get("region", "front_wing")},
+                {"key": "cad_opt_mode", "label": "CAD Param Mode", "unit": "type", "type": "select", "options": ["ffd", "rigid_rig"], "value": self.cfg.get("cad_opt", {}).get("mode", "ffd")},
+                {"key": "linear_solver", "label": "Adjoint Linear Solver", "unit": "solver", "type": "select", "options": ["auto", "direct", "gmres", "bicgstab"], "value": self.cfg.get("cad_opt", {}).get("linear_solver", "auto")},
                 {"key": "maxiter", "label": "Optimizer Max Iterations", "unit": "iter", "type": "int", "min": 1, "max": 50, "value": self.cfg["optimization"]["maxiter"]},
             ],
             "report": [
