@@ -88,7 +88,7 @@ def weighted_sfc_partition(
 
     if octants is not None and len(octants) == n:
         keys = np.asarray(
-            [compat.octree.morton_key_3d(o.x, o.y, o.z) for o in octants], dtype=np.uint64
+            [compat.octree.morton_encode(o.x, o.y, o.z) for o in octants], dtype=np.uint64
         )
         order = np.argsort(keys, kind="stable")
     else:
