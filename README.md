@@ -15,7 +15,7 @@ flowchart LR
 
 ## Visual Benchmark Highlights
 
-### 1. DrivAer Fastback V&V (`L4–L7`, `k-ω SST 2003`, Moving Ground & `h/p` AMR on RTX 4090)
+### 1. TUM DrivAer Fastback V&V (`F_S_wM_wW`, Non-Overlapping `5.5k` Tris, `L4–L7`, `k-ω SST 2003` & `h/p` AMR on RTX 4090)
 ![DrivAer Fastback V&V Benchmark](docs/figures/drivaer_vv_benchmark.svg)
 
 ### 2. High-Precision FSAE Front Wing Adjoint Optimization (+325.8% L6 Downforce, L/D 0.85 -> 2.55, L7 `k-ω SST` Verification)

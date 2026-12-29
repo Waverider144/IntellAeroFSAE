@@ -15,7 +15,7 @@ flowchart LR
 
 ## 核心可视化成果一览
 
-### 1. DrivAer Fastback 整车 V&V 对标（`L4–L7`、`k-ω SST 2003`、移动地面与 `h/p` 自适应加密，RTX 4090）
+### 1. TUM DrivAer Fastback V&V 对标（`F_S_wM_wW` 去重叠 `5.5k` 面、`L4–L7`、`k-ω SST 2003` 与 `h/p` 自适应加密，RTX 4090）
 ![DrivAer Fastback V&V Benchmark](docs/figures/drivaer_vv_benchmark.svg)
 
 ### 2. 三片式 FSAE 前翼高精度伴随优化（L6 下压力 +325.8%，L/D 从 0.85 升至 2.55，L7 `k-ω SST` 复核）

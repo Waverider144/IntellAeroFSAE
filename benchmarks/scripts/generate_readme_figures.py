@@ -73,15 +73,15 @@ def make_drivaer_figure() -> Path:
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.8, 4.4), dpi=140)
     fig.suptitle(
-        f"DrivAer Fastback V&V on {gpu_short} (L4–L7 14k Steps, k-ω SST + Zero Local-Mem Spills)",
-        fontsize=12.6,
+        f"TUM DrivAer Fastback (F_S_wM_wW, Non-Overlapping ~5.5k Tris, {gpu_short})",
+        fontsize=12.4,
         fontweight="bold",
         color="#0f172a",
         y=1.02,
     )
 
     x = np.arange(len(levels))
-    ax1.axhspan(exp_cd - 0.012, exp_cd + 0.012, color="#bbf7d0", alpha=0.55, label="V&V Band (0.243 ± 0.012)")
+    ax1.axhspan(exp_cd - 0.012, exp_cd + 0.012, color="#bbf7d0", alpha=0.55, label="TUM Ref Band (0.243 ± 0.012)")
     ax1.axhline(exp_cd, color="#15803d", linestyle="--", linewidth=1.6, label=f"Wind-Tunnel Ref ({exp_cd:.3f})")
     ax1.errorbar(
         x,
@@ -112,7 +112,7 @@ def make_drivaer_figure() -> Path:
         zorder=5,
         label=f"Fixed Ground (L6:{mg['fixed_ground']['cd_mean']:.4f}, L7:{mg7['fixed_ground']['cd_mean']:.4f})",
     )
-    offsets = [(0, 10), (0, 10), (-16, -20), (0, -34)]
+    offsets = [(0, -16), (0, -17), (-18, 12), (0, 14)]
     for xi, cdi, (ox, oy) in zip(x, cds, offsets):
         ax1.annotate(
             f"{cdi:.4f}",
@@ -125,10 +125,10 @@ def make_drivaer_figure() -> Path:
             color="#1e3a8a",
         )
     ax1.annotate(
-        f"SST: {sst_l7['cd_mean']:.4f}",
+        f"L7 SST: {sst_l7['cd_mean']:.4f}",
         (3.0, sst_l7["cd_mean"]),
         textcoords="offset points",
-        xytext=(-14, 9),
+        xytext=(-16, -24),
         ha="center",
         fontsize=8.5,
         fontweight="bold",
@@ -136,11 +136,11 @@ def make_drivaer_figure() -> Path:
     )
     ax1.set_xticks(x)
     ax1.set_xticklabels(levels)
-    ax1.set_ylim(0.220, 0.356)
+    ax1.set_ylim(0.220, 0.368)
     ax1.set_ylabel("Drag Coefficient Cd")
     ax1.set_title("Mesh Independence (L4–L7) & k-ω SST Correlation")
     ax1.grid(True, axis="y")
-    ax1.legend(loc="upper left", fontsize=7.6, frameon=True)
+    ax1.legend(loc="upper left", fontsize=7.5, frameon=True, framealpha=0.92)
 
     # Right: Cell count & AMR compression (L4..L7 vs h/p AMR)
     bars_x = np.arange(len(levels) + 1)
