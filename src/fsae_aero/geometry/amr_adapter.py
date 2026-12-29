@@ -261,6 +261,7 @@ def run_adaptive_cutcell_solve(
     cfg: dict[str, Any],
     plan: dict[str, Any],
     *,
+    backend: str = "native_cpu",
     max_cycles: int = 2,
     max_level: int = 5,
     refine_fraction: float = 0.15,
@@ -275,7 +276,7 @@ def run_adaptive_cutcell_solve(
     dkw = dict(domain_kwargs or {})
     dkw.setdefault("enforce_2to1", True)
     mesh = cb.build(surface, **dkw)
-    solver = CutCellACSolver(mesh, cfg, plan, "native_cpu")
+    solver = CutCellACSolver(mesh, cfg, plan, backend)
     cycles: list[dict[str, Any]] = []
 
     for cycle in range(max_cycles):
@@ -314,7 +315,7 @@ def run_adaptive_cutcell_solve(
             enforce_2to1=True,
         )
         cycles[-1]["adapt"] = adapt_info
-        solver = CutCellACSolver(new_mesh, cfg, plan, "native_cpu")
+        solver = CutCellACSolver(new_mesh, cfg, plan, backend)
         solver.state[:] = new_state
 
     return {

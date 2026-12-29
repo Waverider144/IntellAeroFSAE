@@ -82,7 +82,7 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument(
         "--gate",
-        choices=("gate0", "gate1", "gate2", "gate3", "post_audit", "all"),
+        choices=("gate0", "gate1", "gate2", "gate3", "post_audit", "drivaer_benchmark", "all"),
         default="gate1",
     )
     args = parser.parse_args()

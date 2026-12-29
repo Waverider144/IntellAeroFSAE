@@ -1,0 +1,223 @@
+{
+  "gpu": "Tesla T4",
+  "arch": "sm_75",
+  "intellfoam_version": "2.4.0",
+  "ptxas": {
+    "offwall32_kernel": {
+      "registers": 60,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "geom32_kernel": {
+      "registers": 40,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "offwall64_kernel": {
+      "registers": 60,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "geom64_kernel": {
+      "registers": 36,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "wall32_kernel": {
+      "registers": 55,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "wall64_kernel": {
+      "registers": 55,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "sink32_kernel": {
+      "registers": 16,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "sink64_kernel": {
+      "registers": 23,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "gather32_kernel": {
+      "registers": 64,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    },
+    "gather64_kernel": {
+      "registers": 64,
+      "stack_frame": 0,
+      "spill_stores": 0,
+      "spill_loads": 0
+    }
+  },
+  "local_bytes": 0,
+  "lmem_zero": true,
+  "parity_max_abs": {
+    "sink_0_f64": 0.0,
+    "wall_0_f64": 5.684341886080802e-14,
+    "wall_1_f64": 1.1368683772161603e-13,
+    "offwall_0_f64": 5.684341886080802e-14,
+    "offwall_1_f64": 1.1368683772161603e-13,
+    "offwall_2_f64": 5.684341886080802e-14,
+    "offwall_3_f64": 1.1368683772161603e-13,
+    "weighted_srd_f64": 0.0,
+    "delta_srd_f64": 0.0,
+    "cutcell_geom_vjp_f64": 0.0,
+    "sink_0_f32": 0.0,
+    "wall_0_f32": 0.0,
+    "wall_1_f32": 0.0,
+    "offwall_0_f32": 0.0,
+    "offwall_1_f32": 0.0,
+    "offwall_2_f32": 0.0,
+    "offwall_3_f32": 0.0,
+    "weighted_srd_f32": 0.0,
+    "delta_srd_f32": 0.0,
+    "cutcell_geom_vjp_f32": 0.0
+  },
+  "benchmark": {
+    "geometry": "Parametric DrivAer Fastback (reference_area=2.17 m^2, U=26.0 m/s)",
+    "experimental_cd_ref": 0.243,
+    "gpu_telemetry": "Tesla T4, 105 MiB, 15360 MiB",
+    "grid_independence": [
+      {
+        "level": 4,
+        "cells": 624,
+        "cut_cells": 46,
+        "wetted_facets": 3404,
+        "dx_min_m": 0.8,
+        "closure_max_abs": 1.1102230246251565e-16,
+        "balanced_2to1": true,
+        "extension_precision": "f32",
+        "vram_budget_mib": 12288.0,
+        "build_s": 0.04991668700000673,
+        "cd_mean": 0.23963707411512097,
+        "cd_std": 0.00022126425456440736,
+        "cl_mean": 1.246536529774486,
+        "max_tail_residual": 5.808144487673417e-05,
+        "steps": 3000,
+        "solve_s": 7.47984665300001,
+        "cell_steps_per_sec": 250272.51049982154
+      },
+      {
+        "level": 5,
+        "cells": 1674,
+        "cut_cells": 192,
+        "wetted_facets": 5448,
+        "dx_min_m": 0.4,
+        "closure_max_abs": 1.1102230246251565e-16,
+        "balanced_2to1": true,
+        "extension_precision": "f32",
+        "vram_budget_mib": 12288.0,
+        "build_s": 0.1377379630000064,
+        "cd_mean": 0.2551639888969849,
+        "cd_std": 0.0035691321685445538,
+        "cl_mean": 0.48191260914618517,
+        "max_tail_residual": 0.001296544331125915,
+        "steps": 3000,
+        "solve_s": 9.613436718999992,
+        "cell_steps_per_sec": 522393.8271809208
+      },
+      {
+        "level": 6,
+        "cells": 5146,
+        "cut_cells": 796,
+        "wetted_facets": 9916,
+        "dx_min_m": 0.2,
+        "closure_max_abs": 1.1102230246251565e-16,
+        "balanced_2to1": true,
+        "extension_precision": "f32",
+        "vram_budget_mib": 12288.0,
+        "build_s": 0.5642538820000027,
+        "cd_mean": 0.2496935298789775,
+        "cd_std": 0.0031271617542302835,
+        "cl_mean": -0.026086296931788766,
+        "max_tail_residual": 0.002207418903708458,
+        "steps": 6000,
+        "solve_s": 32.278201806,
+        "cell_steps_per_sec": 956558.8624041829
+      }
+    ],
+    "moving_vs_fixed_ground_L6": {
+      "moving_ground": {
+        "cd_mean": 0.2496935298789775,
+        "cd_std": 0.0031271617542302835,
+        "cl_mean": -0.026086296931788766,
+        "max_tail_residual": 0.002207418903708458,
+        "steps": 6000,
+        "solve_s": 32.278201806,
+        "cell_steps_per_sec": 956558.8624041829
+      },
+      "fixed_ground": {
+        "cd_mean": 0.2531069697257543,
+        "cd_std": 0.0022245311611551076,
+        "cl_mean": -0.10783882370310718,
+        "max_tail_residual": 0.0015721002127975225,
+        "steps": 6000,
+        "solve_s": 33.12674395600001,
+        "cell_steps_per_sec": 932056.5897152608
+      },
+      "drag_reduction_moving_ground": 0.0034134398467768057,
+      "cd_abs_error_vs_ref": 0.0066935298789775055
+    },
+    "adaptive_h_amr": {
+      "wall_s": 9.695342183000008,
+      "cycles": [
+        {
+          "cycle": 0,
+          "n_cells": 624,
+          "balanced_2to1": true,
+          "closure": 1.1102230246251565e-16,
+          "CD": 0.2580770724724089,
+          "forces": [
+            227.14705149073563,
+            -0.4457770771681777,
+            -1011.1552693620257
+          ],
+          "hp_order_counts": {
+            "1": 508,
+            "2": 116
+          },
+          "adapt": {
+            "marked_cells": 113,
+            "old_cells": 624,
+            "new_cells": 2899,
+            "balanced_2to1": true,
+            "closure": 1.1102230246251565e-16,
+            "conservation_rel_error": 4.0346156029940236e-16
+          }
+        },
+        {
+          "cycle": 1,
+          "n_cells": 2899,
+          "balanced_2to1": true,
+          "closure": 1.1102230246251565e-16,
+          "CD": 0.25835274191588486,
+          "forces": [
+            227.38968250274988,
+            1.6626040890325178,
+            -193.1271355436712
+          ],
+          "hp_order_counts": {
+            "1": 2546,
+            "2": 353
+          }
+        }
+      ],
+      "cell_ratio_vs_uniform_L6": 0.5633501748931209
+    }
+  }
+}

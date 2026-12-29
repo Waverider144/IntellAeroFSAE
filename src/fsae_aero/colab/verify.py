@@ -358,11 +358,117 @@ def verify_gate2():
     )
 
 
+def drivaer_benchmark():
+    """Run publishable DrivAer Fastback grid independence, T4 efficiency, and h-AMR suite."""
+    from ..budget import BudgetManager
+    from ..geometry import amr_adapter
+    from ..geometry.cutcell_builder import build
+    from ..physics.cutcell_ac_solver import CutCellACSolver
+    from ..workflows.fastback import fastback, flow_config
+
+    car, wheels = fastback()
+    grid_study = []
+    fixed_l6 = None
+    moving_l6 = None
+
+    for lvl, n_blocks in ((4, 30), (5, 30), (6, 60)):
+        t_b0 = time.monotonic()
+        mesh = build(car, level=lvl, length=12.8, origin=(-3.2, -6.4, 0), enforce_2to1=True)
+        build_s = float(time.monotonic() - t_b0)
+        closure = float(np.max(abs(mesh.closure())))
+        balanced = bool(amr_adapter.compat.amr_balance.is_2to1_face_balanced(list(mesh.octants)))
+        total_steps = n_blocks * 100
+        plan = BudgetManager("t4").plan(len(mesh.dx), steps=total_steps)
+
+        def _eval_speed(spd):
+            t_s0 = time.monotonic()
+            solver = CutCellACSolver(mesh, flow_config(wheels, spd), plan, backend="cuda")
+            hist = [solver.solve() for _ in range(n_blocks)]
+            solve_s = float(time.monotonic() - t_s0)
+            tail = hist[len(hist) // 2 :]
+            cds = [float(r["CD"]) for r in tail]
+            q_area = 0.5 * 1.2 * (26.0**2) * 2.17
+            cls = [float(-r["forces"][2] / q_area) for r in tail]
+            res_max = float(max(r["residual"] for r in tail))
+            return dict(
+                cd_mean=float(np.mean(cds)),
+                cd_std=float(np.std(cds)),
+                cl_mean=float(np.mean(cls)),
+                max_tail_residual=res_max,
+                steps=int(sum(r["steps"] for r in hist)),
+                solve_s=solve_s,
+                cell_steps_per_sec=float(len(mesh.dx) * total_steps / max(solve_s, 1e-9)),
+            )
+
+        mv = _eval_speed(26.0)
+        row = dict(
+            level=lvl,
+            cells=int(len(mesh.dx)),
+            cut_cells=int(np.sum((mesh.alpha > 0) & (mesh.alpha < 1))),
+            wetted_facets=int(len(mesh.facet_cell)),
+            dx_min_m=float(mesh.dx.min()),
+            closure_max_abs=closure,
+            balanced_2to1=balanced,
+            extension_precision=plan["extension_precision"],
+            vram_budget_mib=plan["vram_budget_mib"],
+            build_s=build_s,
+            **mv,
+        )
+        grid_study.append(row)
+        print(f"DrivAer L{lvl}", row, flush=True)
+        if lvl == 6:
+            moving_l6 = mv
+            fixed_l6 = _eval_speed(0.0)
+
+    # 2:1 balanced h-AMR + h/p order bucketing (level 4 -> level 6, 2 cycles)
+    t_amr0 = time.monotonic()
+    amr_domain = dict(level=4, base_level=2, length=12.8, origin=(-3.2, -6.4, 0), enforce_2to1=True)
+    amr_plan = BudgetManager("t4").plan(262144, steps=1200)
+    amr_cfg = dict(flow_config(wheels, 26.0), steps=600)
+    amr_res = amr_adapter.run_adaptive_cutcell_solve(
+        car,
+        amr_cfg,
+        amr_plan,
+        backend="cuda",
+        max_cycles=2,
+        max_level=6,
+        refine_fraction=0.18,
+        max_cells=262144,
+        domain_kwargs=amr_domain,
+    )
+    amr_s = float(time.monotonic() - t_amr0)
+    amr_cycles = [
+        {k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in c.items()}
+        for c in amr_res["cycles"]
+    ]
+    n_l6 = grid_study[-1]["cells"]
+    n_amr = amr_cycles[-1]["n_cells"]
+
+    gpu_mem = run("nvidia-smi", "--query-gpu=name,memory.used,memory.total", "--format=csv,noheader")
+    return dict(
+        geometry="Parametric DrivAer Fastback (reference_area=2.17 m^2, U=26.0 m/s)",
+        experimental_cd_ref=0.243,
+        gpu_telemetry=gpu_mem,
+        grid_independence=grid_study,
+        moving_vs_fixed_ground_L6=dict(
+            moving_ground=moving_l6,
+            fixed_ground=fixed_l6,
+            drag_reduction_moving_ground=float(fixed_l6["cd_mean"] - moving_l6["cd_mean"]),
+            cd_abs_error_vs_ref=float(abs(moving_l6["cd_mean"] - 0.243)),
+        ),
+        adaptive_h_amr=dict(
+            wall_s=amr_s,
+            cycles=amr_cycles,
+            cell_ratio_vs_uniform_L6=float(n_amr / max(n_l6, 1)),
+        ),
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--gate",
-        choices=("gate0", "gate1", "gate2", "gate3", "post_audit", "all"),
+        choices=("gate0", "gate1", "gate2", "gate3", "post_audit", "drivaer_benchmark", "all"),
         default="gate1",
     )
     gate = parser.parse_args().gate
@@ -395,6 +501,19 @@ def main():
             results.mkdir()
             os.environ["FSAE_GATE3_RESULTS"] = str(results)
         os.environ["FSAE_GATE3_BACKEND"] = "cuda"
+    if gate == "drivaer_benchmark":
+        card = dict(
+            gpu=gpu,
+            arch="sm_75",
+            intellfoam_version=info["intellfoam_version"],
+            ptxas=stats,
+            local_bytes=local,
+            lmem_zero=True,
+            parity_max_abs=errors,
+            benchmark=drivaer_benchmark(),
+        )
+        print("DRIVAER_BENCHMARK_RESULT=" + json.dumps(card, allow_nan=False), flush=True)
+        return
     tests = run(sys.executable, "-m", "pytest", "-q", "tests")
     result = json.loads(
         run(
