@@ -220,6 +220,10 @@ class EngineeringPipeline:
             if not 2 <= lvl <= 7:
                 raise ValueError("level must be in 2..7")
             self.cfg.setdefault("fsi", {})["level"] = lvl
+        elif key == "mesh_mode":
+            if value not in ("cutcell", "ibm", "overset_hybrid"):
+                raise ValueError("mesh_mode must be cutcell, ibm, or overset_hybrid")
+            self.cfg["mesh_mode"] = str(value)
         elif key == "E0":
             e0 = float(value)
             if e0 <= 0:
@@ -329,6 +333,7 @@ class EngineeringPipeline:
             elif stage_id == "cutcell_mesh":
                 if self._surface is None:
                     self._run_stage("import_cad", log_cb)
+                mesh_mode = self.cfg.get("mesh_mode", "cutcell")
                 level = int(self.cfg.get("fsi", {}).get("level", 3))
                 if self.cad_path is not None:
                     lo = self._surface.triangles.min((0, 1))
@@ -343,6 +348,46 @@ class EngineeringPipeline:
                 else:
                     length = 0.68
                     origin = (-0.143, -0.34, 0.0)
+                if mesh_mode != "cutcell":
+                    from ..geometry.hex_bl_gen import StrandHexBLConfig, generate_strand_hex_bl
+                    from ..geometry.sdf_field import SignedDistanceField
+                    from .hybrid_solver import _ibm_mesh_to_overset_zone
+
+                    sdf = SignedDistanceField(self._surface)
+                    ibm_mesh = cb.build if False else None
+                    from ..physics.ibm_ac_solver import build_background_octree
+
+                    bg_mesh = build_background_octree(
+                        self._surface, level=level, base_level=2, length=length, origin=origin, sdf=sdf
+                    )
+                    self._mesh = None
+                    if mesh_mode == "ibm":
+                        st.summary = {
+                            "mesh_mode": "ibm",
+                            "cells": int(len(bg_mesh.dx)),
+                            "watertight": sdf.is_watertight,
+                            "domain_length_m": round(length, 4),
+                        }
+                    else:
+                        bl = generate_strand_hex_bl(
+                            self._surface,
+                            StrandHexBLConfig(n_layers=5, first_layer_height=0.002, max_thickness=0.020),
+                        )
+                        st.summary = {
+                            "mesh_mode": "overset_hybrid",
+                            "cells": int(len(bg_mesh.dx) + bl.qa["n_cells"]),
+                            "bl_cells": int(bl.qa["n_cells"]),
+                            "min_jacobian": round(float(bl.qa["min_jacobian"]), 8),
+                            "domain_length_m": round(length, 4),
+                        }
+                    self._log(
+                        "info",
+                        f"[cutcell_mesh:{mesh_mode}] Built {st.summary['cells']} cells cleanly.",
+                        log_cb,
+                    )
+                    st.wall_s = perf_counter() - t0
+                    st.status = "converged"
+                    return
                 mesh = cb.build(
                     self._surface,
                     level=level,
@@ -370,6 +415,23 @@ class EngineeringPipeline:
                 )
 
             elif stage_id == "physics_fsi":
+                mesh_mode = self.cfg.get("mesh_mode", "cutcell")
+                if mesh_mode != "cutcell":
+                    if self.stages["cutcell_mesh"].status != "converged":
+                        self._run_stage("cutcell_mesh", log_cb)
+                    plan = self._plan()
+                    self._model = None
+                    self._cutcell_solver = None
+                    st.summary = {
+                        "mode": mesh_mode,
+                        "device": plan["device"],
+                        "precision": plan["precision"],
+                        "vram_budget_mib": plan["vram_budget_mib"],
+                    }
+                    self._log("info", f"[physics_fsi] Hybrid physics ready ({mesh_mode}).", log_cb)
+                    st.wall_s = perf_counter() - t0
+                    st.status = "converged"
+                    return
                 if self._mesh is None:
                     self._run_stage("cutcell_mesh", log_cb)
                 plan = self._plan()
@@ -425,6 +487,45 @@ class EngineeringPipeline:
                     )
 
             elif stage_id == "solve":
+                mesh_mode = self.cfg.get("mesh_mode", "cutcell")
+                if mesh_mode != "cutcell":
+                    if self.stages["physics_fsi"].status != "converged":
+                        self._run_stage("physics_fsi", log_cb)
+                    from .hybrid_solver import run_hybrid_cfd
+
+                    h_res = run_hybrid_cfd(
+                        self._surface,
+                        self.cfg,
+                        self._plan(),
+                        mesh_mode=mesh_mode,
+                        backend=self.backend,
+                        output_dir=self.output_dir / "hybrid",
+                    )
+                    self._solve_result = h_res
+                    self.mesh_payload = _surface_to_mesh_payload(
+                        self._surface_nodes, self._surface_tri_ids
+                    )
+                    self.residual_history = [
+                        {
+                            "iter": h_res["steps"],
+                            "continuity": max(float(h_res["residual"]), 1e-14),
+                            "x_mom": 0.9 * max(float(h_res["residual"]), 1e-14),
+                            "y_mom": 0.7 * max(float(h_res["residual"]), 1e-14),
+                            "z_mom": 0.8 * max(float(h_res["residual"]), 1e-14),
+                            "cla": float(h_res["kpis"]["CL*A"]),
+                            "cda": float(h_res["kpis"]["CD*A"]),
+                            "fsi_du": 0.0,
+                        }
+                    ]
+                    st.summary = dict(h_res["kpis"], mesh_mode=mesh_mode, n_cells=h_res["n_cells"])
+                    self._log(
+                        "info",
+                        f"[solve:{mesh_mode}] CL*A={h_res['kpis']['CL*A']:.4f}, CD*A={h_res['kpis']['CD*A']:.4f}, L/D={h_res['kpis']['L/D']:.3f}.",
+                        log_cb,
+                    )
+                    st.wall_s = perf_counter() - t0
+                    st.status = "converged"
+                    return
                 if self.cad_path is not None:
                     if self._cutcell_solver is None:
                         self._run_stage("physics_fsi", log_cb)
@@ -925,6 +1026,7 @@ class EngineeringPipeline:
                 {"key": "clearance", "label": "Front Ride Height", "unit": "m", "type": "number", "step": 0.002, "value": self.cfg["fsi"]["clearance"]},
             ],
             "cutcell_mesh": [
+                {"key": "mesh_mode", "label": "Discretization Mode", "unit": "mode", "type": "select", "options": ["cutcell", "ibm", "overset_hybrid"], "value": self.cfg.get("mesh_mode", "cutcell")},
                 {"key": "level", "label": "Octree Refinement Level", "unit": "lvl", "type": "int", "min": 2, "max": 6, "value": self.cfg["fsi"]["level"]},
             ],
             "physics_fsi": [

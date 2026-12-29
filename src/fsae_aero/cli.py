@@ -270,6 +270,7 @@ def execute(args):
     if command == "pipeline":
         from .workflows.pipeline import EngineeringPipeline
 
+        cfg["mesh_mode"] = args.mesh_mode
         cfg.setdefault("cad_opt", {}).update(
             {
                 "region": args.region,
@@ -346,6 +347,74 @@ def execute(args):
                 args.backend,
                 output=args.output,
                 max_wall_sec=args.max_wall_sec,
+            )
+        )
+        return result
+    if command == "solve" and args.mesh_mode != "cutcell":
+        from .geometry import ingest
+        from .workflows import optimization
+        from .workflows.hybrid_solver import run_hybrid_cfd
+
+        if args.cad is not None:
+            surf = ingest.load(
+                args.cad,
+                units="auto",
+                ride_height=float(cfg.get("fsi", {}).get("clearance", 0.025)),
+                orient=False,
+                max_triangles=20000,
+            )
+        else:
+            span = float(cfg.get("fsi", {}).get("structure", {}).get("span", 0.55))
+            raw_w = optimization.dirty_wing(span)
+            surf = ingest.from_triangles(
+                raw_w.triangles,
+                raw_w.tags,
+                units="m",
+                ride_height=float(cfg.get("fsi", {}).get("clearance", 0.027)),
+                orient=False,
+            )
+        result.update(
+            run_hybrid_cfd(
+                surf,
+                cfg,
+                plan,
+                mesh_mode=args.mesh_mode,
+                backend=args.backend,
+                output_dir=args.output,
+            )
+        )
+        return result
+    if command == "solve" and args.mesh_mode != "cutcell":
+        from .geometry import ingest
+        from .workflows import optimization
+        from .workflows.hybrid_solver import run_hybrid_cfd
+
+        if args.cad is not None:
+            surf = ingest.load(
+                args.cad,
+                units="auto",
+                ride_height=float(cfg.get("fsi", {}).get("clearance", 0.025)),
+                orient=False,
+                max_triangles=20000,
+            )
+        else:
+            span = float(cfg.get("fsi", {}).get("structure", {}).get("span", 0.55))
+            raw_w = optimization.dirty_wing(span)
+            surf = ingest.from_triangles(
+                raw_w.triangles,
+                raw_w.tags,
+                units="m",
+                ride_height=float(cfg.get("fsi", {}).get("clearance", 0.027)),
+                orient=False,
+            )
+        result.update(
+            run_hybrid_cfd(
+                surf,
+                cfg,
+                plan,
+                mesh_mode=args.mesh_mode,
+                backend=args.backend,
+                output_dir=args.output,
             )
         )
         return result
@@ -429,6 +498,11 @@ def main(argv=None):
         "--linear-solver",
         choices=("auto", "direct", "gmres", "bicgstab"),
         default="auto",
+    )
+    parser.add_argument(
+        "--mesh-mode",
+        choices=("cutcell", "ibm", "overset_hybrid"),
+        default="cutcell",
     )
     parser.add_argument(
         "--post-mode",
