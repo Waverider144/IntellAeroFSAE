@@ -11,7 +11,7 @@ from typing import Any, Callable
 import numpy as np
 from scipy.spatial import cKDTree
 
-from .. import compat
+from .. import compat, post
 from ..budget import BudgetManager
 from ..geometry import cutcell_builder as cb, ingest
 from ..physics.cutcell_ac_solver import CutCellACSolver
@@ -131,6 +131,7 @@ class EngineeringPipeline:
         self._tol_result: dict[str, Any] | None = None
         self._opt_result: dict[str, Any] | None = None
         self._dynamic_result: dict[str, Any] | None = None
+        self._post_result: dict[str, Any] | None = None
         self._report_files: dict[str, str] = {}
         self.residual_history: list[dict[str, float]] = []
         self.mesh_payload: dict[str, Any] | None = None
@@ -152,6 +153,7 @@ class EngineeringPipeline:
         self._tol_result = None
         self._opt_result = None
         self._dynamic_result = None
+        self._post_result = None
         self._report_files = {}
         self.residual_history = []
         self.mesh_payload = None
@@ -953,6 +955,7 @@ class EngineeringPipeline:
         self._tol_result = None
         self._opt_result = None
         self._dynamic_result = None
+        self._post_result = None
         self._report_files = {}
         self.residual_history = []
         for sid in ("solve", "aeromap_tolerance", "fsi_ad_optimize", "report"):
@@ -1015,6 +1018,35 @@ class EngineeringPipeline:
             )
         return self.snapshot()
 
+    def run_postprocessing(
+        self, log_cb: Callable[[str, str], None] | None = None
+    ) -> dict[str, Any]:
+        """Run Phase 1-3 OEM post-processing (VD exports, cumulative drag, Liutex, Onorato, POD/DMD/Curle)."""
+        if self._solve_result is None:
+            self._run_stage("solve", log_cb)
+        ac = (
+            self._cutcell_solver
+            if self._cutcell_solver is not None
+            else (self._model.solver.fluid if self._model is not None else None)
+        )
+        if ac is None:
+            raise RuntimeError("No solved Cut-Cell flow field available for post-processing")
+        summary = post.run_postprocessing_suite(
+            ac,
+            kpis=self._solve_result.get("kpis"),
+            output_dir=self.output_dir / "postprocessing",
+        )
+        self._post_result = summary
+        v_sum = summary["advanced_vortex"]
+        wk = summary["wake_drag_exergy"]
+        ma = summary["modal_acoustics"]
+        self._log(
+            "info",
+            f"[post] Liutex cores={v_sum['core_cells']} (peak={v_sum['peak_liutex_1_s']:.2f} 1/s), Onorato Dp={wk['D_profile_N']} N / Dv={wk['D_induced_N']} N, Exergy={wk['total_exergy_W']} W, Curle_peak={ma['curle_peak_Lw_db']} dB.",
+            log_cb,
+        )
+        return self.snapshot()
+
     def snapshot(self) -> dict[str, Any]:
         """Return full JSON-serializable state for CLI and GUI."""
         design_table: list[dict[str, Any]] = []
@@ -1055,5 +1087,6 @@ class EngineeringPipeline:
             "tolerance": self._tol_result,
             "optimization": self._opt_result,
             "dynamic": self._dynamic_result,
+            "postprocessing": self._post_result,
             "report_files": self._report_files,
         }

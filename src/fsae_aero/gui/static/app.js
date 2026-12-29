@@ -10,15 +10,17 @@
       act_step: "单步执行当前节点", act_run_all: "运行全流程 (Run Pipeline)", act_tol: "运行加工公差敏感性分析",
       act_opt: "运行气动/FSI 伴随优化", act_dyn: "运行 FSAE 动态工况 (制动/绕圆/DRS/路肩)",
       act_open_res: "打开残差曲线 (Residuals)", act_open_mon: "打开监视器 / 龙卷风图",
-      act_open_tbl: "打开设计研究表 (Design Table)", act_single: "单视图工作区", act_tile: "左右平铺 (场景 + 图表)",
+      act_open_tbl: "打开设计研究表 (Design Table)", act_post: "运行高级后处理套件 (VD/Liutex/尾流/声学)",
+      act_single: "单视图工作区", act_tile: "左右平铺 (场景 + 图表)",
       act_theme: "切换浅色 / 暗色主题", act_cam_reset: "重置三维视角", act_about: "关于 IntellAero-FSAE Studio",
-      tb_import: "导入CAD", tb_run: "运行", tb_dynamic: "动态工况", tb_iso: "等轴测", tb_wire: "线框",
+      tb_import: "导入CAD", tb_run: "运行", tb_dynamic: "动态工况", tb_post: "高级后处理", tb_iso: "等轴测", tb_wire: "线框",
       bg_sky: "天蓝渐变", bg_white: "纯白背景", bg_dark: "深岩灰",
-      tb_scene: "场景", tb_res: "残差", tb_plot: "图表", tb_table: "设计表", tb_dynamic_tab: "动态图", tb_tile: "平铺",
+      tb_scene: "场景", tb_res: "残差", tb_plot: "图表", tb_table: "设计表", tb_dynamic_tab: "动态图", tb_post_tab: "后处理", tb_tile: "平铺",
       exp_sim: "仿真树", exp_sp: "场景/图表", prop_title: "属性", th_prop: "属性", th_val: "数值",
       help_title: "仿真节点", help_desc: "点击左侧仿真树节点查看/编辑属性，右键节点可快速执行各阶段。",
       lbl_field: "标量场", out_engine: "引擎日志", btn_clear_log: "清空",
-      tab_scene: "标量场景 1", tab_res: "残差曲线", tab_mon: "监视器 / 龙卷风", tab_tbl: "设计研究表", tab_dyn: "动态工况",
+      tab_scene: "标量场景 1", tab_res: "残差曲线", tab_mon: "监视器 / 龙卷风", tab_tbl: "设计研究表", tab_dyn: "动态工况", tab_post: "高级后处理",
+      post_empty: "点击工具栏“高级后处理”运行 VD 多格式导出 (CarMaker/VI-Grade/Adams/Simulink)、沿程阻力累积曲线、Liutex 涡识别、Onorato 尾流分解、体积㶲损与 POD/DMD/Curle 模态声学分析。",
       t_geo: "几何模型", t_parts: "部件", t_ops: "操作 (自动化切割体网格)", t_cont: "连续体",
       t_pf: "物理场 1 (不可压人工压缩 + 壁面函数)", t_ps: "物理场 2 (CFRP 翼面有限元)",
       t_reg: "区域与边界", t_rf: "流体域 (入口/出口/移动地面/壁面)", t_rfsi: "接口 (Wendland C2 流固耦合)",
@@ -44,15 +46,17 @@
       act_step: "Step Active Stage", act_run_all: "Run Full Pipeline", act_tol: "Run Adjoint / Workshop Tolerance",
       act_opt: "Run FSI-AD Design Study", act_dyn: "Run Dynamic Maneuvers (Braking / Skidpad / DRS / Curb)",
       act_open_res: "Open Residuals Plot", act_open_mon: "Open Monitor / Tornado Plot",
-      act_open_tbl: "Open Design Table", act_single: "Single Tab Workspace", act_tile: "Tile Scene + Plot Side-by-Side",
+      act_open_tbl: "Open Design Table", act_post: "Run Advanced Post-Processing Suite",
+      act_single: "Single Tab Workspace", act_tile: "Tile Scene + Plot Side-by-Side",
       act_theme: "Toggle Light / Dark Chrome", act_cam_reset: "Reset 3D Camera", act_about: "About IntellAero-FSAE Studio",
-      tb_import: "Import CAD", tb_run: "Run", tb_dynamic: "Dynamic", tb_iso: "Iso", tb_wire: "Mesh",
+      tb_import: "Import CAD", tb_run: "Run", tb_dynamic: "Dynamic", tb_post: "Post-Proc", tb_iso: "Iso", tb_wire: "Mesh",
       bg_sky: "Sky Gradient", bg_white: "White", bg_dark: "Dark Slate",
-      tb_scene: "Scene", tb_res: "Residuals", tb_plot: "Plot", tb_table: "Table", tb_dynamic_tab: "Dynamic", tb_tile: "Tile",
+      tb_scene: "Scene", tb_res: "Residuals", tb_plot: "Plot", tb_table: "Table", tb_dynamic_tab: "Dynamic", tb_post_tab: "Post", tb_tile: "Tile",
       exp_sim: "Simulation", exp_sp: "Scene/Plot", prop_title: "Properties", th_prop: "Property", th_val: "Value",
       help_title: "Simulation Node", help_desc: "Select any node in the Simulation Tree to inspect or edit properties. Right-click nodes for workflow actions.",
       lbl_field: "Scalar Field", out_engine: "Engine", btn_clear_log: "Clear",
-      tab_scene: "Scalar Scene 1", tab_res: "Residuals", tab_mon: "Monitor / Tornado", tab_tbl: "Design Table", tab_dyn: "Dynamic",
+      tab_scene: "Scalar Scene 1", tab_res: "Residuals", tab_mon: "Monitor / Tornado", tab_tbl: "Design Table", tab_dyn: "Dynamic", tab_post: "Post-Processing",
+      post_empty: "Click <strong>Post-Proc</strong> on the toolbar to run VD exports (.car/.aer/.mat), Cumulative CD*A(x), Liutex vortices, Onorato wake drag, Exergy & POD/DMD/Curle aero-acoustics.",
       t_geo: "Geometry", t_parts: "Parts", t_ops: "Operations (Automated Cut-Cell)", t_cont: "Continua",
       t_pf: "Physics 1 (Incompressible AC + WallLaw)", t_ps: "Physics 2 (CFRP Wing FEM)",
       t_reg: "Regions", t_rf: "Fluid (Inlet, Outlet, MovingGround, WingWall)", t_rfsi: "Interfaces (Wendland C2 FSI Wetted)",
@@ -535,6 +539,48 @@
       <table class="data-table"><thead><tr><th>${state.lang === "zh" ? "动态工况" : "Maneuver"}</th><th>KPIs</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
   }
 
+  function renderPostTab() {
+    const tc = themeColors();
+    const p = state.pipeline?.postprocessing;
+    if (!p) {
+      els.plotCanvasHost.innerHTML = `<div style="padding:16px;color:${tc.sub}">${tr("post_empty")}</div>`;
+      return;
+    }
+    const cx = p.trad_post.cumulative_x;
+    const xs = cx.x_m || [], cda = cx.CDA_x || [], cla = cx.CLA_x || [];
+    let svgHtml = "";
+    if (xs.length > 1) {
+      const W = 680, H = 240, pL = 56, pR = 135, pT = 28, pB = 36, iW = W - pL - pR, iH = H - pT - pB;
+      const x0 = xs[0], xSpan = Math.max(xs[xs.length - 1] - x0, 1e-6);
+      const curve = (vals, color, label, idx) => {
+        let lo = Math.min(...vals), hi = Math.max(...vals);
+        if (Math.abs(hi - lo) < 1e-9) { lo -= 0.1; hi += 0.1; }
+        const pts = vals.map((v, i) => `${(pL + ((xs[i] - x0) / xSpan) * iW).toFixed(1)},${(pT + iH - ((v - lo) / (hi - lo)) * iH).toFixed(1)}`).join(" ");
+        const ly = pT + 14 + idx * 18;
+        return `<polyline fill="none" stroke="${color}" stroke-width="1.8" points="${pts}"/>
+          <line x1="${W - pR + 10}" y1="${ly}" x2="${W - pR + 26}" y2="${ly}" stroke="${color}" stroke-width="2"/>
+          <text x="${W - pR + 30}" y="${ly + 3}" font-size="10" fill="${tc.text}">${label}</text>`;
+      };
+      svgHtml = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-height:230px">
+        <text x="${pL}" y="18" font-size="12.5" font-weight="bold" fill="${tc.text}">${state.lang === "zh" ? "沿车身 X 轴气动力累积发展曲线 CD*A(x) / CL*A(x)" : "Cumulative Longitudinal Force Development CD*A(x) / CL*A(x)"}</text>
+        <rect x="${pL}" y="${pT}" width="${iW}" height="${iH}" fill="none" stroke="${tc.axis}"/>
+        ${curve(cda, "#ef4444", "CD*A(x)", 0)}
+        ${curve(cla, "#3b82f6", "CL*A(x)", 1)}
+        <text x="${pL + iW / 2}" y="${H - 8}" font-size="10.5" fill="${tc.sub}" text-anchor="middle">X (m)</text>
+      </svg>`;
+    }
+    const vd = p.vd_bridge, vx = p.advanced_vortex, wk = p.wake_drag_exergy, ma = p.modal_acoustics, tp = p.trad_post;
+    els.plotCanvasHost.innerHTML = `${svgHtml}
+      <h4>${state.lang === "zh" ? "汽车主机厂 / 赛车高级后处理总览" : "OEM & Motorsport CFD Post-Processing Summary"}</h4>
+      <table class="data-table"><thead><tr><th>${state.lang === "zh" ? "后处理模块" : "Module"}</th><th>${state.lang === "zh" ? "核心指标" : "Key Metrics"}</th></tr></thead><tbody>
+        <tr><td><strong>${state.lang === "zh" ? "车辆动力学桥 (VD Bridge)" : "VD Bridge"}</strong></td><td>CLA_f=${vd.CLA_f}, CLA_r=${vd.CLA_r}, d(%F)/dtheta=${vd.d_pct_front_dpitch_deg}%/deg, Cn_beta=${vd.Cn_beta_per_deg}/deg</td></tr>
+        <tr><td><strong>${state.lang === "zh" ? "传统气动诊断 (Trad CFD)" : "Traditional CFD"}</strong></td><td>CD*A=${tp.cumulative_x.total_CDA.toFixed(4)}, Cpt_min=${tp.wake_cpt.cpt_min.toFixed(3)}, y+_mean=${tp.yplus_qa.area_mean.toFixed(1)}, OilSep=${(100*tp.oilflow_separation_fraction).toFixed(1)}%</td></tr>
+        <tr><td><strong>${state.lang === "zh" ? "Liutex 涡识别 (Omega_R>=0.52)" : "Liutex Vortex Core"}</strong></td><td>Core cells=${vx.core_cells}, Peak R=${vx.peak_liutex_1_s.toFixed(2)} 1/s, Mean R=${vx.mean_liutex_1_s.toFixed(2)} 1/s</td></tr>
+        <tr><td><strong>${state.lang === "zh" ? "Onorato 尾流分解 & 㶲损" : "Onorato Wake & Exergy"}</strong></td><td>D_profile=${wk.D_profile_N} N (${wk.profile_share_pct}%), D_induced=${wk.D_induced_N} N (${wk.induced_share_pct}%), Exergy=${wk.total_exergy_W} W</td></tr>
+        <tr><td><strong>${state.lang === "zh" ? "POD / DMD / Curle 风噪" : "Modal & Acoustics"}</strong></td><td>POD E1=${(100*(ma.pod_energy_ratio[0]||0)).toFixed(1)}%, DMD f1=${ma.dmd_frequencies_hz[0]||0} Hz, PSD peak=${ma.psd_peak_freq_hz} Hz, Curle=${ma.curle_peak_Lw_db} dB</td></tr>
+      </tbody></table>`;
+  }
+
   function renderWorkspace() {
     const tabs = [
       { id: "scene", label: tr("tab_scene") },
@@ -542,6 +588,7 @@
       { id: "monitor", label: tr("tab_mon") },
       { id: "design_table", label: tr("tab_tbl") },
       { id: "dynamic", label: tr("tab_dyn") },
+      { id: "post", label: tr("tab_post") },
     ];
     els.wsTabs.innerHTML = tabs.map((t) => `<button class="ws-tab ${state.activeTab === t.id ? "active" : ""}" data-tab="${t.id}">${t.label}</button>`).join("");
     els.wsTabs.querySelectorAll(".ws-tab").forEach((b) => {
@@ -556,6 +603,7 @@
       if (state.activeTab === "residuals" || state.activeTab === "scene") renderResidualsTab();
       else if (state.activeTab === "monitor") renderMonitorTab();
       else if (state.activeTab === "dynamic") renderDynamicTab();
+      else if (state.activeTab === "post") renderPostTab();
       else renderDesignTableTab();
     } else {
       els.wsSplit.className = "ws-split single";
@@ -569,6 +617,7 @@
         if (state.activeTab === "residuals") renderResidualsTab();
         else if (state.activeTab === "monitor") renderMonitorTab();
         else if (state.activeTab === "dynamic") renderDynamicTab();
+        else if (state.activeTab === "post") renderPostTab();
         else renderDesignTableTab();
       }
     }
@@ -850,9 +899,14 @@
         state.activeTab = "design_table";
         await selectCase("live_pipeline");
       } else if (action === "run_dynamic") {
-        els.statusMsg.textContent = "Running 7-DOF Dynamic Maneuvers...";
+        els.statusMsg.textContent = state.lang === "zh" ? "正在运行 7 自由度动态工况..." : "Running 7-DOF Dynamic Maneuvers...";
         state.pipeline = (await api("/api/pipeline/dynamic", "POST", { maneuver: "all" })).pipeline;
         state.activeTab = "dynamic";
+        await selectCase("live_pipeline");
+      } else if (action === "run_post") {
+        els.statusMsg.textContent = state.lang === "zh" ? "正在运行主机厂级后处理分析..." : "Running Advanced Post-Processing Suite...";
+        state.pipeline = (await api("/api/pipeline/post", "POST", {})).pipeline;
+        state.activeTab = "post";
         await selectCase("live_pipeline");
       } else if (action === "run_report") {
         state.pipeline = (await api("/api/pipeline/run", "POST", { from_stage: "report", to_stage: "report" })).pipeline;

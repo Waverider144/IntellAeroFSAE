@@ -121,6 +121,18 @@ class StudioAppState:
             with self.lock:
                 self.running = False
 
+    def run_postprocessing(self) -> dict[str, Any]:
+        with self.lock:
+            if self.running:
+                raise RuntimeError("Cannot run post-processing while a pipeline run is active")
+            self.running = True
+            pipe = self.pipeline
+        try:
+            return pipe.run_postprocessing()
+        finally:
+            with self.lock:
+                self.running = False
+
     def pipeline_snapshot(self) -> dict[str, Any]:
         with self.lock:
             snap = self.pipeline.snapshot()
@@ -249,6 +261,10 @@ class StudioHandler(BaseHTTPRequestHandler):
             if path == "/api/pipeline/dynamic":
                 body = self._read_json() if int(self.headers.get("Content-Length", "0")) else {}
                 snap = self.server.app.run_dynamic(str(body.get("maneuver", "all")))
+                self._send_json({"ok": True, "pipeline": snap})
+                return
+            if path == "/api/pipeline/post":
+                snap = self.server.app.run_postprocessing()
                 self._send_json({"ok": True, "pipeline": snap})
                 return
             self.send_error(HTTPStatus.NOT_FOUND)

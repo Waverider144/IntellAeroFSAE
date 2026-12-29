@@ -151,7 +151,7 @@ def execute(args):
         return dict(compat=info, budget=manager.policy)
     path = args.case or (
         "presets/fsae_pipeline.yaml"
-        if command in ("pipeline", "dynamic")
+        if command in ("pipeline", "dynamic", "post")
         else "presets/fsae_fsi_opt.yaml"
         if command in ("opt", "tolerance")
         else "presets/fsae_screen.yaml"
@@ -197,6 +197,26 @@ def execute(args):
             raise RuntimeError("Cannot determine physical GPU capacity")
         actual_plan["downgraded"] |= plan["downgraded"]
         result["budget"] = plan = actual_plan
+    if command == "post":
+        from . import post
+        from .workflows.pipeline import EngineeringPipeline
+
+        pipe = EngineeringPipeline(
+            cfg,
+            backend=args.backend,
+            output_dir=args.output or "build/post",
+            cad_path=args.cad,
+        )
+        pipe.run(from_stage="import_cad", to_stage="solve")
+        ac = pipe._cutcell_solver if pipe._cutcell_solver is not None else pipe._model.solver.fluid
+        result.update(
+            post.run_postprocessing_suite(
+                ac,
+                kpis=(pipe._solve_result or {}).get("kpis"),
+                output_dir=args.output or "build/post",
+            )
+        )
+        return result
     if command == "dynamic":
         from .physics.cutcell_ac_solver import CutCellACSolver
         from .workflows.dynamic_sim import run_dynamic_suite
@@ -362,7 +382,7 @@ def main(argv=None):
     parser = Parser(prog="fsae-aero")
     parser.add_argument(
         "command",
-        choices="doctor check prep solve aeromap opt report tolerance pipeline dynamic gui desktop".split(),
+        choices="doctor check prep solve aeromap opt report tolerance pipeline dynamic post gui desktop".split(),
     )
     parser.add_argument("case", nargs="?")
     parser.add_argument("--json", action="store_true")
