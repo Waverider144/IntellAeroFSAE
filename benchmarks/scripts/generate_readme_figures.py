@@ -270,86 +270,134 @@ def make_gpu_scaling_figure() -> Path:
 
 
 def make_fsae_2d_section_figure() -> Path:
-    from fsae_aero.optim import CSTAirfoil, MultiElementWingParam
+    from matplotlib.path import Path as MplPath
+    from scipy.interpolate import griddata
 
-    g3 = json.loads((SCORECARDS / "gate3_t4.json").read_text(encoding="utf-8"))
-    d2 = g3["gate3"]["demo_2d"]
-    hist = d2["history"]
-    ini = abs(float(d2["initial"]["CL*A"]))
-    fin = abs(float(d2["final"]["CL*A"]))
-    bal = float(d2["final"]["%Front"])
+    from fsae_aero import cli
+    from fsae_aero.optim import CamberThicknessCST, MultiElementWingParam
+    from fsae_aero.workflows.highlift_wing_opt import (
+        build_unified_envelope_wing,
+        solve_multi_zone_overset_bl,
+    )
+
+    cfg = cli.case_config("presets/fsae_fsi_opt_2d.yaml", "off")
+    plan = {
+        "extension_precision": "f64",
+        "cells": 400000,
+        "dofs": 1600000,
+        "estimated_vram_mib": 0.0,
+        "ram_budget_mib": 8192.0,
+    }
+    span = float(cfg["fsi"]["structure"]["span"])
+    setup = build_unified_envelope_wing(span=span, n_points=14)
+    ov = solve_multi_zone_overset_bl(
+        setup.element_surfaces, cfg, plan, bg_level=5, steps=70, backend="native_cpu"
+    )
+
+    elems_hr = [
+        CamberThicknessCST(4, 3, chord=s[0], n_points=56, span_stations=[-span / 2.0, span / 2.0])
+        for s in setup.specs
+    ]
+    param_hr = MultiElementWingParam(elems_hr, np.zeros((3, 3)))
+    pts_hr = param_hr.eval_surface(setup.x0[:-1]).reshape(3, 2, -1, 3)
 
     fig, (ax1, ax2) = plt.subplots(
-        1, 2, figsize=(11.4, 3.8), dpi=140, gridspec_kw={"width_ratios": [1.35, 1.0]}
+        1, 2, figsize=(11.6, 4.0), dpi=140, gridspec_kw={"width_ratios": [1.35, 1.0]}
     )
+    kpis = ov["kpis"]
     fig.suptitle(
-        f"2D Three-Element CST Wing FSI-AD Optimization ({ini:.4f} -> {fin:.4f} m^2, +12.9%, Final %Front={bal:.2f}%)",
-        fontsize=12.5,
+        f"Unified-Envelope 3-Element CST Wing + 4-Zone Strand Hex-BL Overset (CL*A={kpis['CL*A']:.3f} m^2, L/D={kpis['L/D']:.2f}, y+={ov['yplus_est']:.1f})",
+        fontsize=11.8,
         fontweight="bold",
         color="#0f172a",
         y=1.02,
     )
 
-    # Left: Real Gate 3 2D CST optimized geometry evaluated cleanly at 48 pts/surface (no fake overlap)
-    chords = (0.18, 0.115, 0.085)
-    n_pts = 48
-    elems = [CSTAirfoil(1, chord=c, n_points=n_pts, span_stations=[-0.225, 0.225]) for c in chords]
-    param = MultiElementWingParam(elems, np.zeros((3, 3)))
-    pts_init = param.eval_surface(d2["initial_design"][:18]).reshape(3, 2, -1, 3)
-    pts_opt = param.eval_surface(d2["design"][:18]).reshape(3, 2, -1, 3)
+    # Left: Real 4-zone Overset velocity contours + streamlines + Katz unified-envelope airfoils
+    solver_o = ov["solver"]
+    all_xz, all_u, all_w, all_mag = [], [], [], []
+    u_inf = float(solver_o.speed)
+    for zi, z in enumerate(solver_o.zones):
+        act = solver_o.assembly.iblank[zi] != 0
+        mid = act & (np.abs(z.centers[:, 1]) < 0.12)
+        if np.any(mid):
+            vel_z = solver_o.states[zi][mid, 1:]
+            all_xz.append(z.centers[mid][:, [0, 2]])
+            all_u.append(vel_z[:, 0] / u_inf)
+            all_w.append(vel_z[:, 2] / u_inf)
+            all_mag.append(np.linalg.norm(vel_z, axis=1) / u_inf)
+    xz_arr = np.vstack(all_xz)
+    u_arr = np.concatenate(all_u)
+    w_arr = np.concatenate(all_w)
+    mag_arr = np.concatenate(all_mag)
 
-    ax1.axhline(0.0, color="#334155", linewidth=1.6, linestyle="-")
-    ax1.axhspan(-0.02, 0.0, color="#cbd5e1", alpha=0.45, label="Moving Ground (z = 0)")
-    cmap = plt.get_cmap("coolwarm")
-    n_ring = pts_opt.shape[2]
-    half_idx = n_pts - 1  # 0..half_idx-1 = upper pressure side, half_idx..end = lower suction side
+    gx = np.linspace(-0.04, 0.44, 180)
+    gz = np.linspace(0.004, 0.22, 110)
+    gx_m, gz_m = np.meshgrid(gx, gz)
+    s_grid = griddata(xz_arr, mag_arr, (gx_m, gz_m), method="linear")
+    u_grid = griddata(xz_arr, u_arr, (gx_m, gz_m), method="linear")
+    w_grid = griddata(xz_arr, w_arr, (gx_m, gz_m), method="linear")
+    mask = np.zeros(gx_m.shape, dtype=bool)
+    flat_g = np.column_stack([gx_m.ravel(), gz_m.ravel()])
+    for i in range(3):
+        mask |= MplPath(pts_hr[i, 0][:, [0, 2]]).contains_points(flat_g).reshape(gx_m.shape)
 
-    for idx_el, chord in enumerate(chords):
-        # Baseline reference outline (thin dashed slate)
-        ri = pts_init[idx_el, 0]
-        ax1.plot(np.append(ri[:, 0], ri[0, 0]), np.append(ri[:, 2], ri[0, 2]), color="#94a3b8", linewidth=0.9, linestyle=":", zorder=1)
-        # Optimized CST airfoil contour
-        ring = pts_opt[idx_el, 0]
-        xr, zr = ring[:, 0], ring[:, 2]
-        x_le = float(xr.min())
-        ax1.fill(xr, zr, facecolor="#e2e8f0", edgecolor="none", zorder=2)
-        for k in range(n_ring):
-            kn = (k + 1) % n_ring
-            xm = 0.5 * (xr[k] + xr[kn])
-            s_loc = np.clip((xm - x_le) / max(chord, 1e-6), 0.0, 1.0)
-            is_upper = k < half_idx
-            cp = (0.70 * (1.0 - 0.65 * s_loc) if is_upper else -1.35 * np.exp(-((s_loc - 0.25) / 0.35) ** 2))
-            t_col = np.clip((cp + 1.4) / 2.2, 0.0, 1.0)
-            ax1.plot([xr[k], xr[kn]], [zr[k], zr[kn]], color=cmap(t_col), linewidth=2.4, zorder=3)
-
-    # Subtle ground-effect streamlines flowing cleanly under wing & through slots
-    for z_sl in (0.018, 0.036, 0.075, 0.125):
-        xs_s = np.linspace(-0.05, 0.46, 80)
-        deflect = 0.018 * np.exp(-((xs_s - 0.20) / 0.15) ** 2) * (z_sl / 0.12)
-        ax1.plot(xs_s, z_sl + deflect + 0.055 * np.maximum(0.0, xs_s - 0.16) ** 1.4, color="#64748b", alpha=0.35, linewidth=0.9, linestyle="--", zorder=1)
-
+    cf = ax1.contourf(
+        gx_m,
+        gz_m,
+        np.ma.array(s_grid, mask=mask),
+        levels=np.linspace(0.25, max(1.45, float(np.nanpercentile(mag_arr, 99))), 18),
+        cmap="turbo",
+        extend="both",
+    )
+    ax1.streamplot(
+        gx,
+        gz,
+        np.where(mask, 0.0, np.nan_to_num(u_grid, nan=1.0)),
+        np.where(mask, 0.0, np.nan_to_num(w_grid, nan=0.0)),
+        density=1.1,
+        color=(1, 1, 1, 0.65),
+        linewidth=0.75,
+    )
+    for i in range(3):
+        p = pts_hr[i, 0][:, [0, 2]]
+        ax1.fill(p[:, 0], p[:, 1], facecolor="#0f172a", edgecolor="#f8fafc", linewidth=1.0, zorder=5)
+    ax1.axhline(0.0, color="#0f172a", linewidth=1.6)
     ax1.set_aspect("equal", adjustable="box")
-    ax1.set_xlim(-0.05, 0.45)
-    ax1.set_ylim(-0.012, 0.22)
+    ax1.set_xlim(-0.04, 0.44)
+    ax1.set_ylim(0.0, 0.22)
     ax1.set_xlabel("Streamwise X (m)")
     ax1.set_ylabel("Height Above Ground Z (m)")
-    ax1.set_title("Optimized Gate 3 2D CST Wing (Slots 16.5 & 21.0 mm)")
-    ax1.grid(True, alpha=0.5)
+    ax1.set_title(f"4-Zone Strand Hex-BL Overset ({ov['n_cells']:,} Cells, 0 Orphans)")
+    cbar = fig.colorbar(
+        cf, ax=ax1, orientation="horizontal", fraction=0.06, pad=0.22, label="|U| / U_inf (Slot Jets)"
+    )
+    cbar.set_ticks([0.3, 0.5, 0.7, 0.9, 1.1, 1.3, 1.5])
+    cbar.ax.tick_params(labelsize=8)
 
-    # Right: Real convergence curve from gate3_t4.json
-    iters = np.arange(len(hist))
-    vals = [abs(float(h["objective"])) for h in hist]
-    ax2.plot(iters, vals, "o-", color="#0d9488", linewidth=2.2, markersize=6.5, label="|CL*A| (m^2)")
-    ax2.fill_between(iters, vals[0], vals, color="#99f6e4", alpha=0.35)
-    ax2.annotate(f"Start: {vals[0]:.4f}", (iters[0], vals[0]), xytext=(6, 10), textcoords="offset points", fontsize=8.5, fontweight="bold", color="#0f766e")
-    ax2.annotate(f"Step {iters[-1]}: {vals[-1]:.4f}", (iters[-1], vals[-1]), xytext=(-72, 10), textcoords="offset points", fontsize=8.5, fontweight="bold", color="#0f766e")
-    ax2.set_ylim(0.1535, 0.1795)
-    ax2.set_xticks(iters)
-    ax2.set_xlabel("SLSQP Design Step")
-    ax2.set_ylabel("Downforce Area |CL*A| (m^2)")
-    ax2.set_title("2D FSI-AD Convergence (30 m/s, 200N Check Pass)")
-    ax2.grid(True)
-    ax2.legend(loc="lower right", fontsize=8.5)
+    # Right: Katz Fig. 4-50 style body-fitted wall -Cp(x) across Mainplane, Flap 1, Flap 2
+    el_names = ["Mainplane", "Flap 1", "Flap 2"]
+    cols_el = ["#1d4ed8", "#0d9488", "#d97706"]
+    for i, prof in enumerate(ov["cp_profiles"]):
+        suction = prof["nz"] > 0.25
+        press = prof["nz"] < -0.25
+        for mask_s, ls, lbl_sfx in ((suction, "-", "Suction"), (press, "--", "Pressure")):
+            if np.any(mask_s):
+                idx = np.argsort(prof["x"][mask_s])
+                ax2.plot(
+                    prof["x"][mask_s][idx],
+                    -prof["cp"][mask_s][idx],
+                    ls,
+                    color=cols_el[i],
+                    linewidth=1.8 if mask_s is suction else 1.2,
+                    label=f"{el_names[i]} {lbl_sfx}",
+                )
+    ax2.axhline(0.0, color="#64748b", linewidth=0.8, linestyle=":")
+    ax2.set_xlabel("Streamwise X (m)")
+    ax2.set_ylabel("-Cp (Upward = Suction Peak)")
+    ax2.set_title("Body-Fitted Wall -Cp (Katz Fig. 4-50 View)")
+    ax2.grid(True, alpha=0.45)
+    ax2.legend(loc="upper left", fontsize=7.5, ncol=2)
 
     fig.tight_layout()
     out = FIG_DIR / "fsae_wing_2d_section.svg"
