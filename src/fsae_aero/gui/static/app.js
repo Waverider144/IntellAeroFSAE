@@ -9,7 +9,7 @@
       act_prep: "执行几何 + 网格 + 流固前处理", act_clear: "清除解场 (Clear)", act_init: "初始化流场 (Initialize)",
       act_step: "单步执行当前节点", act_run_all: "运行全流程 (Run Pipeline)", act_tol: "运行加工公差敏感性分析",
       act_opt: "运行气动/FSI 伴随优化", act_dyn: "运行 FSAE 动态工况 (制动/绕圆/DRS/路肩)",
-      act_open_res: "打开残差曲线 (Residuals)", act_open_mon: "打开监视器 / 龙卷风图",
+      act_open_res: "打开残差曲线 (Residuals)", act_open_mon: "打开监视器 / 公差敏感性排序",
       act_open_tbl: "打开设计研究表 (Design Table)", act_post: "运行高级后处理套件 (VD/Liutex/尾流/声学)",
       act_post_page: "进入后处理工作台 (Post-Processing Studio)",
       act_single: "单视图工作区", act_tile: "左右平铺 (场景 + 图表)",
@@ -20,7 +20,7 @@
       exp_sim: "仿真树", exp_sp: "场景/图表", prop_title: "属性", th_prop: "属性", th_val: "数值",
       help_title: "仿真节点", help_desc: "点击左侧仿真树节点查看/编辑属性，右键节点可快速执行各阶段。",
       lbl_field: "标量场", out_engine: "引擎日志", btn_clear_log: "清空",
-      tab_scene: "标量场景 1", tab_res: "残差曲线", tab_mon: "监视器 / 龙卷风", tab_tbl: "设计研究表", tab_dyn: "动态工况",
+      tab_scene: "标量场景 1", tab_res: "残差曲线", tab_mon: "监视器 / 公差敏感性排序", tab_tbl: "设计研究表", tab_dyn: "动态工况",
       post_back: "← 返回求解监控", post_studio_title: "高级气动后处理工作台",
       post_studio_sub: "车辆动力学交接 (VD Bridge) · 传统 CFD 诊断 · 主机厂先进涡/尾流/模态声学分析",
       post_sec_all: "全部总览", post_sec_vd: "车辆动力学交接", post_sec_trad: "传统 CFD 诊断", post_sec_adv: "主机厂先进分析",
@@ -32,7 +32,7 @@
       t_reg: "区域与边界", t_rf: "流体域 (入口/出口/移动地面/壁面)", t_rfsi: "接口 (Wendland C2 流固耦合)",
       t_sol: "求解器 (AC-FR + Delta-SRD + 伴随)", t_stop: "停止准则 (最大步数 / 残差容限)",
       t_rep: "报告 (CL*A, CD*A, 气动平衡, 200N 车检)", t_mon: "监视器 (连续性, 动量, FSI 位移残差)",
-      t_plt: "图表", t_pres: "残差曲线", t_pmon: "监视器 / 加工公差龙卷风",
+      t_plt: "图表", t_pres: "残差曲线", t_pmon: "监视器 / 公差敏感性排序",
       t_sc: "场景", t_sc1: "标量场景 1 (表面云图 + 网格轮廓)",
       t_ds: "设计研究与优化", t_ds1: "设计研究 1 (气动/FSI 伴随参数化)", t_dsrep: "自动化工程报告",
       ctx_run: "执行 / 运行当前阶段", ctx_init: "初始化流场", ctx_clear: "清除解场", ctx_open: "打开视图标签", ctx_all: "运行全流程",
@@ -451,13 +451,13 @@
       if (opt && opt.history && opt.history.length) {
         plot = { title: state.lang === "zh" ? "伴随优化目标监视 (CL*A)" : "FSI-AD Optimization Monitor (CL*A)", kind: "line", series: [{ values: opt.history.map((h) => h.objective) }] };
       } else if (tol && tol.tornado) {
-        plot = { title: state.lang === "zh" ? "加工制造误差敏感性龙卷风图 (1-sigma %)" : "Workshop Error Tornado (1-sigma %)", kind: "bar", labels: tol.tornado.map((r) => r.name), series: [{ values: tol.tornado.map((r) => r.cla_1sigma_pct) }] };
+        plot = { title: state.lang === "zh" ? "公差敏感性排序 (1-sigma %)" : "Workshop Error Tornado (1-sigma %)", kind: "bar", labels: tol.tornado.map((r) => r.name), series: [{ values: tol.tornado.map((r) => r.cla_1sigma_pct) }] };
       }
     } else if (state.activeCase) {
       plot = state.activeCase.plot;
     }
     if (!plot) {
-      els.plotCanvasHost.innerHTML = `<div style="padding:16px;color:${tc.sub}">${state.lang === "zh" ? "运行求解或选择典型算例后可查看监视器 / 龙卷风曲线。" : "Run Solution or select a Showcase Case to display Monitor / Tornado plots."}</div>`;
+      els.plotCanvasHost.innerHTML = `<div style="padding:16px;color:${tc.sub}">${state.lang === "zh" ? "运行求解或选择典型算例后可查看监视器 / 公差敏感性排序。" : "Run Solution or select a Showcase Case to display Monitor / Tornado plots."}</div>`;
       return;
     }
     const W = 680, H = 340, pL = 70, pR = 30, pT = 40, pB = 54, iW = W - pL - pR, iH = H - pT - pB;
