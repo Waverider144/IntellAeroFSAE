@@ -11,7 +11,7 @@ from ..budget import BudgetExceededError
 from ..geometry.sdf_field import SignedDistanceField
 from ..physics import kernels
 from ..physics.ibm_ac_solver import IBMMesh
-from .comm import get_mpi_comm
+from .comm import get_mpi_comm, select_local_gpu
 from .domain_mesh import DistributedSubdomain, decompose_cutcell_mesh, decompose_ibm_mesh
 from .partition import compute_cell_weights, weighted_sfc_partition
 
@@ -39,6 +39,8 @@ class DistributedIBMACSolver:
         self.rank = int(self.comm.Get_rank())
         self.size = int(self.comm.Get_size())
         self.backend = backend
+        if backend == "cuda":
+            self.gpu_device = select_local_gpu(self.comm)
 
         self.speed = float(cfg["speed"])
         self.rho = float(cfg.get("rho", 1.225))
@@ -275,6 +277,8 @@ class DistributedCutCellACSolver:
         self.rank = int(self.comm.Get_rank())
         self.size = int(self.comm.Get_size())
         self.backend = backend
+        if backend == "cuda":
+            self.gpu_device = select_local_gpu(self.comm)
 
         self.speed = float(cfg["speed"])
         self.rho = float(cfg.get("rho", 1.2))

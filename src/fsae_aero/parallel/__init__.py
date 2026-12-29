@@ -1,6 +1,6 @@
 """Distributed MPI domain decomposition, weighted Morton SFC partitioning, and PetscSF halo comms."""
 
-from .comm import SingleRankComm, StarForestComm, get_mpi_comm
+from .comm import SingleRankComm, StarForestComm, get_mpi_comm, select_local_gpu
 from .distributed_overset import (
     DistributedOversetExchange,
     LocalOversetSlice,
@@ -21,6 +21,7 @@ __all__ = [
     "SingleRankComm",
     "StarForestComm",
     "get_mpi_comm",
+    "select_local_gpu",
     "PartitionResult",
     "compute_cell_weights",
     "weighted_sfc_partition",

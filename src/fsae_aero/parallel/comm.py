@@ -4,7 +4,66 @@ from __future__ import annotations
 
 from typing import Any
 
+import ctypes
+import os
+
 import numpy as np
+
+
+def select_local_gpu(comm: Any = None) -> int:
+    """Bind the calling MPI rank to its node-local CUDA device (CuPy + libcudart)."""
+    local_rank: int | None = None
+    if comm is not None and hasattr(comm, "Split_type") and int(comm.Get_size()) > 1:
+        try:
+            from mpi4py import MPI  # type: ignore
+
+            shm = comm.Split_type(MPI.COMM_TYPE_SHARED)
+            local_rank = int(shm.Get_rank())
+            shm.Free()
+        except Exception:
+            local_rank = None
+
+    if local_rank is None:
+        for var in (
+            "OMPI_COMM_WORLD_LOCAL_RANK",
+            "MPI_LOCALRANKID",
+            "PMI_LOCAL_RANK",
+            "MV2_COMM_WORLD_LOCAL_RANK",
+            "SLURM_LOCALID",
+        ):
+            val = os.environ.get(var)
+            if val is not None and val.strip():
+                try:
+                    local_rank = int(val)
+                    break
+                except ValueError:
+                    pass
+    if local_rank is None:
+        local_rank = int(comm.Get_rank()) if comm is not None else 0
+
+    dev = local_rank
+    try:
+        import cupy as cp  # type: ignore
+
+        n_dev = int(cp.cuda.runtime.getDeviceCount())
+        if n_dev > 0:
+            dev = local_rank % n_dev
+            cp.cuda.Device(dev).use()
+            return dev
+    except Exception:
+        pass
+
+    for libname in ("libcudart.so", "libcudart.so.12", "libcudart.so.11.0"):
+        try:
+            cudart = ctypes.CDLL(libname)
+            cnt = ctypes.c_int(0)
+            if cudart.cudaGetDeviceCount(ctypes.byref(cnt)) == 0 and cnt.value > 0:
+                dev = local_rank % cnt.value
+                cudart.cudaSetDevice(ctypes.c_int(dev))
+                return dev
+        except OSError:
+            continue
+    return dev
 
 
 class SingleRankComm:
