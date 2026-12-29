@@ -146,6 +146,7 @@ def _build_case(case_id: str) -> dict[str, Any]:
         return {
             "id": case_id,
             "category": "optimization",
+            "visibility": "tutorial",
             "title": "3-Element FSAE Front Wing + Endplates FSI-AD Optimization",
             "subtitle": "High-Res Parametric 3-Element Wing · 54 FFD Vars + GMRES Adjoint (Tesla T4)",
             "hardware": f"Tesla T4 · {opt.get('wall_s', 187.24):.1f}s (27 adjoint iters)",
@@ -181,6 +182,7 @@ def _build_case(case_id: str) -> dict[str, Any]:
         return {
             "id": case_id,
             "category": "pure_cfd",
+            "visibility": "ci",
             "title": "2D Three-Element Wing + Radiator (CUDA-FR-AC-v3)",
             "subtitle": "Pure CFD · High-Order AC-FR + Moving Ground + Darcy-Forchheimer Radiator",
             "hardware": f"Tesla T4 · {g0.get('solve', {}).get('budget', {}).get('precision', 'mixed')}",
@@ -221,6 +223,7 @@ def _build_case(case_id: str) -> dict[str, Any]:
         return {
             "id": case_id,
             "category": "pure_cfd",
+            "visibility": "tutorial",
             "title": "3D DrivAer Fastback + Tier 1 Screening (Cut-Cell + Delta-SRD)",
             "subtitle": "Pure CFD · Conservative 3D Cut-Cell + Delta-SRD + Moving Ground",
             "hardware": f"Tesla T4 · {t1.get('cells', 293609):,} cells · {t1.get('total_s', 40.34):.1f}s",
@@ -257,6 +260,7 @@ def _build_case(case_id: str) -> dict[str, Any]:
         return {
             "id": case_id,
             "category": "pure_cfd",
+            "visibility": "ci",
             "title": "3D Front Wing Two-Way Steady FSI (h = 25 mm)",
             "subtitle": "Pure FSI · Wendland C2 RBF + Aitken Gauss-Seidel + Zero Negative Jacobians",
             "hardware": f"Tesla T4 · FSI overhead {g2.get('overhead_pct', 5.67):.2f}%",
@@ -293,7 +297,8 @@ def _build_case(case_id: str) -> dict[str, Any]:
         return {
             "id": case_id,
             "category": "pure_cfd",
-            "title": "3D Workshop Tolerance Tornado + 2:1 Balanced h/p AMR",
+            "visibility": "tutorial",
+            "title": "3D Workshop Tolerance Ranking + 2:1 Balanced h/p AMR",
             "subtitle": "Pure CFD + Adjoint Diagnostics · 6-Defect Manufacturing Sensitivity + Adaptive Mesh",
             "hardware": f"Tesla T4 · Tolerance {tol.get('seconds', 3.57):.2f}s · 98/98 passed",
             "kpis": [
@@ -317,7 +322,7 @@ def _build_case(case_id: str) -> dict[str, Any]:
                     }
                 ],
             },
-            "mesh": _3d_wing_mesh_payload(optimized=False, with_tolerance=True),
+            "mesh": _highres_front_wing_payload(optimized=False),
             "scorecard": pa.get("post_audit", {}),
         }
 
@@ -329,6 +334,7 @@ def _build_case(case_id: str) -> dict[str, Any]:
         return {
             "id": case_id,
             "category": "optimization",
+            "visibility": "tutorial",
             "title": "2D Three-Element Wing FSI-AD Optimization",
             "subtitle": "Coupled FSI-AD Optimization · Multi-Element CST/Rigging + Laminate Stiffness",
             "hardware": f"Tesla T4 · {d2.get('seconds', 21.04):.2f}s (<5 min gate)",
@@ -366,6 +372,7 @@ def _build_case(case_id: str) -> dict[str, Any]:
         return {
             "id": case_id,
             "category": "optimization",
+            "visibility": "ci",
             "title": "3D Dirty-STL Front Wing FSI-AD Optimization",
             "subtitle": "Coupled FSI-AD Optimization · FFD Cage + Cut-Cell VJP + Stiffness",
             "hardware": f"Tesla T4 · {d3.get('seconds', 11.88):.2f}s (<30 min gate)",
@@ -415,15 +422,19 @@ def load_showcase_case(case_id: str) -> dict[str, Any]:
     return _build_case(case_id)
 
 
-def load_showcase_catalog() -> list[dict[str, Any]]:
-    """Return metadata summaries for all Pure CFD and FSI-AD Optimization showcases."""
+def load_showcase_catalog(*, include_ci: bool = True) -> list[dict[str, Any]]:
+    """Return metadata summaries for showcase cases (tagged 'tutorial' or 'ci')."""
     out = []
     for cid in CASE_IDS:
         c = load_showcase_case(cid)
+        vis = c.get("visibility", "tutorial")
+        if not include_ci and vis == "ci":
+            continue
         out.append(
             {
                 "id": c["id"],
                 "category": c["category"],
+                "visibility": vis,
                 "title": c["title"],
                 "subtitle": c["subtitle"],
                 "hardware": c["hardware"],

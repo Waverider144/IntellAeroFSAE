@@ -2,8 +2,8 @@
   const I18N = {
     zh: {
       menu_file: "文件(File)", menu_edit: "编辑(Edit)", menu_mesh: "网格(Mesh)",
-      menu_solution: "求解(Solution)", menu_tools: "工具(Tools)", menu_window: "窗口(Window)", menu_help: "帮助(Help)",
-      act_new: "新建实时仿真", act_import: "导入外部 CAD (CATPart / STL / OBJ)...", lbl_showcase: "加载典型算例 (Showcase)",
+      menu_solution: "求解(Solution)", menu_tools: "工具(Tools)", menu_window: "窗口(Window)", menu_tutorials: "教程(Tutorials)", menu_help: "帮助(Help)",
+      act_new: "新建实时仿真", act_import: "导入外部 CAD (CATPart / STL / OBJ)...", lbl_showcase: "内置教程算例 (Tutorials)",
       act_report: "导出工程报告 (Markdown/HTML/VTU)", act_find: "在仿真树中查找...", act_expand: "展开全部节点",
       act_collapse: "折叠全部节点", act_reset: "重置仿真状态", act_mesh: "生成切割体网格 (Cut-Cell 2:1)",
       act_prep: "执行几何 + 网格 + 流固前处理", act_clear: "清除解场 (Clear)", act_init: "初始化流场 (Initialize)",
@@ -41,13 +41,13 @@
       btn_lang: "EN / 中文", btn_dark: "浅色", btn_light: "暗色",
       prop_suffix: "属性", res_title: "残差曲线", live_solver: "实时求解", preview_curve: "预览曲线", iter: "迭代步数",
       dyn_empty: "点击工具栏“动态工况”按钮运行 7 自由度制动点头、Skidpad 绕圆、DRS 恢复滞后与路肩流固抖振。",
-      opt_group: "FSI-AD 气动-结构优化算例", pure_group: "纯流体 / FSI / 公差典型算例", live_group: "实时仿真管线",
-      live_label: "fsae_pipeline (本地实时)", empty_scene: "点击工具栏“初始化”/“运行”，或从文件菜单导入 CAD / 加载算例。",
+      opt_group: "优化教程算例 (Optimization Tutorials)", pure_group: "流固与公差教程 (CFD / AMR Tutorials)", live_group: "当前仿真工作区",
+      live_label: "fsae_pipeline (本地实时)", empty_scene: "空白仿真工作区就绪：点击工具栏“导入CAD”加载模型、“初始化/运行”启动实时仿真，或从“教程(Tutorials)”打开示例。",
     },
     en: {
       menu_file: "File", menu_edit: "Edit", menu_mesh: "Mesh",
-      menu_solution: "Solution", menu_tools: "Tools", menu_window: "Window", menu_help: "Help",
-      act_new: "New Live Simulation", act_import: "Import CAD (CATPart / STL / OBJ)...", lbl_showcase: "Load Showcase Case",
+      menu_solution: "Solution", menu_tools: "Tools", menu_window: "Window", menu_tutorials: "Tutorials", menu_help: "Help",
+      act_new: "New Live Simulation", act_import: "Import CAD (CATPart / STL / OBJ)...", lbl_showcase: "Built-in Tutorials",
       act_report: "Export Engineering Report", act_find: "Find in Tree...", act_expand: "Expand All Tree Nodes",
       act_collapse: "Collapse Tree Nodes", act_reset: "Reset Simulation", act_mesh: "Generate Cut-Cell Mesh (2:1)",
       act_prep: "Execute CAD + Mesh + FSI Prep", act_clear: "Clear Solution", act_init: "Initialize Solution",
@@ -85,8 +85,8 @@
       btn_lang: "中文 / EN", btn_dark: "Light", btn_light: "Dark",
       prop_suffix: "Properties", res_title: "Residuals", live_solver: "Live Solver", preview_curve: "Preview Curve", iter: "Iteration",
       dyn_empty: "Click <strong>Dynamic</strong> on the toolbar (or Solution &rarr; Run Dynamic Maneuvers) to run 7-DOF Braking Dive, Skidpad Cornering, DRS Recovery Lag, and Curb Buffeting FSI.",
-      opt_group: "FSI-AD Optimization Showcases", pure_group: "Pure CFD / FSI / Tolerance Showcases", live_group: "Live Simulation",
-      live_label: "fsae_pipeline (Live CPU)", empty_scene: "Click Initialize or Run on the toolbar, or select a Showcase Case from File.",
+      opt_group: "Optimization Tutorials", pure_group: "CFD & Tolerance Tutorials", live_group: "Active Simulation",
+      live_label: "fsae_pipeline (Live CPU)", empty_scene: "Blank workspace ready: Import CAD, click Initialize/Run to start a live simulation, or load a case from Tutorials.",
     },
   };
 
@@ -142,7 +142,7 @@
   const state = {
     catalog: [],
     pipeline: null,
-    activeCaseId: "opt_3d_fsae_front_wing_e2e",
+    activeCaseId: "live_pipeline",
     activeCase: null,
     selectedNodeId: "root",
     selectedNodeLabel: null,
@@ -1526,12 +1526,13 @@
   }
 
   function populateCaseSelector() {
-    const pure = state.catalog.filter((c) => c.category === "pure_cfd");
-    const opt = state.catalog.filter((c) => c.category === "optimization");
+    const visible = state.catalog.filter((c) => c.visibility !== "ci");
+    const pure = visible.filter((c) => c.category === "pure_cfd");
+    const opt = visible.filter((c) => c.category === "optimization");
     els.caseSelector.innerHTML = `
+      <optgroup label="${escapeHtml(tr("live_group"))}"><option value="live_pipeline">${escapeHtml(tr("live_label"))}</option></optgroup>
       <optgroup label="${escapeHtml(tr("opt_group"))}">${opt.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.title)}</option>`).join("")}</optgroup>
-      <optgroup label="${escapeHtml(tr("pure_group"))}">${pure.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.title)}</option>`).join("")}</optgroup>
-      <optgroup label="${escapeHtml(tr("live_group"))}"><option value="live_pipeline">${escapeHtml(tr("live_label"))}</option></optgroup>`;
+      <optgroup label="${escapeHtml(tr("pure_group"))}">${pure.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.title)}</option>`).join("")}</optgroup>`;
     els.caseSelector.value = state.activeCaseId;
   }
 
@@ -1540,7 +1541,8 @@
     state.catalog = data.cases;
     state.pipeline = data.pipeline;
     populateCaseSelector();
-    els.menuShowcaseList.innerHTML = state.catalog.map((c) => `<button data-load-case="${escapeHtml(c.id)}">${escapeHtml(c.title)}</button>`).join("");
+    const visibleTutorials = state.catalog.filter((c) => c.visibility !== "ci");
+    els.menuShowcaseList.innerHTML = visibleTutorials.map((c) => `<button data-load-case="${escapeHtml(c.id)}">${escapeHtml(c.title)}</button>`).join("");
     els.menuShowcaseList.querySelectorAll("[data-load-case]").forEach((btn) => {
       btn.addEventListener("click", () => {
         document.querySelectorAll(".menu-item").forEach((m) => m.classList.remove("open"));

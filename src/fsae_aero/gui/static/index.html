@@ -15,9 +15,6 @@
         <button data-action="new_pipeline" data-i18n="act_new">新建实时仿真</button>
         <button data-action="import_cad" data-i18n="act_import">导入外部 CAD (CATPart / STL / OBJ)...</button>
         <div class="menu-sep"></div>
-        <div class="menu-label" data-i18n="lbl_showcase">加载典型算例 (Showcase)</div>
-        <div id="menuShowcaseList"></div>
-        <div class="menu-sep"></div>
         <button data-action="run_report" data-i18n="act_report">导出工程报告 (Markdown/HTML/VTU)</button>
       </div>
     </div>
@@ -65,6 +62,12 @@
         <div class="menu-sep"></div>
         <button data-action="toggle_chrome" data-i18n="act_theme">切换浅色 / 暗色主题</button>
         <button data-action="reset_view" data-i18n="act_cam_reset">重置三维视角</button>
+      </div>
+    </div>
+    <div class="menu-item" data-menu="tutorials"><span data-i18n="menu_tutorials">教程(Tutorials)</span>
+      <div class="dropdown" id="menu-tutorials">
+        <div class="menu-label" data-i18n="lbl_showcase">内置教程算例 (Tutorials)</div>
+        <div id="menuShowcaseList"></div>
       </div>
     </div>
     <div class="menu-item" data-menu="help"><span data-i18n="menu_help">帮助(Help)</span>

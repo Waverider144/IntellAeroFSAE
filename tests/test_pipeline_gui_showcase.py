@@ -18,7 +18,10 @@ def test_showcase_catalog_has_pure_cfd_and_optimization_cases():
     categories = {c["category"] for c in catalog}
     assert categories == {"pure_cfd", "optimization"}
     assert len(catalog) == 7
-    assert any(c["id"] == "opt_3d_fsae_front_wing_e2e" for c in catalog)
+    assert any(c["id"] == "opt_3d_fsae_front_wing_e2e" and c["visibility"] == "tutorial" for c in catalog)
+    assert any(c["id"] == "opt_3d_dirty_wing_fsiad" and c["visibility"] == "ci" for c in catalog)
+    tutorials_only = showcase.load_showcase_catalog(include_ci=False)
+    assert all(c["visibility"] == "tutorial" for c in tutorials_only)
     fw_case = showcase.load_showcase_case("opt_3d_fsae_front_wing_e2e")
     assert 2000 <= fw_case["mesh"]["n_triangles"] <= 4000
     for item in catalog:
@@ -87,12 +90,14 @@ def test_cli_pipeline_with_adjoint_and_gui_server(tmp_path, capsys):
         assert "切割体网格" in html and "标量场" in html
         assert 'id="solverPage"' in html and 'id="postStudioPage"' in html
         assert 'id="btnOpenPostPage"' in html and 'id="btnBackToSolver"' in html
+        assert 'data-menu="tutorials"' in html
         assert 'data-open-tab="post"' not in html
         css = urlopen(f"{base}/static/style.css").read().decode("utf-8")
         assert "body.chrome-dark" in css and "--plot-bg" in css and ".post-page" in css
         js = urlopen(f"{base}/static/app.js").read().decode("utf-8")
         assert "I18N" in js and "applyTheme" in js and "标量场景" in js
         assert "switchPage" in js and "renderPostStudioPage" in js
+        assert 'activeCaseId: "live_pipeline"' in js and 'c.visibility !== "ci"' in js
         assert 'id: "post"' not in js
 
         cat = json.loads(urlopen(f"{base}/api/catalog").read().decode("utf-8"))
