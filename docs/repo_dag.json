@@ -2835,7 +2835,7 @@
       "id": "fsae_aero.workflows.pipeline",
       "path": "src/fsae_aero/workflows/pipeline.py",
       "layer": "L5_workflows",
-      "lines": 1578,
+      "lines": 1603,
       "docstring": "7-stage aerostructural engineering pipeline with downstream dirty tracking.",
       "classes": [
         "StageState",
@@ -3093,12 +3093,12 @@
   },
   "oversized_files": [
     {
-      "path": "src/fsae_aero/workflows/pipeline.py",
-      "lines": 1578
+      "path": "src/fsae_aero/gui/static/app.js",
+      "lines": 1672
     },
     {
-      "path": "src/fsae_aero/gui/static/app.js",
-      "lines": 1456
+      "path": "src/fsae_aero/workflows/pipeline.py",
+      "lines": 1603
     },
     {
       "path": "src/fsae_aero/parallel/distributed_solver.py",
@@ -3114,7 +3114,7 @@
     },
     {
       "path": "src/fsae_aero/gui/static/style.css",
-      "lines": 780
+      "lines": 826
     },
     {
       "path": "src/fsae_aero/colab/verify.py",

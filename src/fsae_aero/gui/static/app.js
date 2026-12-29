@@ -96,7 +96,47 @@
     cad_region: "CAD 目标区域", cad_opt_mode: "CAD 参数化模式", linear_solver: "伴随线性求解器",
     wheel_model: "旋转车轮模型", wheel_radius: "车轮外半径", wheel_width: "轮胎断面宽度",
     ags_opening: "主动进气格栅开度", fan_rpm: "电子扇转速", radiator_D: "散热器粘性阻力系数 D",
-    radiator_F: "散热器惯性阻力系数 F", residual_interval: "残差检查步长",
+    radiator_F: "散热器惯性阻力系数 F", residual_interval: "残差检查步长", max_steps: "最大求解步数",
+  };
+
+  const NODE_PROP_KEYS = {
+    geometry: ["clearance"],
+    parts: ["clearance"],
+    ops: ["mesh_mode", "level"],
+    phys_fluid: ["speed"],
+    phys_solid: ["E0"],
+    phys_wheel: ["wheel_model", "wheel_radius", "wheel_width"],
+    phys_cooling: ["ags_opening", "fan_rpm", "radiator_D", "radiator_F"],
+    solvers: ["diff_mode", "max_steps", "residual_interval"],
+    sol_hw: ["residual_interval"],
+    stopping: ["max_steps", "residual_interval"],
+  };
+
+  const COOL_BLIND_LABELS = {
+    name: { zh: "核心名称", en: "Core Name" },
+    m_dot_air_kg_s: { zh: "冷却空气质量流量 (kg/s)", en: "Air Mass Flow (kg/s)" },
+    v_mean_m_s: { zh: "平均迎面风速 (m/s)", en: "Mean Face Velocity (m/s)" },
+    uniformity_gamma: { zh: "Weltens 均匀度 gamma", en: "Weltens Uniformity gamma" },
+    Q_kW: { zh: "散热量 Q (kW)", en: "Heat Rejection Q (kW)" },
+    SD_W_per_K: { zh: "比散热量 SD (W/K)", en: "Specific Dissipation SD (W/K)" },
+    T_c_out_C: { zh: "冷却液出口温度 (°C)", en: "Coolant Outlet Temp (°C)" },
+    n_core_cells: { zh: "核心网格单元数", en: "Core Cell Count" },
+    ags_open_fraction: { zh: "AGS 格栅开度", en: "AGS Opening" },
+    fan_rpm: { zh: "电子扇转速 (rpm)", en: "Fan Speed (rpm)" },
+    radiator_D: { zh: "Darcy D (1/m²)", en: "Darcy D (1/m²)" },
+    radiator_F: { zh: "Forchheimer F (1/m)", en: "Forchheimer F (1/m)" },
+    cooling_drag_cda_est: { zh: "冷却阻力估算 CD*A (m²)", en: "Est. Cooling Drag CD*A (m²)" },
+    device: { zh: "盲测计算设备", en: "Probed Device" },
+    scheduler_source: { zh: "调度策略来源", en: "Scheduler Source" },
+    precision: { zh: "求解混合精度", en: "Solver Precision" },
+    extension_precision: { zh: "扩展算子精度", en: "Ext Kernel Precision" },
+    fp64_to_fp32_ratio: { zh: "实测 FP64/FP32 比值", en: "Measured FP64/FP32 Ratio" },
+    cpu_triad_gb_s: { zh: "CPU Triad 带宽 (GB/s)", en: "CPU Triad BW (GB/s)" },
+    gpu_triad_gb_s: { zh: "GPU 显存带宽 (GB/s)", en: "GPU Triad BW (GB/s)" },
+    gpu_vram_mib: { zh: "GPU 显存容量", en: "GPU VRAM" },
+    mpi_size: { zh: "MPI 进程数", en: "MPI Ranks" },
+    recommended_residual_interval: { zh: "推荐残差同步步长", en: "Recommended Res Interval" },
+    cache_hit: { zh: "盲测缓存命中", en: "Blind Cache Hit" },
   };
 
   const state = {
@@ -105,6 +145,7 @@
     activeCaseId: "opt_3d_dirty_wing_fsiad",
     activeCase: null,
     selectedNodeId: "root",
+    selectedNodeLabel: null,
     selectedStageId: "import_cad",
     collapsed: new Set(),
     explorerTab: "simulation",
@@ -115,6 +156,7 @@
     outTab: "solver",
     activeField: "Cp",
     wireframe: false,
+    wireframeOnly: false,
     lang: localStorage.getItem("ia_lang") || "zh",
     dark: localStorage.getItem("ia_theme") === "dark",
     sceneBg: localStorage.getItem("ia_theme") === "dark" ? "dark" : "sky",
@@ -123,6 +165,17 @@
     cam: { yaw: -0.62, pitch: 0.42, zoom: 1.0 },
     dragging: false,
     lastMouse: { x: 0, y: 0 },
+    postError: {},
+    _deltaScale: 0.94,
+    _sobolevRad: 0.08,
+    _coastMode: "single",
+    _coastMass: 270,
+    _coastAref: 1.10,
+    _evCycle: "wltc",
+    _evCd: 0.255,
+    _evPack: 80,
+    _fsaeCla: 3.30,
+    _fsaeCda: 1.35,
   };
 
   function tr(key) {
@@ -153,7 +206,9 @@
     treeFilter: document.getElementById("treeFilter"),
     propHeader: document.getElementById("propHeader"),
     propStatusBadge: document.getElementById("propStatusBadge"),
+    propError: document.getElementById("propError"),
     propBody: document.getElementById("propBody"),
+    toastBox: document.getElementById("toastBox"),
     propHelpTitle: document.getElementById("propHelpTitle"),
     propHelpDesc: document.getElementById("propHelpDesc"),
     wsTabs: document.getElementById("wsTabs"),
@@ -205,6 +260,17 @@
     else renderWorkspace();
   }
 
+  let _toastTimer = null;
+  function showToast(msg, isError = false) {
+    if (!els.toastBox) return;
+    els.toastBox.textContent = msg;
+    els.toastBox.className = `toast-box ${isError ? "" : "info"}`.trim();
+    clearTimeout(_toastTimer);
+    _toastTimer = setTimeout(() => {
+      if (els.toastBox) els.toastBox.classList.add("hidden");
+    }, isError ? 5500 : 3000);
+  }
+
   function applyLanguage() {
     document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
     document.querySelectorAll("[data-i18n]").forEach((el) => {
@@ -214,7 +280,11 @@
     els.treeFilter.placeholder = state.lang === "zh" ? "查找..." : "Find...";
     if (els.btnLangToggle) els.btnLangToggle.textContent = tr("btn_lang");
     if (els.btnThemeToggle) els.btnThemeToggle.textContent = state.dark ? tr("btn_dark") : tr("btn_light");
+    if (els.statusBackend && state.pipeline) {
+      els.statusBackend.textContent = `${state.lang === "zh" ? "后端" : "Backend"}: ${state.pipeline.backend}`;
+    }
     if (state.pipeline) {
+      state.selectedNodeLabel = null;
       populateCaseSelector();
       refreshAll();
       if (state.page === "post") renderPostStudioPage();
@@ -340,6 +410,9 @@
 
     const mesh = currentMesh();
     if (!mesh || !mesh.vertices || !mesh.triangles.length) {
+      els.statusMesh.textContent = "Mesh: —";
+      els.sceneTimeLabel.textContent = state.activeCaseId === "live_pipeline" ? tr("live_label") : (state.activeCase?.title || "Scene");
+      updateColorbar(-1, 1, "Cp");
       ctx.fillStyle = state.sceneBg === "dark" ? "#94a3b8" : "#334155";
       ctx.font = "12px sans-serif";
       ctx.fillText(tr("empty_scene"), 24, 52);
@@ -355,8 +428,13 @@
       if (scalar[i] < minV) minV = scalar[i];
       if (scalar[i] > maxV) maxV = scalar[i];
     }
-    if (!isFinite(minV)) { minV = -1; maxV = 1; }
-    if (Math.abs(maxV - minV) < 1e-12) { minV -= 0.5; maxV += 0.5; }
+    if (state.activeField.startsWith("Zone")) {
+      minV = 0;
+      maxV = 2;
+    } else {
+      if (!isFinite(minV)) { minV = -1; maxV = 1; }
+      if (Math.abs(maxV - minV) < 1e-12) { minV -= 0.5; maxV += 0.5; }
+    }
     updateColorbar(minV, maxV, state.activeField);
 
     let cx = 0, cy = 0, cz = 0;
@@ -398,13 +476,15 @@
       ctx.lineTo(sx + scale * b[0], sy - scale * b[2]);
       ctx.lineTo(sx + scale * c[0], sy - scale * c[2]);
       ctx.closePath();
-      if (state.showScalar && !state.wireframe) {
+      if (state.showScalar && !state.wireframeOnly) {
         ctx.fillStyle = `rgb(${Math.round(rgb[0] * item.shade)},${Math.round(rgb[1] * item.shade)},${Math.round(rgb[2] * item.shade)})`;
         ctx.fill();
       }
-      if (state.wireframe || state.showOutline) {
-        ctx.strokeStyle = state.wireframe ? "#1e293b" : "rgba(15,23,42,0.28)";
-        ctx.lineWidth = state.wireframe ? 0.9 : 0.4;
+      if (state.wireframe || state.wireframeOnly || state.showOutline) {
+        ctx.strokeStyle = (state.wireframe || state.wireframeOnly)
+          ? (state.sceneBg === "dark" ? "rgba(226,232,240,0.55)" : "rgba(15,23,42,0.68)")
+          : "rgba(15,23,42,0.25)";
+        ctx.lineWidth = (state.wireframe || state.wireframeOnly) ? 0.85 : 0.4;
         ctx.stroke();
       }
     }
@@ -433,17 +513,27 @@
       { k: "y_mom", label: state.lang === "zh" ? "Y 动量" : "Y-momentum", color: "#22c55e" },
       { k: "z_mom", label: state.lang === "zh" ? "Z 动量" : "Z-momentum", color: "#f59e0b" },
     ];
+    let minRes = 1e-6;
+    rows.forEach((r) => {
+      keys.forEach((item) => {
+        const v = Number(r[item.k]);
+        if (isFinite(v) && v > 0 && v < minRes) minRes = v;
+      });
+    });
+    const minExp = Math.max(-16, Math.min(-6, Math.floor(Math.log10(minRes)) - 1));
+    const spanExp = Math.max(6, -minExp);
     let grid = "";
-    for (let e = -6; e <= 0; e++) {
-      const y = pT + ((0 - e) / 6) * iH;
+    const stepExp = spanExp > 10 ? 2 : 1;
+    for (let e = minExp; e <= 0; e += stepExp) {
+      const y = pT + ((0 - e) / spanExp) * iH;
       grid += `<line x1="${pL}" y1="${y}" x2="${W - pR}" y2="${y}" stroke="${tc.grid}" stroke-dasharray="3,3"/>`;
       grid += `<text x="${pL - 6}" y="${y + 4}" font-size="10" fill="${tc.sub}" text-anchor="end">1e${e}</text>`;
     }
     const curves = keys.map((item, idx) => {
       const pts = rows.map((r, i) => {
         const x = pL + (rows.length === 1 ? iW / 2 : (i / (rows.length - 1)) * iW);
-        const lv = Math.max(-6, Math.min(0, Math.log10(Math.max(r[item.k], 1e-12))));
-        const y = pT + ((0 - lv) / 6) * iH;
+        const lv = Math.max(minExp, Math.min(0, Math.log10(Math.max(r[item.k], Math.pow(10, minExp)))));
+        const y = pT + ((0 - lv) / spanExp) * iH;
         return `${x.toFixed(1)},${y.toFixed(1)}`;
       }).join(" ");
       const ly = pT + 14 + idx * 18;
@@ -462,69 +552,73 @@
 
   function renderMonitorTab() {
     const tc = themeColors();
-    let plot = null;
+    const plots = [];
     if (state.activeCaseId === "live_pipeline") {
       const opt = state.pipeline?.optimization, tol = state.pipeline?.tolerance;
       if (opt && opt.history && opt.history.length) {
-        plot = { title: state.lang === "zh" ? "伴随优化目标监视 (CL*A)" : "FSI-AD Optimization Monitor (CL*A)", kind: "line", series: [{ values: opt.history.map((h) => h.objective) }] };
-      } else if (tol && tol.tornado) {
-        plot = { title: state.lang === "zh" ? "公差敏感性排序 (1-sigma %)" : "Workshop Error Tornado (1-sigma %)", kind: "bar", labels: tol.tornado.map((r) => r.name), series: [{ values: tol.tornado.map((r) => r.cla_1sigma_pct) }] };
+        plots.push({ title: state.lang === "zh" ? "伴随优化目标监视 (CL*A)" : "FSI-AD Optimization Monitor (CL*A)", kind: "line", series: [{ values: opt.history.map((h) => h.objective) }] });
       }
-    } else if (state.activeCase) {
-      plot = state.activeCase.plot;
+      if (tol && tol.tornado && tol.tornado.length) {
+        plots.push({ title: state.lang === "zh" ? "公差敏感性排序 (1-sigma %)" : "Tolerance Sensitivity Ranking (1-sigma %)", kind: "bar", labels: tol.tornado.map((r) => r.name), series: [{ values: tol.tornado.map((r) => r.cla_1sigma_pct) }] });
+      }
+    } else if (state.activeCase && state.activeCase.plot) {
+      plots.push(state.activeCase.plot);
     }
-    if (!plot) {
-      els.plotCanvasHost.innerHTML = `<div style="padding:16px;color:${tc.sub}">${state.lang === "zh" ? "运行求解或选择典型算例后可查看监视器 / 公差敏感性排序。" : "Run Solution or select a Showcase Case to display Monitor / Tornado plots."}</div>`;
+    if (!plots.length) {
+      els.plotCanvasHost.innerHTML = `<div style="padding:16px;color:${tc.sub}">${state.lang === "zh" ? "运行求解或选择典型算例后可查看监视器 / 公差敏感性排序。" : "Run Solution or select a Showcase Case to display Monitor / Tolerance Ranking plots."}</div>`;
       return;
     }
-    const W = 680, H = 340, pL = 70, pR = 30, pT = 40, pB = 54, iW = W - pL - pR, iH = H - pT - pB;
-    if (plot.kind === "bar") {
-      const labels = plot.labels || [], series = plot.series || [];
-      let maxV = 1e-6;
-      series.forEach((s) => s.values.forEach((v) => { if (Math.abs(v) > maxV) maxV = Math.abs(v); }));
-      const gw = iW / Math.max(labels.length, 1), bw = Math.max(10, (gw * 0.7) / Math.max(series.length, 1));
-      const colors = ["#3b82f6", "#22c55e"];
-      let bars = "";
-      labels.forEach((lbl, idx) => {
-        const gx = pL + idx * gw + gw * 0.15;
-        series.forEach((s, si) => {
-          const v = Number(s.values[idx] || 0);
-          const bh = (Math.abs(v) / maxV) * iH;
-          bars += `<rect x="${(gx + si * bw).toFixed(1)}" y="${(pT + iH - bh).toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${Math.max(bh, 2).toFixed(1)}" fill="${colors[si % 2]}"><title>${lbl}: ${v}</title></rect>`;
+    const W = 680, H = plots.length > 1 ? 235 : 340, pL = 70, pR = 30, pT = 36, pB = 48, iW = W - pL - pR, iH = H - pT - pB;
+    els.plotCanvasHost.innerHTML = plots.map((plot) => {
+      if (plot.kind === "bar") {
+        const labels = plot.labels || [], series = plot.series || [];
+        let maxV = 1e-6;
+        series.forEach((s) => s.values.forEach((v) => { if (Math.abs(v) > maxV) maxV = Math.abs(v); }));
+        const gw = iW / Math.max(labels.length, 1), bw = Math.max(10, (gw * 0.7) / Math.max(series.length, 1));
+        const colors = ["#3b82f6", "#22c55e"];
+        let bars = "";
+        labels.forEach((lbl, idx) => {
+          const gx = pL + idx * gw + gw * 0.15;
+          series.forEach((s, si) => {
+            const v = Number(s.values[idx] || 0);
+            const bh = (Math.abs(v) / maxV) * iH;
+            bars += `<rect x="${(gx + si * bw).toFixed(1)}" y="${(pT + iH - bh).toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${Math.max(bh, 2).toFixed(1)}" fill="${colors[si % 2]}"><title>${escapeHtml(lbl)}: ${v}</title></rect>`;
+          });
+          const short = lbl.length > 14 ? lbl.slice(0, 13) + "…" : lbl;
+          bars += `<text x="${(gx + gw * 0.35).toFixed(1)}" y="${H - 16}" font-size="9.5" fill="${tc.sub}" text-anchor="middle">${escapeHtml(short)}</text>`;
         });
-        const short = lbl.length > 14 ? lbl.slice(0, 13) + "…" : lbl;
-        bars += `<text x="${(gx + gw * 0.35).toFixed(1)}" y="${H - 18}" font-size="9.5" fill="${tc.sub}" text-anchor="middle">${short}</text>`;
-      });
-      els.plotCanvasHost.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:100%">
-        <text x="${pL}" y="22" font-size="13" font-weight="bold" fill="${tc.text}">${plot.title}</text>
+        return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-height:${H}px">
+          <text x="${pL}" y="20" font-size="13" font-weight="bold" fill="${tc.text}">${escapeHtml(plot.title)}</text>
+          <rect x="${pL}" y="${pT}" width="${iW}" height="${iH}" fill="none" stroke="${tc.axis}"/>
+          <text x="${pL - 6}" y="${pT + 8}" font-size="10" fill="${tc.sub}" text-anchor="end">${maxV.toFixed(3)}</text>
+          <text x="${pL - 6}" y="${pT + iH}" font-size="10" fill="${tc.sub}" text-anchor="end">0</text>
+          ${bars}</svg>`;
+      }
+      const vals = (plot.series[0]?.values || []).map(Number);
+      let minY = Math.min(...vals), maxY = Math.max(...vals);
+      if (Math.abs(maxY - minY) < 1e-12) { minY -= 0.1; maxY += 0.1; }
+      const pts = vals.map((v, i) => `${(pL + (vals.length === 1 ? iW / 2 : (i / (vals.length - 1)) * iW)).toFixed(1)},${(pT + iH - ((v - minY) / (maxY - minY)) * iH).toFixed(1)}`).join(" ");
+      return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-height:${H}px">
+        <text x="${pL}" y="20" font-size="13" font-weight="bold" fill="${tc.text}">${escapeHtml(plot.title)}</text>
         <rect x="${pL}" y="${pT}" width="${iW}" height="${iH}" fill="none" stroke="${tc.axis}"/>
-        <text x="${pL - 6}" y="${pT + 8}" font-size="10" fill="${tc.sub}" text-anchor="end">${maxV.toFixed(3)}</text>
-        <text x="${pL - 6}" y="${pT + iH}" font-size="10" fill="${tc.sub}" text-anchor="end">0</text>
-        ${bars}</svg>`;
-      return;
-    }
-    const vals = (plot.series[0]?.values || []).map(Number);
-    let minY = Math.min(...vals), maxY = Math.max(...vals);
-    if (Math.abs(maxY - minY) < 1e-12) { minY -= 0.1; maxY += 0.1; }
-    const pts = vals.map((v, i) => `${(pL + (vals.length === 1 ? iW / 2 : (i / (vals.length - 1)) * iW)).toFixed(1)},${(pT + iH - ((v - minY) / (maxY - minY)) * iH).toFixed(1)}`).join(" ");
-    els.plotCanvasHost.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:100%">
-      <text x="${pL}" y="22" font-size="13" font-weight="bold" fill="${tc.text}">${plot.title}</text>
-      <rect x="${pL}" y="${pT}" width="${iW}" height="${iH}" fill="none" stroke="${tc.axis}"/>
-      <text x="${pL - 6}" y="${pT + 8}" font-size="10" fill="${tc.sub}" text-anchor="end">${maxY.toPrecision(4)}</text>
-      <text x="${pL - 6}" y="${pT + iH}" font-size="10" fill="${tc.sub}" text-anchor="end">${minY.toPrecision(4)}</text>
-      <polyline fill="none" stroke="#3b82f6" stroke-width="2" points="${pts}"/>
-      <text x="${pL + iW / 2}" y="${H - 14}" font-size="11" fill="${tc.sub}" text-anchor="middle">${plot.x_label || tr("iter")}</text></svg>`;
+        <text x="${pL - 6}" y="${pT + 8}" font-size="10" fill="${tc.sub}" text-anchor="end">${maxY.toPrecision(4)}</text>
+        <text x="${pL - 6}" y="${pT + iH}" font-size="10" fill="${tc.sub}" text-anchor="end">${minY.toPrecision(4)}</text>
+        <polyline fill="none" stroke="#3b82f6" stroke-width="2" points="${pts}"/>
+        <text x="${pL + iW / 2}" y="${H - 12}" font-size="11" fill="${tc.sub}" text-anchor="middle">${escapeHtml(plot.x_label || tr("iter"))}</text></svg>`;
+    }).join("");
   }
 
   function renderDesignTableTab() {
     const tc = themeColors();
     const dt = state.pipeline?.design_table || [];
     const liveKpis = state.activeCaseId === "live_pipeline" && state.pipeline?.kpis
-      ? Object.entries(state.pipeline.kpis).map(([k, v]) => ({
-          name: k,
-          value: typeof v === "number" ? Number(v.toPrecision(5)) : v,
-          unit: k.includes("*") ? "m²" : k.endsWith("_N") ? "N" : k.endsWith("_mm") ? "mm" : "-",
-        }))
+      ? Object.entries(state.pipeline.kpis)
+          .filter(([, v]) => v !== null && typeof v !== "object")
+          .map(([k, v]) => ({
+            name: k,
+            value: typeof v === "number" ? Number(v.toPrecision(5)) : v,
+            unit: k.includes("*") ? "m²" : k.endsWith("_N") ? "N" : k.endsWith("_mm") ? "mm" : "-",
+          }))
       : null;
     const kpis = liveKpis || (state.activeCaseId === "live_pipeline" ? [] : state.activeCase?.kpis || []);
     const kpiTitle = liveKpis ? (state.lang === "zh" ? "实时仿真气动指标" : "Live Simulation Metrics") : (state.activeCase?.title || "Active Metrics");
@@ -553,17 +647,18 @@
     let svgHtml = "";
     if (bk && bk.series && bk.series.length > 1) {
       const s = bk.series;
-      const W = 680, H = 260, pL = 56, pR = 135, pT = 30, pB = 38, iW = W - pL - pR, iH = H - pT - pB;
+      const W = 680, H = 260, pL = 56, pR = 195, pT = 30, pB = 38, iW = W - pL - pR, iH = H - pT - pB;
       const tMax = Math.max(s[s.length - 1].t, 1e-3);
       const makeCurve = (key, color, label, idx) => {
         const vals = s.map((r) => Number(r[key] || 0));
-        let lo = Math.min(...vals), hi = Math.max(...vals);
+        const rawLo = Math.min(...vals), rawHi = Math.max(...vals);
+        let lo = rawLo, hi = rawHi;
         if (Math.abs(hi - lo) < 1e-9) { lo -= 0.5; hi += 0.5; }
         const pts = s.map((r, i) => `${(pL + (r.t / tMax) * iW).toFixed(1)},${(pT + iH - ((vals[i] - lo) / (hi - lo)) * iH).toFixed(1)}`).join(" ");
-        const ly = pT + 14 + idx * 18;
+        const ly = pT + 14 + idx * 20;
         return `<polyline fill="none" stroke="${color}" stroke-width="1.8" points="${pts}"/>
-          <line x1="${W - pR + 10}" y1="${ly}" x2="${W - pR + 26}" y2="${ly}" stroke="${color}" stroke-width="2"/>
-          <text x="${W - pR + 30}" y="${ly + 3}" font-size="10" fill="${tc.text}">${label}</text>`;
+          <line x1="${W - pR + 10}" y1="${ly}" x2="${W - pR + 24}" y2="${ly}" stroke="${color}" stroke-width="2"/>
+          <text x="${W - pR + 28}" y="${ly + 3}" font-size="9.5" fill="${tc.text}">${label} [${rawLo.toFixed(1)}..${rawHi.toFixed(1)}]</text>`;
       };
       svgHtml = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-height:250px">
         <text x="${pL}" y="18" font-size="12.5" font-weight="bold" fill="${tc.text}">${bk.name}</text>
@@ -652,6 +747,8 @@
     if (showVD && p.vd_bridge) {
       const vd = p.vd_bridge;
       const fileEntries = Object.entries(p.files || {});
+      const dClaDhf = vd.dCLA_dhf_per_mm ?? vd.d_CLA_dhf_per_mm;
+      const cSideBeta = vd.Cy_beta_per_deg ?? vd.C_side_beta_per_deg;
       cards.push(`
         <section class="post-card">
           <h3>${zh ? "一、车辆动力学交接 (Vehicle Dynamics Bridge · ISO 8855)" : "1. Vehicle Dynamics Bridge (ISO 8855)"}</h3>
@@ -659,9 +756,9 @@
             <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "前轴下压力 CLA_f" : "Front CLA_f"}</div><div class="post-kpi-val">${vd.CLA_f} m²</div></div>
             <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "后轴下压力 CLA_r" : "Rear CLA_r"}</div><div class="post-kpi-val">${vd.CLA_r} m²</div></div>
             <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "俯仰气动平衡敏感度" : "Pitch Balance Sens"}</div><div class="post-kpi-val">${vd.d_pct_front_dpitch_deg} %/deg</div></div>
-            <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "前翼离地高敏感度" : "d(CLA)/dh_f"}</div><div class="post-kpi-val">${vd.d_CLA_dhf_per_mm} m²/mm</div></div>
+            <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "前翼离地高敏感度" : "d(CLA)/dh_f"}</div><div class="post-kpi-val">${dClaDhf ?? "-"} m²/mm</div></div>
             <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "偏航力矩导数 Cn_beta" : "Cn_beta"}</div><div class="post-kpi-val">${vd.Cn_beta_per_deg} /deg</div></div>
-            <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "横风侧倾敏感度" : "C_side_beta"}</div><div class="post-kpi-val">${vd.C_side_beta_per_deg ?? "-"} /deg</div></div>
+            <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "横风侧向力敏感度" : "Cy_beta"}</div><div class="post-kpi-val">${cSideBeta ?? "-"} /deg</div></div>
           </div>
           <h4>${zh ? "已生成车辆动力学格式交付物" : "Exported Vehicle-Dynamics Files"}</h4>
           <table class="data-table"><thead><tr><th>${zh ? "格式标识" : "Target"}</th><th>${zh ? "输出路径" : "File Path"}</th></tr></thead>
@@ -706,19 +803,22 @@
       }
       const yp = tp.yplus_qa;
       const ypBars = [
-        { lbl: zh ? "粘性底层 (y+<5)" : "Viscous (y+<5)", val: 100 * (yp.pct_viscous_sublayer || 0), c: "#16a34a" },
-        { lbl: zh ? "缓冲层 (5..30)" : "Buffer (5..30)", val: 100 * (yp.pct_buffer_layer || 0), c: "#f59e0b" },
-        { lbl: zh ? "对数律 (30..300)" : "Log-law (30..300)", val: 100 * (yp.pct_log_law || 0), c: "#3b82f6" },
-        { lbl: zh ? "过粗 (>300)" : "Coarse (>300)", val: 100 * (yp.pct_too_coarse || 0), c: "#ef4444" },
+        { lbl: zh ? "粘性底层 (y+<1)" : "Viscous (y+<1)", val: Number(yp.pct_viscous_sublayer_lt_1 ?? 100 * (yp.pct_viscous_sublayer || 0)), c: "#16a34a" },
+        { lbl: zh ? "缓冲层 (1..30)" : "Buffer (1..30)", val: Number(yp.pct_buffer_1_to_30 ?? 100 * (yp.pct_buffer_layer || 0)), c: "#f59e0b" },
+        { lbl: zh ? "对数律 (30..300)" : "Log-law (30..300)", val: Number(yp.pct_log_law_30_to_300 ?? 100 * (yp.pct_log_law || 0)), c: "#3b82f6" },
+        { lbl: zh ? "过粗 (>300)" : "Coarse (>300)", val: Number(yp.pct_gt_300 ?? 100 * (yp.pct_too_coarse || 0)), c: "#ef4444" },
       ].map((b) => `
         <div class="post-bar-row">
           <span>${b.lbl}</span>
           <div class="post-bar-track"><div class="post-bar-fill" style="width:${Math.min(100, Math.max(0, b.val)).toFixed(1)}%;background:${b.c}"></div></div>
           <span class="tabular-nums">${b.val.toFixed(1)}%</span>
         </div>`).join("");
-      const comps = Object.entries(tp.component_breakdown || {}).map(([tag, c]) =>
-        `<tr><td><strong>${escapeHtml(tag)}</strong></td><td>${Number(c.CDA_total).toFixed(4)}</td><td>${Number(c.CDA_pressure).toFixed(4)}</td><td>${Number(c.CDA_viscous).toFixed(4)}</td><td>${Number(c.CLA_total).toFixed(4)}</td></tr>`
-      ).join("");
+      const comps = Object.entries(tp.component_breakdown || {}).map(([tag, c]) => {
+        const cdaP = Number(c.CD_pressure_A ?? c.CDA_pressure ?? 0);
+        const cdaV = Number(c.CD_viscous_A ?? c.CDA_viscous ?? 0);
+        const claT = Number(c.CLA_downforce ?? c.CLA_total ?? 0);
+        return `<tr><td><strong>${escapeHtml(tag)}</strong></td><td>${Number(c.CDA_total || 0).toFixed(4)}</td><td>${cdaP.toFixed(4)}</td><td>${cdaV.toFixed(4)}</td><td>${claT.toFixed(4)}</td></tr>`;
+      }).join("");
       cards.push(`
         <section class="post-card">
           <h3>${zh ? "二、传统汽车 CFD 诊断 (沿程阻力 · 尾流 Cpt · y+ 校核 · 分件力贡献)" : "2. Traditional Automotive CFD Diagnostics"}</h3>
@@ -753,9 +853,11 @@
           <div class="post-bar-track"><div class="post-bar-fill" style="width:${(100 * Number(e)).toFixed(1)}%;background:#6366f1"></div></div>
           <span class="tabular-nums">${(100 * Number(e)).toFixed(1)}%</span>
         </div>`).join("");
-      const coreRows = (vx.top_cores || []).slice(0, 8).map((pt, i) =>
-        `<tr><td>#${i + 1}</td><td>[${pt.xyz.map((v) => Number(v).toFixed(3)).join(", ")}]</td><td>${Number(pt.liutex_mag).toFixed(2)}</td><td>${Number(pt.omega_r).toFixed(3)}</td></tr>`
-      ).join("");
+      const coreRows = (vx.top_cores || []).slice(0, 8).map((pt, i) => {
+        const xyz = pt.xyz_m || pt.xyz || [0, 0, 0];
+        const lmag = Number(pt.liutex_1_s ?? pt.liutex_mag ?? 0);
+        return `<tr><td>#${i + 1}</td><td>[${xyz.map((v) => Number(v).toFixed(3)).join(", ")}]</td><td>${lmag.toFixed(2)}</td><td>${Number(pt.omega_r || 0).toFixed(3)}</td></tr>`;
+      }).join("");
       cards.push(`
         <section class="post-card">
           <h3>${zh ? "三、主机厂先进分析 (Liutex 涡识别 · Onorato 尾流分解 · 体积㶲损 · POD/DMD/Curle)" : "3. OEM Advanced CFD (Liutex · Onorato · Exergy · Modal Acoustics)"}</h3>
@@ -798,18 +900,20 @@
 
     if (showDelta) {
       const dr = state.pipeline?.delta_report;
+      const errD = state.postError.delta ? `<div class="post-error-banner">${escapeHtml(state.postError.delta)}</div>` : "";
       const wfRows = (dr?.waterfall || []).map((r) => `
         <tr><td><strong>${escapeHtml(r.part)}</strong></td><td>${Number(r.delta_Cd_p).toFixed(5)}</td><td>${Number(r.delta_Cd_f).toFixed(5)}</td><td>${Number(r.delta_Cd).toFixed(5)}</td><td>${Number(r.delta_counts).toFixed(2)}</td></tr>`
       ).join("");
       cards.push(`
         <section class="post-card">
           <h3>${zh ? "四、A/B 改型气动增量瀑布 & Sobolev H1 光滑梯度 (Phase R3)" : "4. A/B Aero Delta Waterfall & Sobolev H1 Smoothing (Phase R3)"}</h3>
+          ${errD}
           <div class="post-form-row">
             <label>${zh ? "改型阻力缩放比" : "Variant Scale"}:
-              <input id="inpDeltaScale" class="post-input" type="number" step="0.01" value="0.94" />
+              <input id="inpDeltaScale" class="post-input" type="number" step="0.01" value="${state._deltaScale}" />
             </label>
             <label>${zh ? "Sobolev 光滑半径 (m)" : "Sobolev L_s (m)"}:
-              <input id="inpSobolevRad" class="post-input" type="number" step="0.01" value="0.08" />
+              <input id="inpSobolevRad" class="post-input" type="number" step="0.01" value="${state._sobolevRad}" />
             </label>
             <button class="tb-btn tb-btn-run" id="btnRunDelta">${zh ? "生成 A/B 对比与 Sobolev 分析" : "Run A/B Delta & Sobolev"}</button>
           </div>
@@ -819,7 +923,7 @@
             <div class="post-kpi-tile"><div class="post-kpi-lbl">Variant Cd</div><div class="post-kpi-val">${Number(dr.Cd_B).toFixed(5)}</div></div>
             <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "总阻力变化 (counts)" : "Delta Counts"}</div><div class="post-kpi-val">${Number(dr.delta_counts).toFixed(2)} cts</div></div>
             <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "统计显著性 (>2sigma)" : "Significant (>2sigma)"}</div><div class="post-kpi-val">${dr.statistically_significant ? "YES" : "NO"}</div></div>
-            <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "Sobolev 粗糙度降幅" : "Sobolev Roughness Drop"}</div><div class="post-kpi-val">-${dr.sobolev.roughness_reduction_pct}%</div></div>
+            <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "Sobolev 粗糙度降低" : "Sobolev Roughness Reduction"}</div><div class="post-kpi-val">${dr.sobolev.roughness_reduction_pct}%</div></div>
           </div>
           <table class="data-table"><thead><tr><th>${zh ? "部件" : "Part"}</th><th>ΔCd_p</th><th>ΔCd_f</th><th>ΔCd</th><th>counts</th></tr></thead><tbody>${wfRows}</tbody></table>
           ` : `<p style="color:${tc.sub}">${zh ? "点击上方按钮生成分部件 ΔCd 瀑布表与表面 Sobolev 光滑度对比。" : "Click above to compute A/B component waterfall and surface Sobolev gradient smoothing."}</p>`}
@@ -828,59 +932,86 @@
 
     if (showCoast) {
       const cd = state.pipeline?.coastdown;
+      const errC = state.postError.coastdown ? `<div class="post-error-banner">${escapeHtml(state.postError.coastdown)}</div>` : "";
+      const isPots = state._coastMode === "pots";
       const m = cd?.metrics || {};
       const metricTiles = Object.entries(m).slice(0, 6).map(([k, v]) => `
-        <div class="post-kpi-tile"><div class="post-kpi-lbl">${k}</div><div class="post-kpi-val">${typeof v === "number" ? Number(v).toPrecision(5) : v}</div></div>`
+        <div class="post-kpi-tile"><div class="post-kpi-lbl">${escapeHtml(k)}</div><div class="post-kpi-val">${typeof v === "number" ? Number(v).toPrecision(5) : escapeHtml(v)}</div></div>`
       ).join("");
+      const defaultCsv = isPots
+        ? (state._potsCsvDraft || "v,dx_fl,dx_fr,dx_rl,dx_rr\n12,0.0037,0.0037,0.0040,0.0040\n16,0.0051,0.0051,0.0056,0.0056\n20,0.0068,0.0068,0.0076,0.0076\n24,0.0089,0.0089,0.0100,0.0100\n28,0.0114,0.0114,0.0129,0.0129\n32,0.0143,0.0143,0.0163,0.0163")
+        : (state._coastCsvDraft || "t,v,z\n0.0,32.0,0.0\n1.0,29.9,0.0\n2.0,28.1,0.0\n3.0,26.5,0.0\n4.0,25.0,0.0\n5.0,23.7,0.0\n6.0,22.5,0.0\n7.0,21.4,0.0\n8.0,20.4,0.0\n9.0,19.5,0.0");
+      const potsFields = isPots ? `
+          <div class="post-form-row">
+            <label>k_s_f (N/m):<input id="inpPotKf" class="post-input" type="number" step="1000" value="${state._potKf || 65000}" /></label>
+            <label>k_s_r (N/m):<input id="inpPotKr" class="post-input" type="number" step="1000" value="${state._potKr || 70000}" /></label>
+            <label>MR_f:<input id="inpPotMrf" class="post-input" type="number" step="0.01" value="${state._potMrf || 0.95}" /></label>
+            <label>MR_r:<input id="inpPotMrr" class="post-input" type="number" step="0.01" value="${state._potMrr || 0.92}" /></label>
+            <label>${zh ? "簧载质量 (kg)" : "Sprung (kg)"}:<input id="inpPotMs" class="post-input" type="number" step="5" value="${state._potMs || 220}" /></label>
+            <label>${zh ? "轴距 (m)" : "Wheelbase (m)"}:<input id="inpPotWb" class="post-input" type="number" step="0.05" value="${state._potWb || 1.55}" /></label>
+          </div>` : "";
       cards.push(`
         <section class="post-card">
           <h3>${zh ? "五、赛道滑行积分回归 & 悬架位移计下压力反算 (Phase R4)" : "5. Track Coastdown Integral Regression & Linear Pot Inversion (Phase R4)"}</h3>
+          ${errC}
           <div class="post-form-row">
             <label>${zh ? "反算模式" : "Mode"}:
               <select id="inpCoastMode" class="tb-select tb-select-xs">
-                <option value="single" ${cd?.mode === "single" ? "selected" : ""}>Single Coastdown (CSV)</option>
-                <option value="pots" ${cd?.mode === "pots" ? "selected" : ""}>Linear Pot Suspension CoP</option>
+                <option value="single" ${!isPots ? "selected" : ""}>Single Coastdown (CSV)</option>
+                <option value="pots" ${isPots ? "selected" : ""}>Linear Pot Suspension CoP</option>
               </select>
             </label>
-            <label>${zh ? "整备质量 (kg)" : "Mass (kg)"}:<input id="inpCoastMass" class="post-input" type="number" step="5" value="${cd?.mass_kg || 270}" /></label>
-            <label>${zh ? "迎风面积 A_ref (m²)" : "A_ref (m²)"}:<input id="inpCoastAref" class="post-input" type="number" step="0.05" value="${cd?.a_ref || 1.10}" /></label>
-            <button class="tb-btn" id="btnCoastSample">${zh ? "填充示例遥测 CSV" : "Load Sample CSV"}</button>
+            <label>${zh ? "整备质量 (kg)" : "Mass (kg)"}:<input id="inpCoastMass" class="post-input" type="number" step="5" value="${state._coastMass}" /></label>
+            <label>${zh ? "迎风面积 A_ref (m²)" : "A_ref (m²)"}:<input id="inpCoastAref" class="post-input" type="number" step="0.05" value="${state._coastAref}" /></label>
+            <button class="tb-btn" id="btnCoastSample">${isPots ? (zh ? "填充悬架位移计示例" : "Load Sample Pot CSV") : (zh ? "填充滑行遥测 CSV" : "Load Sample CSV")}</button>
             <button class="tb-btn tb-btn-run" id="btnRunCoast">${zh ? "执行赛道对标反算" : "Run Track Validation"}</button>
           </div>
-          <textarea id="inpCoastCsv" class="post-textarea" placeholder="t,v,z&#10;0.0,32.0,0.0&#10;...">${state._coastCsvDraft || "t,v,z\n0.0,32.0,0.0\n1.0,29.9,0.0\n2.0,28.1,0.0\n3.0,26.5,0.0\n4.0,25.0,0.0\n5.0,23.7,0.0\n6.0,22.5,0.0\n7.0,21.4,0.0\n8.0,20.4,0.0\n9.0,19.5,0.0"}</textarea>
+          ${potsFields}
+          <textarea id="inpCoastCsv" class="post-textarea" placeholder="${isPots ? "v,dx_fl,dx_fr,dx_rl,dx_rr" : "t,v,z"}">${escapeHtml(defaultCsv)}</textarea>
           ${cd ? `<div class="post-kpi-grid">${metricTiles}</div>` : ""}
         </section>`);
     }
 
     if (showEnergy) {
       const elts = state.pipeline?.energy_lts;
+      const errE = state.postError.energy ? `<div class="post-error-banner">${escapeHtml(state.postError.energy)}</div>` : "";
       const ev = elts?.oem_ev;
       const fs = elts?.fsae_lts;
+      const dCla01 = fs ? 0.1 * Number(fs.dPts_dCLA || 0) : 0;
+      const dCda01 = fs ? -0.1 * Number(fs.dPts_dCDA || 0) : 0;
+      const evRows = fs?.event_points
+        ? Object.entries(fs.event_points).map(([k, v]) => `<tr><td><strong>${escapeHtml(k)}</strong></td><td>${Number(v).toFixed(2)} pts</td></tr>`).join("")
+        : "";
       cards.push(`
         <section class="post-card">
           <h3>${zh ? "六、EV 工况续航 (WLTC / CLTC) 与 FSAE 五项积分 LTS (Phase R4)" : "6. EV Drive-Cycle Range & FSAE 5-Event Points LTS (Phase R4)"}</h3>
+          ${errE}
           <div class="post-form-row">
             <label>${zh ? "循环工况" : "Cycle"}:
               <select id="inpEvCycle" class="tb-select tb-select-xs">
-                <option value="wltc" ${ev?.cycle === "wltc" ? "selected" : ""}>WLTC Class 3b</option>
-                <option value="cltc" ${ev?.cycle === "cltc" ? "selected" : ""}>CLTC-P</option>
-                <option value="120kmh" ${ev?.cycle === "120kmh" ? "selected" : ""}>120 km/h Steady</option>
+                <option value="wltc" ${state._evCycle === "wltc" ? "selected" : ""}>WLTC Class 3b</option>
+                <option value="cltc" ${state._evCycle === "cltc" ? "selected" : ""}>CLTC-P</option>
+                <option value="120kmh" ${state._evCycle === "120kmh" ? "selected" : ""}>120 km/h Steady</option>
               </select>
             </label>
-            <label>EV Cd:<input id="inpEvCd" class="post-input" type="number" step="0.005" value="${ev?.Cd_effective?.toFixed(3) || "0.255"}" /></label>
-            <label>EV Pack (kWh):<input id="inpEvPack" class="post-input" type="number" step="5" value="80" /></label>
-            <label>FSAE CL*A:<input id="inpFsaeCla" class="post-input" type="number" step="0.1" value="3.30" /></label>
-            <label>FSAE CD*A:<input id="inpFsaeCda" class="post-input" type="number" step="0.05" value="1.35" /></label>
+            <label>EV Cd:<input id="inpEvCd" class="post-input" type="number" step="0.005" value="${state._evCd}" /></label>
+            <label>EV Pack (kWh):<input id="inpEvPack" class="post-input" type="number" step="5" value="${state._evPack}" /></label>
+            <label>FSAE CL*A:<input id="inpFsaeCla" class="post-input" type="number" step="0.1" value="${state._fsaeCla}" /></label>
+            <label>FSAE CD*A:<input id="inpFsaeCda" class="post-input" type="number" step="0.05" value="${state._fsaeCda}" /></label>
             <button class="tb-btn tb-btn-run" id="btnRunEnergy">${zh ? "计算续航与 FSAE 积分" : "Evaluate Range & Points"}</button>
           </div>
           ${elts ? `
           <div class="post-kpi-grid">
-            <div class="post-kpi-tile"><div class="post-kpi-lbl">${ev.cycle.toUpperCase()} ${zh ? "续驶里程" : "EV Range"}</div><div class="post-kpi-val">${ev.range_km.toFixed(1)} km</div></div>
-            <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "每 1 count 增程" : "km / Drag Count"}</div><div class="post-kpi-val">${ev.km_per_drag_count.toFixed(3)} km</div></div>
-            <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "减阻 10 cts 省电池" : "Pack Saved / 10 cts"}</div><div class="post-kpi-val">${ev.kwh_per_10_counts.toFixed(2)} kWh ($${ev.usd_per_10_counts.toFixed(0)})</div></div>
-            <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "FSAE 动态总分" : "FSAE Total Pts"}</div><div class="post-kpi-val">${fs.total_points.toFixed(2)} pts</div></div>
-            <div class="post-kpi-tile"><div class="post-kpi-lbl">+0.1 CL*A ${zh ? "积分收益" : "Gain"}</div><div class="post-kpi-val">${fs.pts_per_plus_01_cla >= 0 ? "+" : ""}${fs.pts_per_plus_01_cla.toFixed(2)} pts</div></div>
-            <div class="post-kpi-tile"><div class="post-kpi-lbl">-0.1 CD*A ${zh ? "积分收益" : "Gain"}</div><div class="post-kpi-val">${fs.pts_per_minus_01_cda >= 0 ? "+" : ""}${fs.pts_per_minus_01_cda.toFixed(2)} pts</div></div>
+            <div class="post-kpi-tile"><div class="post-kpi-lbl">${escapeHtml(ev.cycle.toUpperCase())} ${zh ? "续驶里程" : "EV Range"}</div><div class="post-kpi-val">${Number(ev.range_km).toFixed(1)} km</div></div>
+            <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "每 1 count 增程" : "km / Drag Count"}</div><div class="post-kpi-val">${Number(ev.km_per_drag_count).toFixed(3)} km</div></div>
+            <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "减阻 10 cts 省电池" : "Pack Saved / 10 cts"}</div><div class="post-kpi-val">${Number(ev.kwh_per_10_counts).toFixed(2)} kWh ($${Number(ev.usd_per_10_counts).toFixed(0)})</div></div>
+            <div class="post-kpi-tile"><div class="post-kpi-lbl">${zh ? "FSAE 动态总分" : "FSAE Total Pts"}</div><div class="post-kpi-val">${Number(fs.total_points).toFixed(2)} pts</div></div>
+            <div class="post-kpi-tile"><div class="post-kpi-lbl">+0.1 CL*A ${zh ? "积分收益" : "Gain"}</div><div class="post-kpi-val">${dCla01 >= 0 ? "+" : ""}${dCla01.toFixed(2)} pts</div></div>
+            <div class="post-kpi-tile"><div class="post-kpi-lbl">-0.1 CD*A ${zh ? "积分收益" : "Gain"}</div><div class="post-kpi-val">${dCda01 >= 0 ? "+" : ""}${dCda01.toFixed(2)} pts</div></div>
+          </div>
+          <div class="post-split-2">
+            <div><h4>${zh ? "FSAE 五项动态积分明细" : "FSAE 5-Event Points"}</h4><table class="data-table"><tbody>${evRows}</tbody></table></div>
+            <div><h4>${zh ? "赛道调车建议卡" : "Trackside Setup Card"}</h4><ul style="margin:4px 0;padding-left:16px;font-size:11px">${(fs.trackside_setup_card || []).map((c) => `<li><strong>${escapeHtml(c.condition)}</strong>: ${escapeHtml(c.action)} (${c.target_cop_front_pct}%F)</li>`).join("")}</ul></div>
           </div>` : `<p style="color:${tc.sub}">${zh ? "点击上方按钮同步评估乘用车 WLTC/CLTC 电耗续航灵敏度与 FSAE 5 项动态积分收益。" : "Click above to compute OEM EV range sensitivity and FSAE 5-event points LTS."}</p>`}
         </section>`);
     }
@@ -891,44 +1022,92 @@
     const bDelta = document.getElementById("btnRunDelta");
     if (bDelta) bDelta.addEventListener("click", async () => {
       try {
-        const sc = Number(document.getElementById("inpDeltaScale")?.value || 0.94);
-        const rad = Number(document.getElementById("inpSobolevRad")?.value || 0.08);
-        state.pipeline = (await api("/api/post/delta", "POST", { variant_scale: sc, sobolev_radius: rad })).pipeline;
+        state.postError.delta = null;
+        state._deltaScale = Number(document.getElementById("inpDeltaScale")?.value || 0.94);
+        state._sobolevRad = Number(document.getElementById("inpSobolevRad")?.value || 0.08);
+        state.pipeline = (await api("/api/post/delta", "POST", { variant_scale: state._deltaScale, sobolev_radius: state._sobolevRad })).pipeline;
         renderPostStudioPage();
-      } catch (err) { logEngine(`[ERROR] ${err.message}`); els.statusMsg.textContent = `Error: ${err.message}`; }
+      } catch (err) {
+        state.postError.delta = err.message;
+        logEngine(`[ERROR] ${err.message}`);
+        showToast(err.message, true);
+        renderPostStudioPage();
+      }
+    });
+    const selCoastMode = document.getElementById("inpCoastMode");
+    if (selCoastMode) selCoastMode.addEventListener("change", () => {
+      state._coastMode = selCoastMode.value;
+      state.postError.coastdown = null;
+      renderPostStudioPage();
     });
     const bSample = document.getElementById("btnCoastSample");
     if (bSample) bSample.addEventListener("click", () => {
       const box = document.getElementById("inpCoastCsv");
-      if (box) {
+      if (!box) return;
+      if (state._coastMode === "pots") {
+        box.value = "v,dx_fl,dx_fr,dx_rl,dx_rr\n12,0.0037,0.0037,0.0040,0.0040\n16,0.0051,0.0051,0.0056,0.0056\n20,0.0068,0.0068,0.0076,0.0076\n24,0.0089,0.0089,0.0100,0.0100\n28,0.0114,0.0114,0.0129,0.0129\n32,0.0143,0.0143,0.0163,0.0163";
+        state._potsCsvDraft = box.value;
+      } else {
         box.value = "t,v,z\n0.0,34.0,0.0\n1.0,31.6,0.0\n2.0,29.5,0.0\n3.0,27.7,0.0\n4.0,26.1,0.0\n5.0,24.6,0.0\n6.0,23.3,0.0\n7.0,22.1,0.0\n8.0,21.0,0.0\n9.0,20.0,0.0\n10.0,19.1,0.0";
         state._coastCsvDraft = box.value;
       }
     });
     const bCoast = document.getElementById("btnRunCoast");
     if (bCoast) bCoast.addEventListener("click", async () => {
+      const mode = document.getElementById("inpCoastMode")?.value || "single";
+      const mass = Number(document.getElementById("inpCoastMass")?.value || 270);
+      const aref = Number(document.getElementById("inpCoastAref")?.value || 1.10);
+      const csvText = document.getElementById("inpCoastCsv")?.value || "";
+      state._coastMode = mode;
+      state._coastMass = mass;
+      state._coastAref = aref;
+      if (mode === "pots") state._potsCsvDraft = csvText;
+      else state._coastCsvDraft = csvText;
+      const body = { mode, mass_kg: mass, a_ref: aref, csv_text: csvText };
+      if (mode === "pots") {
+        state._potKf = Number(document.getElementById("inpPotKf")?.value || 65000);
+        state._potKr = Number(document.getElementById("inpPotKr")?.value || 70000);
+        state._potMrf = Number(document.getElementById("inpPotMrf")?.value || 0.95);
+        state._potMrr = Number(document.getElementById("inpPotMrr")?.value || 0.92);
+        state._potMs = Number(document.getElementById("inpPotMs")?.value || 220);
+        state._potWb = Number(document.getElementById("inpPotWb")?.value || 1.55);
+        Object.assign(body, {
+          k_s_f: state._potKf, k_s_r: state._potKr, mr_f: state._potMrf,
+          mr_r: state._potMrr, mass_sprung: state._potMs, wheelbase: state._potWb,
+        });
+      }
       try {
-        const mode = document.getElementById("inpCoastMode")?.value || "single";
-        const mass = Number(document.getElementById("inpCoastMass")?.value || 270);
-        const aref = Number(document.getElementById("inpCoastAref")?.value || 1.10);
-        const csvText = document.getElementById("inpCoastCsv")?.value || "";
-        state._coastCsvDraft = csvText;
-        state.pipeline = (await api("/api/post/coastdown", "POST", { mode, mass_kg: mass, a_ref: aref, csv_text: csvText })).pipeline;
+        state.postError.coastdown = null;
+        state.pipeline = (await api("/api/post/coastdown", "POST", body)).pipeline;
         renderPostStudioPage();
-      } catch (err) { logEngine(`[ERROR] ${err.message}`); els.statusMsg.textContent = `Error: ${err.message}`; }
+      } catch (err) {
+        state.postError.coastdown = err.message;
+        if (state.pipeline) state.pipeline.coastdown = null;
+        logEngine(`[ERROR] ${err.message}`);
+        showToast(err.message, true);
+        renderPostStudioPage();
+      }
     });
     const bEnergy = document.getElementById("btnRunEnergy");
     if (bEnergy) bEnergy.addEventListener("click", async () => {
+      state._evCycle = document.getElementById("inpEvCycle")?.value || "wltc";
+      state._evCd = Number(document.getElementById("inpEvCd")?.value || 0.255);
+      state._evPack = Number(document.getElementById("inpEvPack")?.value || 80.0);
+      state._fsaeCla = Number(document.getElementById("inpFsaeCla")?.value || 3.30);
+      state._fsaeCda = Number(document.getElementById("inpFsaeCda")?.value || 1.35);
       try {
+        state.postError.energy = null;
         state.pipeline = (await api("/api/post/energy-lts", "POST", {
-          cycle: document.getElementById("inpEvCycle")?.value || "wltc",
-          cd: Number(document.getElementById("inpEvCd")?.value || 0.255),
-          e_pack_kwh: Number(document.getElementById("inpEvPack")?.value || 80.0),
-          cla: Number(document.getElementById("inpFsaeCla")?.value || 3.30),
-          cda: Number(document.getElementById("inpFsaeCda")?.value || 1.35),
+          cycle: state._evCycle, cd: state._evCd, e_pack_kwh: state._evPack,
+          cla: state._fsaeCla, cda: state._fsaeCda,
         })).pipeline;
         renderPostStudioPage();
-      } catch (err) { logEngine(`[ERROR] ${err.message}`); els.statusMsg.textContent = `Error: ${err.message}`; }
+      } catch (err) {
+        state.postError.energy = err.message;
+        logEngine(`[ERROR] ${err.message}`);
+        showToast(err.message, true);
+        renderPostStudioPage();
+      }
     });
   }
 
@@ -1071,6 +1250,7 @@
     els.explorerSim.querySelectorAll(".tree-row").forEach((row) => {
       row.addEventListener("click", () => {
         state.selectedNodeId = row.dataset.node;
+        state.selectedNodeLabel = row.dataset.label;
         state.selectedStageId = row.dataset.stage;
         if (row.dataset.tab) { state.activeTab = row.dataset.tab; renderWorkspace(); }
         renderExplorer();
@@ -1079,6 +1259,7 @@
       row.addEventListener("contextmenu", (e) => {
         e.preventDefault();
         state.selectedNodeId = row.dataset.node;
+        state.selectedNodeLabel = row.dataset.label;
         state.selectedStageId = row.dataset.stage;
         renderExplorer();
         renderProperties(row.dataset.label);
@@ -1098,7 +1279,7 @@
     const s1 = document.getElementById("chkScalar"), o1 = document.getElementById("chkOutline"), w1 = document.getElementById("chkWire");
     if (s1) s1.addEventListener("change", () => { state.showScalar = s1.checked; renderScene(); });
     if (o1) o1.addEventListener("change", () => { state.showOutline = o1.checked; renderScene(); });
-    if (w1) w1.addEventListener("change", () => { state.wireframe = w1.checked; renderScene(); });
+    if (w1) w1.addEventListener("change", () => { state.wireframeOnly = w1.checked; renderScene(); });
   }
 
   const PROP_DOCS = {
@@ -1120,29 +1301,55 @@
     radiator_D: ["散热器 Darcy D", "Darcy 粘性渗透率倒数 (1/m²)，可通过台架 Δp(v) NNLS 零截距标定。"],
     radiator_F: ["散热器 Forchheimer F", "Forchheimer 惯性阻力系数 (1/m)，决定高速工况压降与局部节点隐式步长。"],
     residual_interval: ["残差同步步长 / Residual Interval", "auto 按盲测 MPI_Allreduce 延时自动选取 ≤5% 通信预算的同步步长。"],
+    max_steps: ["最大求解步数 / Max Solver Steps", "稳态/伪时间推进最大迭代步数上限 (1..50000)。"],
   };
 
+  function formatCoolBlindRow(k, v) {
+    const meta = COOL_BLIND_LABELS[k];
+    const lbl = meta ? (state.lang === "zh" ? meta.zh : meta.en) : k;
+    let valStr = "-";
+    if (k === "gpu_vram_mib" && (v === null || v === undefined)) {
+      valStr = state.lang === "zh" ? "无 (CPU 模式)" : "N/A (CPU)";
+    } else if (typeof v === "number") {
+      valStr = Number.isInteger(v) ? String(v) : Number(v.toPrecision(4)).toString();
+    } else if (v !== null && v !== undefined) {
+      valStr = String(v);
+    }
+    return `<tr><td>${escapeHtml(lbl)}</td><td class="tabular-nums">${escapeHtml(valStr)}</td></tr>`;
+  }
+
   function renderProperties(nodeLabel = null) {
+    if (nodeLabel) state.selectedNodeLabel = nodeLabel;
     const sid = state.selectedStageId;
     const st = (state.pipeline?.stages || []).find((s) => s.stage_id === sid);
-    const props = (state.pipeline?.properties || {})[sid] || [];
-    els.propHeader.textContent = `${(nodeLabel || sid).split("(")[0].trim()} - ${tr("prop_suffix")}`;
+    const allProps = (state.pipeline?.properties || {})[sid] || [];
+    const allowKeys = NODE_PROP_KEYS[state.selectedNodeId];
+    const props = Array.isArray(allowKeys)
+      ? allProps.filter((p) => allowKeys.includes(p.key))
+      : allProps;
+    const titleBase = state.selectedNodeLabel || sid;
+    els.propHeader.textContent = `${titleBase.split("(")[0].trim()} - ${tr("prop_suffix")}`;
     const status = st ? st.status : "idle";
     els.propStatusBadge.textContent = status;
     els.propStatusBadge.className = `status-pill ${status}`;
+    if (els.propError && !state._keepPropErr) els.propError.classList.add("hidden");
+    state._keepPropErr = false;
 
     const rows = props.map((p) => {
       const lbl = state.lang === "zh" && PROP_LABELS_ZH[p.key] ? PROP_LABELS_ZH[p.key] : p.label;
+      const cleanVal = p.type === "select"
+        ? p.value
+        : (typeof p.value === "number" ? Number(p.value.toPrecision(7)) : p.value);
       const ctrl = p.type === "select"
-        ? `<select id="prop-${sid}-${p.key}" name="${p.key}" class="prop-input" data-key="${p.key}">${p.options.map((o) => `<option value="${o}" ${o === p.value ? "selected" : ""}>${o}</option>`).join("")}</select>`
-        : `<input id="prop-${sid}-${p.key}" name="${p.key}" class="prop-input" type="number" step="${p.step || "any"}" data-key="${p.key}" value="${p.value}" />`;
-      return `<tr data-prop="${p.key}"><td>${lbl} (${p.unit})</td><td>${ctrl}</td></tr>`;
+        ? `<select id="prop-${sid}-${p.key}" name="${p.key}" class="prop-input" data-key="${p.key}">${p.options.map((o) => `<option value="${o}" ${String(o) === String(p.value) ? "selected" : ""}>${o}</option>`).join("")}</select>`
+        : `<input id="prop-${sid}-${p.key}" name="${p.key}" class="prop-input" type="number" step="${p.step || "any"}" data-key="${p.key}" value="${cleanVal}" />`;
+      return `<tr data-prop="${p.key}"><td>${escapeHtml(lbl)} (${escapeHtml(p.unit)})</td><td>${ctrl}</td></tr>`;
     }).join("");
-    let extra = st && st.summary ? Object.entries(st.summary).filter(([, v]) => typeof v !== "object").map(([k, v]) => `<tr><td>${escapeHtml(k)}</td><td class="tabular-nums">${escapeHtml(v)}</td></tr>`).join("") : "";
+    let extra = st && st.summary ? Object.entries(st.summary).filter(([, v]) => typeof v !== "object").map(([k, v]) => `<tr><td>${escapeHtml(k)}</td><td class="tabular-nums">${typeof v === "number" && Math.abs(v) > 0 && (Math.abs(v) < 1e-3 || Math.abs(v) > 1e5) ? v.toExponential(3) : escapeHtml(v)}</td></tr>`).join("") : "";
     if (state.selectedNodeId === "phys_cooling" && state.pipeline?.cooling_summary) {
-      extra += Object.entries(state.pipeline.cooling_summary).map(([k, v]) => `<tr><td>[Cool] ${escapeHtml(k)}</td><td class="tabular-nums">${typeof v === "number" ? Number(v).toPrecision(4) : escapeHtml(v)}</td></tr>`).join("");
+      extra += Object.entries(state.pipeline.cooling_summary).map(([k, v]) => formatCoolBlindRow(k, v)).join("");
     } else if (state.selectedNodeId === "sol_hw" && state.pipeline?.blind_hardware) {
-      extra += Object.entries(state.pipeline.blind_hardware).map(([k, v]) => `<tr><td>[Blind] ${escapeHtml(k)}</td><td class="tabular-nums">${escapeHtml(v)}</td></tr>`).join("");
+      extra += Object.entries(state.pipeline.blind_hardware).map(([k, v]) => formatCoolBlindRow(k, v)).join("");
     }
     els.propBody.innerHTML = rows + extra;
     els.propBody.querySelectorAll("tr[data-prop]").forEach((tr) => {
@@ -1154,12 +1361,20 @@
     els.propBody.querySelectorAll(".prop-input").forEach((inp) => {
       inp.addEventListener("change", async () => {
         try {
+          if (els.propError) els.propError.classList.add("hidden");
           const val = inp.tagName === "SELECT" ? inp.value : Number(inp.value);
           const data = await api("/api/pipeline/param", "POST", { stage_id: sid, key: inp.dataset.key, value: val });
           state.pipeline = data.pipeline;
           refreshAll();
         } catch (err) {
           logEngine(`[ERROR] ${err.message}`);
+          showToast(err.message, true);
+          if (els.propError) {
+            els.propError.textContent = err.message;
+            els.propError.classList.remove("hidden");
+            state._keepPropErr = true;
+          }
+          renderProperties();
         }
       });
     });
@@ -1306,6 +1521,7 @@
     } catch (err) {
       logEngine(`[ERROR] ${err.message}`);
       els.statusMsg.textContent = `Error: ${err.message}`;
+      showToast(err.message, true);
     }
   }
 

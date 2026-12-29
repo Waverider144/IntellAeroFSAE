@@ -305,6 +305,11 @@ class EngineeringPipeline:
                 if iv < 1:
                     raise ValueError("residual_interval must be 'auto' or >= 1")
                 self.cfg["residual_interval"] = iv
+        elif key == "max_steps":
+            ms = int(value)
+            if ms < 1 or ms > 50000:
+                raise ValueError("max_steps must be in 1..50000")
+            self.cfg["steps"] = ms
         else:
             raise ValueError(f"unsupported editable parameter: {key}")
 
@@ -1094,6 +1099,7 @@ class EngineeringPipeline:
             ],
             "solve": [
                 {"key": "diff_mode", "label": "Differentiation Switch", "unit": "mode", "type": "select", "options": ["off", "adjoint"], "value": "adjoint" if self.cfg["differentiation"]["enabled"] else "off"},
+                {"key": "max_steps", "label": "Max Solver Steps", "unit": "steps", "type": "int", "min": 1, "max": 50000, "value": int(self.cfg.get("steps", 60))},
                 {"key": "residual_interval", "label": "Residual Check Interval", "unit": "steps", "type": "select", "options": ["auto", "1", "5", "10", "20"], "value": str(self.cfg.get("residual_interval", "auto"))},
             ],
             "aeromap_tolerance": [
@@ -1443,11 +1449,30 @@ class EngineeringPipeline:
             cla_est=float(payload.get("cla_est", 0.0)),
         )
         if mode == "pots":
-            v = np.asarray(payload.get("v", np.linspace(12.0, 34.0, 12)), dtype=float)
-            dx_fl = np.asarray(payload.get("dx_fl", 0.002 + 1.2e-5 * v**2), dtype=float)
-            dx_fr = np.asarray(payload.get("dx_fr", 0.002 + 1.2e-5 * v**2), dtype=float)
-            dx_rl = np.asarray(payload.get("dx_rl", 0.002 + 1.4e-5 * v**2), dtype=float)
-            dx_rr = np.asarray(payload.get("dx_rr", 0.002 + 1.4e-5 * v**2), dtype=float)
+            if payload.get("csv_text"):
+                reader = csv.DictReader(io.StringIO(str(payload["csv_text"]).strip()))
+                v_l, fl_l, fr_l, rl_l, rr_l = [], [], [], [], []
+                for row in reader:
+                    if "v" not in row or "dx_fl" not in row:
+                        raise ValueError("Linear Pot CSV requires columns: v,dx_fl,dx_fr,dx_rl,dx_rr")
+                    v_l.append(float(row["v"]))
+                    fl_l.append(float(row["dx_fl"]))
+                    fr_l.append(float(row.get("dx_fr", row["dx_fl"])))
+                    rl_l.append(float(row.get("dx_rl", row["dx_fl"])))
+                    rr_l.append(float(row.get("dx_rr", row.get("dx_rl", row["dx_fl"]))))
+                if len(v_l) < 4:
+                    raise ValueError("Linear Pot CSV requires at least 4 speed samples")
+                v = np.asarray(v_l, dtype=float)
+                dx_fl = np.asarray(fl_l, dtype=float)
+                dx_fr = np.asarray(fr_l, dtype=float)
+                dx_rl = np.asarray(rl_l, dtype=float)
+                dx_rr = np.asarray(rr_l, dtype=float)
+            else:
+                v = np.asarray(payload.get("v", np.linspace(12.0, 34.0, 12)), dtype=float)
+                dx_fl = np.asarray(payload.get("dx_fl", 0.002 + 1.2e-5 * v**2), dtype=float)
+                dx_fr = np.asarray(payload.get("dx_fr", 0.002 + 1.2e-5 * v**2), dtype=float)
+                dx_rl = np.asarray(payload.get("dx_rl", 0.002 + 1.4e-5 * v**2), dtype=float)
+                dx_rr = np.asarray(payload.get("dx_rr", 0.002 + 1.4e-5 * v**2), dtype=float)
             res = invert_linear_pots_downforce(
                 v,
                 dx_fl,

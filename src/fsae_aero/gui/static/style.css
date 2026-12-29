@@ -149,31 +149,32 @@ html, body {
 
 /* Toolbar */
 .toolbar {
-  height: 30px;
+  min-height: 30px;
+  height: auto;
   background: var(--chrome);
   border-bottom: 1px solid var(--border);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  padding: 0 6px;
-  gap: 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  padding: 2px 6px;
+  gap: 2px;
 }
 
 .tb-group { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
-.tb-sep { width: 1px; height: 18px; background: var(--border-dark); margin: 0 3px; flex-shrink: 0; }
+.tb-sep { width: 1px; height: 18px; background: var(--border-dark); margin: 0 2px; flex-shrink: 0; }
 
 .tb-btn {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   height: 23px;
-  padding: 0 6px;
+  padding: 0 5px;
   border: 1px solid transparent;
   border-radius: 2px;
   background: transparent;
   color: var(--text);
   font-size: 11px;
+  white-space: nowrap;
   cursor: pointer;
 }
 .tb-btn svg { width: 14px; height: 14px; display: block; }
@@ -187,11 +188,12 @@ html, body {
   color: var(--text);
   border: 1px solid var(--border-dark);
   border-radius: 2px;
-  padding: 0 6px;
+  padding: 0 5px;
   font-size: 11px;
-  max-width: 245px;
+  max-width: 170px;
 }
-.tb-select-xs { max-width: 145px; height: 21px; }
+.tb-select-xs { max-width: 195px; height: 22px; }
+#bgSelector.tb-select-xs { max-width: 86px; }
 
 /* 4-Quadrant Dock Layout */
 .dock-root {
@@ -359,15 +361,59 @@ html, body {
   border-right: 1px solid var(--border);
   padding: 3px 6px;
   font-size: 11.5px;
+  word-break: break-word;
 }
+.prop-grid td:last-child { width: 98px; }
 .prop-input {
   width: 100%;
+  min-width: 82px;
   border: 1px solid var(--border-dark);
   background: var(--surface);
   color: var(--text);
   font-family: var(--font-mono);
   font-size: 11px;
   padding: 2px 4px;
+}
+.prop-input.invalid {
+  border-color: var(--err);
+  background: var(--row-infeasible);
+}
+.prop-error {
+  padding: 5px 8px;
+  background: var(--row-infeasible);
+  color: var(--err);
+  border-bottom: 1px solid var(--err);
+  font-size: 11px;
+  font-weight: 600;
+}
+.post-error-banner {
+  padding: 7px 10px;
+  margin-bottom: 8px;
+  background: var(--row-infeasible);
+  color: var(--err);
+  border: 1px solid var(--err);
+  border-radius: 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.toast-box {
+  position: fixed;
+  top: 62px;
+  right: 14px;
+  max-width: 420px;
+  padding: 8px 12px;
+  border-radius: 3px;
+  border: 1px solid var(--err);
+  background: var(--surface);
+  color: var(--err);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.25);
+  font-size: 12px;
+  font-weight: 600;
+  z-index: 300;
+}
+.toast-box.info {
+  border-color: var(--sel-border);
+  color: var(--text);
 }
 .prop-help {
   height: 58px;

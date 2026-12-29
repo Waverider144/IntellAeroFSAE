@@ -184,6 +184,7 @@
           <span id="propHeader" data-i18n="prop_title">属性</span>
           <span id="propStatusBadge" class="status-pill">idle</span>
         </div>
+        <div id="propError" class="prop-error hidden" role="alert"></div>
         <div class="prop-table-wrap">
           <table class="prop-grid">
             <thead><tr><th data-i18n="th_prop">属性</th><th data-i18n="th_val">数值</th></tr></thead>
@@ -298,7 +299,8 @@
     </div>
   </section>
 
-  <!-- Context Menu -->
+  <!-- Toast Notification & Context Menu -->
+  <div id="toastBox" class="toast-box hidden" role="alert"></div>
   <div id="ctxMenu" class="ctx-menu hidden"></div>
 
   <!-- Bottom Status Bar -->
