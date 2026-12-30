@@ -84,8 +84,7 @@ def problem(cfg, plan, backend="native_cpu", max_wall_sec=None):
     span = cfg["fsi"]["structure"]["span"]
     surface = dirty_wing(span)
     p_init = max(2, int(cfg.get("fr_order", 2)))
-    default_init = 1 if backend != "cuda" else max(1, min(int(cfg["fsi"].get("level", 2)), 2))
-    init_lvl = max(1, int(cfg.get("fr_init_level", default_init)))
+    init_lvl = max(1, int(cfg.get("fr_init_level", 1)))
     max_lvl = max(init_lvl, int(cfg.get("fr_max_level", init_lvl)))
     solver = CoupledFRFSISolver(
         cfg, plan, backend, surface=surface, p_init=p_init, init_level=init_lvl, max_level=max_lvl
@@ -105,8 +104,7 @@ def problem(cfg, plan, backend="native_cpu", max_wall_sec=None):
 
 def optimize(cfg, plan, backend, *, output=None, max_wall_sec=None):
     """Run FR-backed wing optimization."""
-    default_init = 1 if backend != "cuda" else max(1, min(int(cfg.get("fsi", {}).get("level", 2)), 2))
-    init_lvl = max(1, int(cfg.get("fr_init_level", default_init)))
+    init_lvl = max(1, int(cfg.get("fr_init_level", 1)))
     max_lvl = max(init_lvl, int(cfg.get("fr_max_level", init_lvl)))
     return run_fr_wing_optimization(
         cfg,
@@ -115,7 +113,7 @@ def optimize(cfg, plan, backend, *, output=None, max_wall_sec=None):
         p_init=max(2, int(cfg.get("fr_order", 2))),
         init_level=init_lvl,
         max_level=max_lvl,
-        maxiter=min(int(cfg.get("optimization", {}).get("maxiter", 3)), 4 if backend != "cuda" else 12),
+        maxiter=min(int(cfg.get("optimization", {}).get("maxiter", 3)), 4),
         max_wall_sec=max_wall_sec,
         output=output,
     )
