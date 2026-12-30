@@ -56,7 +56,9 @@ def _loft_rings(rings: list[np.ndarray]) -> np.ndarray:
     e1 = arr[:, 1] - arr[:, 0]
     e2 = arr[:, 2] - arr[:, 0]
     areas = 0.5 * np.linalg.norm(np.cross(e1, e2), axis=1)
-    return arr[areas > 1e-10]
+    arr = arr[areas > 1e-10]
+    vol = float(np.sum(np.einsum("ij,ij->i", arr[:, 0], np.cross(arr[:, 1], arr[:, 2]))) / 6.0)
+    return np.ascontiguousarray(arr[:, ::-1, :] if vol < 0.0 else arr, dtype=float)
 
 
 def _wing_element(

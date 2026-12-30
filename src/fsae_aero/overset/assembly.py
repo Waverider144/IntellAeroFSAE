@@ -33,6 +33,7 @@ class OversetZone:
     priority: int = 0
     origin: np.ndarray | None = None
     bbox: tuple[np.ndarray, np.ndarray] | None = None
+    strand_meta: dict[str, Any] | None = None
 
     @property
     def n_cells(self) -> int:
@@ -239,4 +240,62 @@ def assemble_overset(
         donor_zone=donor_zone,
         orphan_count=orphan_count,
         zone_stats=zone_stats,
+    )
+
+
+def cutcell_mesh_to_overset_zone(
+    mesh: Any,
+    *,
+    name: str = "cutcell_bg",
+    priority: int = 0,
+    mixing_length_cap: float = 0.018,
+) -> OversetZone:
+    """Wrap a multi-level CutCellMesh as a background OversetZone for hybrid Overset coupling."""
+    fi, fj, f_idx, f_area = mesh.faces
+    ax_k = f_idx // 2
+    dir_axis = (ax_k + 1) * (2 * (f_idx % 2) - 1)
+    d = 0.5 * (mesh.dx[fi] + mesh.dx[fj])
+    if len(mesh.facet_center):
+        distance = cKDTree(mesh.facet_center).query(mesh.centers)[0]
+    else:
+        distance = np.full(len(mesh.dx), 1.0, dtype=float)
+    if abs(float(mesh.origin[2])) < 1e-12:
+        distance = np.minimum(distance, np.maximum(mesh.centers[:, 2], 1e-6))
+    lm = np.minimum(0.41 * distance, float(mixing_length_cap))
+    metrics = np.column_stack([f_area, d, 0.5 * (lm[fi] + lm[fj])])
+
+    boundary: list[tuple[np.ndarray, np.ndarray]] = []
+    end = (mesh.centers + 0.5 * mesh.dx[:, None]).max(0)
+    for face in range(6):
+        axis = face // 2
+        sign = 2 * (face % 2) - 1
+        coord = mesh.centers[:, axis] + sign * 0.5 * mesh.dx
+        bnd = mesh.origin if sign < 0 else end
+        ids = np.flatnonzero(
+            np.isclose(coord, bnd[axis], rtol=0, atol=1e-12) & (mesh.beta[:, face] > 0.0)
+        )
+        boundary.append((ids, mesh.beta[ids, face] * (mesh.dx[ids] ** 2)))
+
+    lo = (mesh.centers - 0.5 * mesh.dx[:, None]).min(0)
+    hi = end
+    return OversetZone(
+        name=name,
+        centers=mesh.centers,
+        volumes=np.where(mesh.alpha > 0.0, mesh.volume, mesh.dx**3),
+        dx=mesh.dx,
+        faces=(
+            fi.astype(np.int32),
+            fj.astype(np.int32),
+            dir_axis.astype(np.int32),
+            f_area.astype(float),
+        ),
+        metrics=metrics,
+        boundary=boundary,
+        wall_faces=None,
+        outer_boundary_cells=None,
+        wall_distance=distance,
+        solid_mask=(mesh.alpha <= 0.0),
+        priority=int(priority),
+        origin=np.asarray(mesh.origin, dtype=float),
+        bbox=(lo, hi),
     )

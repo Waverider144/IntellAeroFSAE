@@ -12,6 +12,7 @@ from ..budget import BudgetExceededError
 from ..geometry.sdf_field import SignedDistanceField
 from ..physics import kernels
 from ..physics.steady_ac import mv, outer, wall_partials
+from ..physics.tble_wall_model import _solve_tridiag_batch
 from ..physics.turbulence import FVTurbulenceZone, normalize_turb_model
 from .assembly import ACTIVE, HOLE, RECEPTOR, OversetAssembly, OversetZone, assemble_overset
 from .interpolation import OversetWeights, apply_fringe_flux_correction, build_interpolation_operator
@@ -30,6 +31,7 @@ class OversetCoupledACSolver:
         double_fringe: bool = True,
         flux_correction: bool = True,
         local_timestep: bool = False,
+        line_implicit_strands: bool = True,
         backend: str = "native_cpu",
     ) -> None:
         if backend not in ("native_cpu", "cpu", "cuda"):
@@ -45,6 +47,7 @@ class OversetCoupledACSolver:
         self.double_fringe = double_fringe
         self.flux_correction = flux_correction
         self.local_timestep = bool(local_timestep)
+        self.line_implicit_strands = bool(line_implicit_strands)
         self.backend = backend
 
         self.speed = float(cfg["speed"])
@@ -69,11 +72,12 @@ class OversetCoupledACSolver:
         self.faces_packed: list[np.ndarray] = []
         self.scales: list[np.ndarray] = []
         self.fringe_normals: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+        self._strand_smoothers: list[dict[str, Any] | None] = []
         cfl_num = float(cfg.get("cfl", 0.55))
         for zi, z in enumerate(zones):
             fi, fj, dir_axis, f_area = z.faces
             self.faces_packed.append(np.column_stack([fi, fj, dir_axis]).astype(np.int32))
-            if local_timestep:
+            if self.local_timestep:
                 # Per-cell pseudo-time stepping stabilizes anisotropic thin boundary layers & skewed TE prisms
                 area_sum = (
                     np.bincount(fi, weights=f_area, minlength=z.n_cells).astype(float)
@@ -84,13 +88,34 @@ class OversetCoupledACSolver:
                 for b_ids, b_area in z.boundary:
                     if len(b_ids):
                         np.add.at(area_sum, b_ids, b_area)
-                dt_cell = cfl_num * np.maximum(z.volumes, 1e-30) / np.maximum(
+                dt_area = cfl_num * np.maximum(z.volumes, 1e-30) / np.maximum(
                     1.5 * (self.c + self.speed) * area_sum, 1e-30
                 )
-                dt_cap = cfl_num * np.asarray(z.dx, dtype=float) / max(3.0 * (self.c + self.speed), 1e-12)
-                self.scales.append(np.minimum(dt_cell, dt_cap) / np.maximum(z.volumes, 1e-30))
+                dt_cap = cfl_num * np.asarray(z.dx, dtype=float) / max(
+                    3.0 * (self.c + self.speed), 1e-12
+                )
+                if self.line_implicit_strands and z.strand_meta is not None:
+                    # With 1D wall-normal TDMA IRS active, allow higher lateral-scale CFL safely
+                    foc = np.asarray(z.strand_meta["face_of_cell"], dtype=int)
+                    is_lat = foc[fi] != foc[fj]
+                    lat_area = (
+                        np.bincount(fi[is_lat], weights=f_area[is_lat], minlength=z.n_cells).astype(float)
+                        + np.bincount(fj[is_lat], weights=f_area[is_lat], minlength=z.n_cells).astype(float)
+                    )
+                    dt_lat = cfl_num * np.maximum(z.volumes, 1e-30) / np.maximum(
+                        1.5 * (self.c + self.speed) * lat_area, 1e-30
+                    )
+                    dt_cell = np.minimum(dt_lat, np.minimum(dt_cap, 4.0 * dt_area))
+                else:
+                    dt_cell = np.minimum(dt_area, dt_cap)
+                self.scales.append(dt_cell / np.maximum(z.volumes, 1e-30))
             else:
                 self.scales.append(self.dt / np.maximum(z.volumes, 1e-30))
+            self._strand_smoothers.append(
+                self._build_strand_smoother(zi, z)
+                if (self.line_implicit_strands and z.strand_meta is not None)
+                else None
+            )
             # Collect active<->receptor interface normals & areas for mass-flux correction
             act = self.assembly.iblank[zi] == ACTIVE
             rec = self.assembly.iblank[zi] == RECEPTOR
@@ -299,8 +324,100 @@ class OversetCoupledACSolver:
                 else (cur[act, 0] + rhs[act, 0])
             )
             cand[act, 1:] = (cur[act, 1:] + rhs[act, 1:]) / denom[:, None]
-            nxt.append(cand - states[zi])
+            delta = cand - states[zi]
+            if self._strand_smoothers[zi] is not None:
+                delta = self._apply_strand_line_implicit(zi, delta)
+            nxt.append(delta)
         return nxt
+
+    def _build_strand_smoother(self, zi: int, z: OversetZone) -> dict[str, Any] | None:
+        """Build batched 1D wall-normal TDMA coefficients for a Strand foreground zone."""
+        meta = z.strand_meta
+        if meta is None:
+            return None
+        foc = np.asarray(meta["face_of_cell"], dtype=int)
+        loc = np.asarray(meta["layer_of_cell"], dtype=int)
+        k_clip = np.asarray(meta["k_clip"], dtype=int)
+        n_strands = len(k_clip)
+        max_k = int(np.max(k_clip)) if n_strands else 0
+        if max_k < 2 or not n_strands:
+            return None
+
+        col_cells = np.full((n_strands, max_k), -1, dtype=int)
+        col_cells[foc, loc] = np.arange(z.n_cells, dtype=int)
+        act_mask = (col_cells >= 0) & (self.assembly.iblank[zi][np.maximum(col_cells, 0)] == ACTIVE)
+
+        valid_pairs = act_mask[:, :-1] & act_mask[:, 1:]
+        c0 = np.maximum(col_cells[:, :-1], 0)
+        c1 = np.maximum(col_cells[:, 1:], 0)
+        d_pair = np.where(
+            valid_pairs,
+            np.linalg.norm(z.centers[c1] - z.centers[c0], axis=2),
+            1.0,
+        )
+        d_pair = np.maximum(d_pair, 1e-9)
+
+        dt_col = np.where(
+            col_cells >= 0,
+            self.scales[zi][np.maximum(col_cells, 0)] * z.volumes[np.maximum(col_cells, 0)],
+            0.0,
+        )
+        dt_pair = 0.5 * (dt_col[:, :-1] + dt_col[:, 1:])
+        nu_eff = (self.mu / self.rho) + 0.02 * self.speed * np.maximum(
+            z.wall_distance[c0] if z.wall_distance is not None else 0.01, 1e-6
+        )
+        # Combined viscous + acoustic implicit residual smoothing along wall normal
+        eps_face = np.where(
+            valid_pairs,
+            np.maximum(
+                0.5 * ((self.c * dt_pair / d_pair) ** 2) + (dt_pair * nu_eff) / (d_pair**2) - 0.125,
+                0.0,
+            ),
+            0.0,
+        )
+
+        sub = np.zeros((n_strands, max_k), dtype=float)
+        sup = np.zeros((n_strands, max_k), dtype=float)
+        diag = np.ones((n_strands, max_k), dtype=float)
+        sub[:, 1:] = -eps_face
+        sup[:, :-1] = -eps_face
+        diag[:, :-1] += eps_face
+        diag[:, 1:] += eps_face
+        # Wall-layer implicit stabilization against thin first-cell wall pressure/shear stiffness
+        wd0 = np.maximum(
+            z.wall_distance[np.maximum(col_cells[:, 0], 0)] if z.wall_distance is not None else 1e-3,
+            1e-9,
+        )
+        diag[:, 0] += np.where(
+            act_mask[:, 0],
+            0.25 * ((self.c * dt_col[:, 0] / (2.0 * wd0)) ** 2)
+            + (dt_col[:, 0] * (self.mu / self.rho)) / ((2.0 * wd0) ** 2),
+            0.0,
+        )
+
+        return {
+            "col_cells": col_cells,
+            "act_mask": act_mask,
+            "sub": sub,
+            "diag": diag,
+            "sup": sup,
+            "max_k": max_k,
+        }
+
+    def _apply_strand_line_implicit(self, zi: int, delta: np.ndarray) -> np.ndarray:
+        """Apply batched 1D wall-normal TDMA preconditioning to active strand increments."""
+        sm = self._strand_smoothers[zi]
+        if sm is None:
+            return delta
+        col = sm["col_cells"]
+        act = sm["act_mask"]
+        out = delta.copy()
+        for v in range(4):
+            rhs_v = np.where(act, delta[np.maximum(col, 0), v], 0.0)
+            sol_v = _solve_tridiag_batch(sm["sub"], sm["diag"], sm["sup"], rhs_v)
+            vals = out[:, v]
+            vals[col[act]] = sol_v[act]
+        return out
 
     def forces(self, states: list[np.ndarray] | None = None) -> np.ndarray:
         """Total aerodynamic force vector integrated over ACTIVE near-body wall faces."""

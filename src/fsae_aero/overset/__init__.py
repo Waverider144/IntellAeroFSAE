@@ -7,6 +7,7 @@ from .assembly import (
     OversetAssembly,
     OversetZone,
     assemble_overset,
+    cutcell_mesh_to_overset_zone,
 )
 from .coupled_solver import OversetCoupledACSolver, overset_steady_solve
 from .interpolation import (
@@ -22,6 +23,7 @@ __all__ = [
     "OversetZone",
     "OversetAssembly",
     "assemble_overset",
+    "cutcell_mesh_to_overset_zone",
     "OversetWeights",
     "build_interpolation_operator",
     "apply_fringe_flux_correction",

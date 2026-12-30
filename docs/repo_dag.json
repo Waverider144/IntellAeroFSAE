@@ -2,10 +2,10 @@
   "schema_version": "intellaero-fsae.repo-dag/1",
   "meta": {
     "project": "IntellAero-FSAE",
-    "python_module_count": 88,
-    "internal_edge_count": 270,
+    "python_module_count": 89,
+    "internal_edge_count": 272,
     "cycle_count": 2,
-    "test_file_count": 43,
+    "test_file_count": 45,
     "hard_invariants": [
       "Approach 2A boundary: ONLY src/fsae_aero/compat.py may import intellfoam (enforced by tests/test_repo_hygiene_2a.py).",
       "Zero-overhead AD switch: --diff off bypasses adjoint allocations and solves completely.",
@@ -102,6 +102,7 @@
       "fsae_aero.physics.rotating_wheel",
       "fsae_aero.physics.steady_ac",
       "fsae_aero.physics.struct_wing_fem",
+      "fsae_aero.physics.tble_wall_model",
       "fsae_aero.physics.turbulence"
     ],
     "L5_workflows": [
@@ -607,6 +608,10 @@
     },
     {
       "from": "fsae_aero.overset.coupled_solver",
+      "to": "fsae_aero.physics.tble_wall_model"
+    },
+    {
+      "from": "fsae_aero.overset.coupled_solver",
       "to": "fsae_aero.physics.turbulence"
     },
     {
@@ -780,6 +785,10 @@
     {
       "from": "fsae_aero.physics.cutcell_ac_solver",
       "to": "fsae_aero.physics.kernels"
+    },
+    {
+      "from": "fsae_aero.physics.cutcell_ac_solver",
+      "to": "fsae_aero.physics.tble_wall_model"
     },
     {
       "from": "fsae_aero.physics.cutcell_ac_solver",
@@ -1283,6 +1292,7 @@
         "fsae_aero.workflows.pipeline"
       ],
       "related_tests": [
+        "tests/test_3d_mstrand_overset.py",
         "tests/test_amr_hp_cutcell.py",
         "tests/test_blind_scheduler.py",
         "tests/test_cad_component_adjoint.py",
@@ -1297,6 +1307,7 @@
         "tests/test_overset_core.py",
         "tests/test_r1_rotating_wheel.py",
         "tests/test_r2_porous_cooling.py",
+        "tests/test_tble_wall_model.py",
         "tests/test_tolerance_sensitivity.py",
         "tests/test_turbulence_suite.py",
         "tests/test_windows_compat.py"
@@ -1509,6 +1520,7 @@
         "fsae_aero.workflows.showcase"
       ],
       "related_tests": [
+        "tests/test_3d_mstrand_overset.py",
         "tests/test_amr_hp_cutcell.py",
         "tests/test_audit_hardening.py",
         "tests/test_blind_scheduler.py",
@@ -1526,6 +1538,7 @@
         "tests/test_qt_gl_viewport.py",
         "tests/test_r1_rotating_wheel.py",
         "tests/test_r2_porous_cooling.py",
+        "tests/test_tble_wall_model.py",
         "tests/test_turbulence_suite.py"
       ]
     },
@@ -1585,7 +1598,7 @@
       "id": "fsae_aero.geometry.cutcell_builder",
       "path": "src/fsae_aero/geometry/cutcell_builder.py",
       "layer": "L1_geometry",
-      "lines": 745,
+      "lines": 752,
       "docstring": "Morton leaves, exact surface moments and conservative cut-face metrics.",
       "classes": [
         "SRDGraph",
@@ -1615,6 +1628,7 @@
         "fsae_aero.workflows.pipeline"
       ],
       "related_tests": [
+        "tests/test_3d_mstrand_overset.py",
         "tests/test_amr_hp_cutcell.py",
         "tests/test_cad_component_adjoint.py",
         "tests/test_drivaer_highres_geometry.py",
@@ -1622,6 +1636,7 @@
         "tests/test_gate1_cutcell_srd.py",
         "tests/test_gate3_fsi_adjoint_opt.py",
         "tests/test_multilevel_cutcell_amr.py",
+        "tests/test_tble_wall_model.py",
         "tests/test_turbulence_suite.py"
       ]
     },
@@ -1645,6 +1660,7 @@
         "fsae_aero.geometry"
       ],
       "related_tests": [
+        "tests/test_3d_mstrand_overset.py",
         "tests/test_multilevel_cutcell_amr.py"
       ]
     },
@@ -1652,7 +1668,7 @@
       "id": "fsae_aero.geometry.fsae_front_wing",
       "path": "src/fsae_aero/geometry/fsae_front_wing.py",
       "layer": "L1_geometry",
-      "lines": 216,
+      "lines": 218,
       "docstring": "High-resolution parametric 3-element FSAE front wing with endplates and outwash vanes.",
       "classes": [],
       "public_functions": [
@@ -1664,7 +1680,9 @@
       "imported_by": [
         "fsae_aero.geometry"
       ],
-      "related_tests": []
+      "related_tests": [
+        "tests/test_3d_mstrand_overset.py"
+      ]
     },
     {
       "id": "fsae_aero.geometry.fsi_mapper",
@@ -1689,7 +1707,7 @@
       "id": "fsae_aero.geometry.hex_bl_gen",
       "path": "src/fsae_aero/geometry/hex_bl_gen.py",
       "layer": "L1_geometry",
-      "lines": 553,
+      "lines": 680,
       "docstring": "Automated body-fitted Multi-Strand / structured Hex-BL generator for Overset CFD.",
       "classes": [
         "StrandHexBLConfig",
@@ -1711,6 +1729,7 @@
         "fsae_aero.workflows.pipeline"
       ],
       "related_tests": [
+        "tests/test_3d_mstrand_overset.py",
         "tests/test_hex_bl_strand.py"
       ]
     },
@@ -1763,7 +1782,8 @@
         "tests/test_ibm_wm_adjoint.py",
         "tests/test_multilevel_cutcell_amr.py",
         "tests/test_r1_rotating_wheel.py",
-        "tests/test_r2_porous_cooling.py"
+        "tests/test_r2_porous_cooling.py",
+        "tests/test_tble_wall_model.py"
       ]
     },
     {
@@ -1791,6 +1811,7 @@
         "fsae_aero.workflows.pipeline"
       ],
       "related_tests": [
+        "tests/test_3d_mstrand_overset.py",
         "tests/test_blind_scheduler.py",
         "tests/test_fsae_front_wing_geometry.py",
         "tests/test_ibm_wm_adjoint.py",
@@ -2255,7 +2276,7 @@
       "id": "fsae_aero.overset",
       "path": "src/fsae_aero/overset/__init__.py",
       "layer": "L3_parallel_overset",
-      "lines": 30,
+      "lines": 32,
       "docstring": "Overset (Chimera) grid assembly, conservative coupling, and differentiable adjoint.",
       "classes": [],
       "public_functions": [],
@@ -2269,6 +2290,7 @@
         "fsae_aero.workflows.hybrid_solver"
       ],
       "related_tests": [
+        "tests/test_3d_mstrand_overset.py",
         "tests/test_hex_bl_strand.py",
         "tests/test_overset_core.py"
       ]
@@ -2277,14 +2299,15 @@
       "id": "fsae_aero.overset.assembly",
       "path": "src/fsae_aero/overset/assembly.py",
       "layer": "L3_parallel_overset",
-      "lines": 242,
+      "lines": 301,
       "docstring": "Implicit Hole Cutting (IHC) with wall-distance priority and fringe safety.",
       "classes": [
         "OversetZone",
         "OversetAssembly"
       ],
       "public_functions": [
-        "assemble_overset"
+        "assemble_overset",
+        "cutcell_mesh_to_overset_zone"
       ],
       "imports_internal": [
         "fsae_aero.geometry.sdf_field"
@@ -2305,7 +2328,7 @@
       "id": "fsae_aero.overset.coupled_solver",
       "path": "src/fsae_aero/overset/coupled_solver.py",
       "layer": "L3_parallel_overset",
-      "lines": 692,
+      "lines": 809,
       "docstring": "Multi-zone coupled AC solver & differentiable adjoint with exact dW/dx_r.",
       "classes": [
         "OversetCoupledACSolver"
@@ -2321,6 +2344,7 @@
         "fsae_aero.physics",
         "fsae_aero.physics.kernels",
         "fsae_aero.physics.steady_ac",
+        "fsae_aero.physics.tble_wall_model",
         "fsae_aero.physics.turbulence"
       ],
       "imported_by": [
@@ -2563,7 +2587,8 @@
       "related_tests": [
         "tests/test_audit_hardening.py",
         "tests/test_gate1_cutcell_srd.py",
-        "tests/test_gate3_fsi_adjoint_opt.py"
+        "tests/test_gate3_fsi_adjoint_opt.py",
+        "tests/test_tble_wall_model.py"
       ]
     },
     {
@@ -2619,7 +2644,7 @@
       "id": "fsae_aero.physics.cutcell_ac_solver",
       "path": "src/fsae_aero/physics/cutcell_ac_solver.py",
       "layer": "L2_physics",
-      "lines": 582,
+      "lines": 635,
       "docstring": "Gate 0 body-fitted AC-FR section. All distances are in metres.",
       "classes": [
         "ZeroOverheadADSwitch",
@@ -2634,6 +2659,7 @@
         "fsae_aero.compat",
         "fsae_aero.physics.aero_kpis",
         "fsae_aero.physics.kernels",
+        "fsae_aero.physics.tble_wall_model",
         "fsae_aero.physics.turbulence"
       ],
       "imported_by": [
@@ -2653,6 +2679,7 @@
         "tests/test_gate0_foundation.py",
         "tests/test_gate1_cutcell_srd.py",
         "tests/test_multilevel_cutcell_amr.py",
+        "tests/test_tble_wall_model.py",
         "tests/test_turbulence_suite.py"
       ]
     },
@@ -2784,7 +2811,8 @@
         "tests/test_audit_hardening.py",
         "tests/test_gate0_foundation.py",
         "tests/test_gate1_cutcell_srd.py",
-        "tests/test_gate3_fsi_adjoint_opt.py"
+        "tests/test_gate3_fsi_adjoint_opt.py",
+        "tests/test_tble_wall_model.py"
       ]
     },
     {
@@ -2901,6 +2929,26 @@
       ],
       "related_tests": [
         "tests/test_gate2_fsi_units.py"
+      ]
+    },
+    {
+      "id": "fsae_aero.physics.tble_wall_model",
+      "path": "src/fsae_aero/physics/tble_wall_model.py",
+      "layer": "L2_physics",
+      "lines": 173,
+      "docstring": "Embedded 1D pressure-gradient Thin-Boundary-Layer Equations (TBLE) wall model.",
+      "classes": [],
+      "public_functions": [
+        "compute_facet_dp_ds",
+        "solve_tble_1d"
+      ],
+      "imports_internal": [],
+      "imported_by": [
+        "fsae_aero.overset.coupled_solver",
+        "fsae_aero.physics.cutcell_ac_solver"
+      ],
+      "related_tests": [
+        "tests/test_tble_wall_model.py"
       ]
     },
     {
@@ -3292,7 +3340,8 @@
         "tests/test_cad_component_adjoint.py",
         "tests/test_dynamic_fsae.py",
         "tests/test_gate1_cutcell_srd.py",
-        "tests/test_multilevel_cutcell_amr.py"
+        "tests/test_multilevel_cutcell_amr.py",
+        "tests/test_tble_wall_model.py"
       ]
     },
     {
@@ -3695,16 +3744,20 @@
       "lines": 826
     },
     {
+      "path": "src/fsae_aero/overset/coupled_solver.py",
+      "lines": 809
+    },
+    {
       "path": "src/fsae_aero/gui/qt_app/main_window.py",
       "lines": 759
     },
     {
       "path": "src/fsae_aero/geometry/cutcell_builder.py",
-      "lines": 745
+      "lines": 752
     },
     {
-      "path": "src/fsae_aero/overset/coupled_solver.py",
-      "lines": 692
+      "path": "src/fsae_aero/geometry/hex_bl_gen.py",
+      "lines": 680
     },
     {
       "path": "src/fsae_aero/colab/verify.py",
@@ -3713,9 +3766,14 @@
     {
       "path": "src/fsae_aero/gui/qt_app/gl_viewport.py",
       "lines": 647
+    },
+    {
+      "path": "src/fsae_aero/physics/cutcell_ac_solver.py",
+      "lines": 635
     }
   ],
   "tests": [
+    "tests/test_3d_mstrand_overset.py",
     "tests/test_amr_hp_cutcell.py",
     "tests/test_audit_hardening.py",
     "tests/test_blind_scheduler.py",
@@ -3755,6 +3813,7 @@
     "tests/test_r4_coastdown_energy_lts.py",
     "tests/test_repo_dag_and_security.py",
     "tests/test_repo_hygiene_2a.py",
+    "tests/test_tble_wall_model.py",
     "tests/test_tolerance_sensitivity.py",
     "tests/test_turbulence_suite.py",
     "tests/test_windows_compat.py",

@@ -27,6 +27,10 @@ class StrandHexBLConfig:
     max_thickness: float = 0.04
     sharp_angle_deg: float = 45.0
     slot_safety_margin: float = 0.0015
+    include_tags: tuple[str, ...] | None = None
+    ground_z: float | None = None
+    implicit_coords: bool = False
+    ensure_outward: bool = True
 
 
 def estimate_first_layer_height(cfg: StrandHexBLConfig) -> float:
@@ -93,11 +97,69 @@ class StrandHexBLMesh:
     wall_faces: dict[str, np.ndarray]
     outer_boundary_cells: np.ndarray
     qa: dict[str, Any]
+    _tri_bot: np.ndarray | None = None
+    _corner_normals: np.ndarray | None = None
+    _macro_h: np.ndarray | None = None
+
+    def memory_bytes(self) -> int:
+        """Total bytes occupied by stored coordinate, connectivity, and solver arrays."""
+        arrs = [
+            self.root_xyz,
+            self.normal_xyz,
+            self.s_dist,
+            self.k_clip,
+            self.points,
+            self.hexes_vtk,
+            self.cell_centers,
+            self.cell_volumes,
+            self.cell_dx,
+            self.wall_distance,
+            self.face_of_cell,
+            self.layer_of_cell,
+        ]
+        return int(sum(int(a.nbytes) for a in arrs))
+
+    def materialize_vtk(self) -> tuple[np.ndarray, np.ndarray]:
+        """Expand implicit 1D strand descriptors into explicit VTK points and hex connectivity."""
+        if len(self.points) and len(self.hexes_vtk):
+            return self.points, self.hexes_vtk
+        if self._tri_bot is None or self._corner_normals is None or self._macro_h is None:
+            raise ValueError("Implicit strand metadata missing; cannot materialize VTK mesh")
+        pts_list: list[np.ndarray] = []
+        hex_list: list[list[int]] = []
+        pt_offset = 0
+        for fi in range(len(self.k_clip)):
+            kc = int(self.k_clip[fi])
+            h_f = float(self._macro_h[fi])
+            p_bot = self._tri_bot[fi]
+            p_top = p_bot + h_f * self._corner_normals[fi]
+            t_nodes = (
+                np.linspace(0.0, 1.0, kc + 1)
+                if h_f <= 0.0
+                else self.s_dist[: kc + 1] / max(float(self.s_dist[kc]), 1e-30)
+            )
+            ring_base = pt_offset
+            for k in range(kc + 1):
+                tk = float(t_nodes[k])
+                pts_list.append((1.0 - tk) * p_bot + tk * p_top)
+            pt_offset += 3 * (kc + 1)
+            for k in range(kc):
+                b = ring_base + 3 * k
+                t_i = ring_base + 3 * (k + 1)
+                hex_list.append([b, b + 1, b + 2, b + 2, t_i, t_i + 1, t_i + 2, t_i + 2])
+        self.points = np.vstack(pts_list)
+        self.hexes_vtk = np.asarray(hex_list, dtype=np.int64)
+        return self.points, self.hexes_vtk
 
     def to_overset_zone(
         self, name: str = "front_wing_bl", *, priority: int = 10
     ) -> OversetZone:
         """Package StrandHexBLMesh as a body-fitted foreground OversetZone."""
+        if len(self.points):
+            bbox = (self.points.min(0), self.points.max(0))
+        else:
+            pad = 0.65 * self.cell_dx[:, None]
+            bbox = ((self.cell_centers - pad).min(0), (self.cell_centers + pad).max(0))
         return OversetZone(
             name=name,
             centers=self.cell_centers,
@@ -111,7 +173,13 @@ class StrandHexBLMesh:
             wall_distance=self.wall_distance,
             priority=priority,
             origin=None,
-            bbox=(self.points.min(0), self.points.max(0)),
+            bbox=bbox,
+            strand_meta={
+                "face_of_cell": self.face_of_cell,
+                "layer_of_cell": self.layer_of_cell,
+                "k_clip": self.k_clip,
+                "s_dist": self.s_dist,
+            },
         )
 
     def transform_rigid(
@@ -200,12 +268,16 @@ class StrandHexBLMesh:
             wall_faces=wf_new,
             outer_boundary_cells=self.outer_boundary_cells.copy(),
             qa=dict(self.qa),
+            _tri_bot=None if self._tri_bot is None else _xform(self._tri_bot),
+            _corner_normals=None if self._corner_normals is None else (self._corner_normals @ R.T),
+            _macro_h=None if self._macro_h is None else self._macro_h.copy(),
         )
 
     def write_bl_vtu(
         self, path: Path | str, *, extra_cell_data: dict[str, np.ndarray] | None = None
     ) -> Path:
         """Write extruded boundary-layer prism/hex volume mesh to VTU."""
+        pts, hexs = self.materialize_vtk()
         cdata: dict[str, np.ndarray] = {
             "wall_distance_m": self.wall_distance,
             "layer_index": self.layer_of_cell.astype(float),
@@ -213,18 +285,31 @@ class StrandHexBLMesh:
         if extra_cell_data:
             cdata.update(extra_cell_data)
         return write_vtu(
-            path, self.points, self.hexes_vtk, cell_data=cdata, hex_order="vtk"
+            path, pts, hexs, cell_data=cdata, hex_order="vtk"
         )
 
 
 def generate_strand_hex_bl(
-    surface: Surface, config: StrandHexBLConfig | None = None
+    surface: Surface,
+    config: StrandHexBLConfig | None = None,
+    *,
+    obstacle_sdfs: list[Any] | None = None,
 ) -> StrandHexBLMesh:
     """Generate automated Multi-Strand / isoparametric Hex-BL volume mesh around a Surface."""
     cfg = config if config is not None else StrandHexBLConfig()
     t = np.asarray(surface.triangles, dtype=float)
     if t.ndim != 3 or t.shape[1:] != (3, 3) or not len(t):
         raise ValueError("generate_strand_hex_bl requires a non-empty (N, 3, 3) Surface")
+    if cfg.include_tags is not None:
+        keep_tags = {str(tag) for tag in cfg.include_tags}
+        mask = np.asarray([str(tag) in keep_tags for tag in surface.tags], dtype=bool)
+        if not np.any(mask):
+            raise ValueError(f"No surface triangles matched include_tags={cfg.include_tags!r}")
+        t = t[mask]
+    if cfg.ensure_outward:
+        signed_vol = float(np.sum(np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2]))) / 6.0)
+        if signed_vol < -1e-12:
+            t = np.ascontiguousarray(t[:, ::-1, :], dtype=float)
 
     nodes, inv = np.unique(t.reshape(-1, 3), axis=0, return_inverse=True)
     tris = inv.reshape(-1, 3)
@@ -346,6 +431,37 @@ def generate_strand_hex_bl(
                 allowed = max(float(s_dist[1]), 0.5 * min_opp - float(cfg.slot_safety_margin))
                 valid_k = int(np.searchsorted(s_dist, allowed, side="right") - 1)
                 k_clip[fi] = max(1, min(n_layers, valid_k))
+
+    ground_clipped = 0
+    if cfg.ground_z is not None:
+        z_floor = float(cfg.ground_z) + float(cfg.slot_safety_margin)
+        for fi in range(n_faces):
+            kc = int(k_clip[fi])
+            while kc > 1:
+                z_top = t[fi, :, 2] + float(s_dist[kc]) * corner_normals[fi, :, 2]
+                if float(np.min(z_top)) >= z_floor:
+                    break
+                kc -= 1
+            if kc < int(k_clip[fi]):
+                ground_clipped += 1
+            k_clip[fi] = kc
+
+    sdf_clipped = 0
+    if obstacle_sdfs:
+        for sdf in obstacle_sdfs:
+            # Batch-query strand midpoints across layers 1..n_layers
+            for k in range(n_layers, 0, -1):
+                active_f = np.flatnonzero(k_clip >= k)
+                if not len(active_f):
+                    break
+                pts_k = face_center[active_f] + float(s_dist[k]) * face_normal[active_f]
+                phi_k = np.asarray(sdf.query(pts_k)["phi"], dtype=float)
+                hit = phi_k < float(cfg.slot_safety_margin)
+                if np.any(hit):
+                    for fi_h in active_f[hit]:
+                        if k_clip[fi_h] >= k:
+                            k_clip[fi_h] = max(1, k - 1)
+                            sdf_clipped += 1
 
     # Isoparametric macro-layer splitting (Moxey et al. 2015) guaranteeing det J > 0
     macro_h = s_dist[k_clip].astype(float)
@@ -525,15 +641,21 @@ def generate_strand_hex_bl(
         "mean_orthogonality": round(float(np.mean(orth_vals)), 4),
         "clipped_fraction": round(float(np.mean(k_clip < n_layers)), 4),
         "sharp_edges": int(sharp_edges),
+        "ground_clipped_faces": int(ground_clipped),
+        "sdf_clipped_faces": int(sdf_clipped),
+        "implicit_coords": bool(cfg.implicit_coords),
     }
 
-    return StrandHexBLMesh(
+    stored_points = np.empty((0, 3), dtype=float) if cfg.implicit_coords else points_arr
+    stored_hexes = np.empty((0, 8), dtype=np.int64) if cfg.implicit_coords else hexes_arr
+
+    out_mesh = StrandHexBLMesh(
         root_xyz=root_xyz,
         normal_xyz=normal_xyz,
         s_dist=s_dist,
         k_clip=k_clip,
-        points=points_arr,
-        hexes_vtk=hexes_arr,
+        points=stored_points,
+        hexes_vtk=stored_hexes,
         cell_centers=centers_arr,
         cell_volumes=vols_arr,
         cell_dx=dx_arr,
@@ -550,4 +672,9 @@ def generate_strand_hex_bl(
         },
         outer_boundary_cells=np.asarray(outer_cells, dtype=np.int32),
         qa=qa,
+        _tri_bot=t if cfg.implicit_coords else None,
+        _corner_normals=corner_normals if cfg.implicit_coords else None,
+        _macro_h=macro_h if cfg.implicit_coords else None,
     )
+    out_mesh.qa["memory_bytes"] = out_mesh.memory_bytes()
+    return out_mesh
