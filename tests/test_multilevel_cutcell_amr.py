@@ -84,3 +84,54 @@ def test_phase_a1_multilevel_freestream_preservation():
     for ids, _ in solver.boundary:
         internal[ids] = False
     assert float(np.max(abs(rhs_eq[internal]))) <= 1e-11
+
+
+def test_phase_a2_lts_steady_equivalence_and_multilevel_stability():
+    rings = [
+        [[-0.18, y, 0.25], [0.18, y, 0.25], [0.18, y, 0.55], [-0.18, y, 0.55]]
+        for y in (-0.25, 0.25)
+    ]
+    surf = ingest.from_triangles(loft(rings), "body")
+    plan = {
+        "extension_precision": "f64",
+        "cells": 200000,
+        "dofs": 800000,
+        "estimated_vram_mib": 0.0,
+        "ram_budget_mib": 8192.0,
+    }
+    # 1. Steady-state equivalence between global dt and LTS + Delta-SRD on same mesh
+    m_uni = cb.build(surf, level=4, base_level=2, length=1.6, origin=(-0.8, -0.8, 0.0), enforce_2to1=True)
+    base_cfg = {
+        "speed": 20.0,
+        "ground_speed": 20.0,
+        "steps": 600,
+        "cfl": 0.6,
+        "farfield": True,
+        "tolerance": 1e-7,
+        "reference_area": 0.16,
+    }
+    s_glob = CutCellACSolver(m_uni, dict(base_cfg, local_timestep=False), plan, backend="native_cpu")
+    r_glob = s_glob.solve()
+    s_lts = CutCellACSolver(m_uni, dict(base_cfg, local_timestep=True), plan, backend="native_cpu")
+    r_lts = s_lts.solve()
+    assert abs(r_lts["CD"] - r_glob["CD"]) <= 2e-3
+
+    # 2. Multi-level 4x scale jump stability under LTS + cross-level Delta-SRD
+    m_ml = cb.build(
+        surf,
+        level=4,
+        base_level=2,
+        length=1.6,
+        origin=(-0.8, -0.8, 0.0),
+        enforce_2to1=True,
+        curvature_angle_deg=20.0,
+        max_level=6,
+        buffer_layers=1,
+    )
+    assert m_ml.dx.max() / m_ml.dx.min() >= 4.0
+    s_ml = CutCellACSolver(m_ml, dict(base_cfg, steps=120, local_timestep="auto"), plan, backend="native_cpu")
+    assert s_ml.local_timestep is True
+    r_ml = s_ml.solve()
+    assert np.isfinite(r_ml["residual"]) and np.isfinite(r_ml["forces"]).all()
+    assert r_ml["residual"] < 0.02
+

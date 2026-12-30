@@ -266,10 +266,24 @@ class CutCellACSolver:
         if len(m.dx) > plan["cells"]:
             raise BudgetExceededError("mesh exceeds planned cell count")
         self.opts = dict(cuda=backend == "cuda", precision=plan["extension_precision"])
-        self.dt = cfg.get("cfl", 0.6) * min(m.dx) / (3 * (self.c + u))
-        self.scale = np.divide(
-            self.dt, m.volume, out=np.zeros_like(m.volume), where=m.volume > 0
-        )
+        lts_cfg = cfg.get("local_timestep", False)
+        if lts_cfg == "auto":
+            self.local_timestep = bool(np.max(m.dx) / np.maximum(np.min(m.dx), 1e-12) >= 4.0)
+        else:
+            self.local_timestep = bool(lts_cfg)
+        cfl = float(cfg.get("cfl", 0.6))
+        if self.local_timestep:
+            self.dt_cell = cfl * m.dx / (3.0 * (self.c + u))
+            self.dt = float(np.min(self.dt_cell))
+            self.scale = np.divide(
+                self.dt_cell, m.volume, out=np.zeros_like(m.volume), where=m.volume > 0
+            )
+        else:
+            self.dt = cfl * min(m.dx) / (3 * (self.c + u))
+            self.dt_cell = np.full(len(m.dx), self.dt, dtype=float)
+            self.scale = np.divide(
+                self.dt, m.volume, out=np.zeros_like(m.volume), where=m.volume > 0
+            )
         self.law = cfg.get("wall_law", "spalding")
         i, j, f, area = m.faces
         k = f // 2
@@ -473,6 +487,14 @@ class CutCellACSolver:
                     compat.mrf(m.x_c[c_ids], vel[c_ids], omega, origin=origin)
                     * m.volume[c_ids, None]
                 )
+        if self.local_timestep:
+            nu_eff = (self.mu / self.rho) + (
+                self.turb.nu_t if self.turb is not None else 0.0
+            )
+            visc_precond = 1.0 / (
+                1.0 + self.dt_cell * (6.0 * nu_eff) / np.maximum(m.dx**2, 1e-12)
+            )
+            rhs[:, 1:] *= visc_precond[:, None]
         return rhs * self.scale[:, None]
 
     def forces(self, state):
@@ -503,7 +525,8 @@ class CutCellACSolver:
                 raise ValueError("positive damping rate and filter time required")
             mean = getattr(self, "_mean", state).copy()
             rate = 1 / self.cfg["filter_time"]
-            factor = -np.expm1(-self.dt * (chi + rate)) / (chi + rate)
+            dt_sfd = self.dt_cell[:, None] if self.local_timestep else self.dt
+            factor = -np.expm1(-dt_sfd * (chi + rate)) / (chi + rate)
         for step in range(1, self.cfg.get("steps", 500) + 1):
             if (step - 1) % self.cfg.get("wall_interval", 1) == 0:
                 wall = self.wall_source(state)

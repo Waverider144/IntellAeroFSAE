@@ -603,7 +603,8 @@ def build(
     donor[bad] = good[tree.query(ex[w[bad]])[1]]
     exchange[w] = donor
     small = np.flatnonzero((alpha > 0) & (alpha < alpha_min))
-    # Prefer a face-connected partner in the most normal direction.
+    # Prefer same-level/coarser face-connected partners in the fluid normal direction;
+    # if only finer 2:1 neighbors exist on that face, aggregate all fluid sub-faces.
     links = {}
     for a, b in ((i, j), (j, i)):
         take = (alpha[a] < alpha_min) & (alpha[b] >= alpha_min)
@@ -612,10 +613,25 @@ def build(
     partners = []
     for u in small:
         candidates = links.get(u, [exchange[u]])
-        partner = min(
-            candidates, key=lambda v: np.dot(normal[u], centers[v] - centers[u])
-        )
-        partners.append((u, partner))
+        same_or_coarser = [v for v in candidates if dx[v] >= dx[u] * (1.0 - 1e-9)]
+        if same_or_coarser:
+            partner = min(
+                same_or_coarser,
+                key=lambda v: np.dot(normal[u], centers[v] - centers[u]),
+            )
+            partners.append((u, partner))
+        else:
+            best_v = min(
+                candidates, key=lambda v: np.dot(normal[u], centers[v] - centers[u])
+            )
+            delta = centers[best_v] - centers[u]
+            ax = int(np.argmax(np.abs(delta)))
+            sgn = 1.0 if delta[ax] >= 0.0 else -1.0
+            face_sibs = [
+                v for v in candidates if (centers[v, ax] - centers[u, ax]) * sgn > 0.25 * dx[u]
+            ]
+            for v in (face_sibs if face_sibs else [best_v]):
+                partners.append((u, v))
     graph = neighborhoods(volume, partners)
     # Different sides of a sharp edge (or a thin wing) require distinct
     # fluid samples, even when their area-weighted normal vanishes.
