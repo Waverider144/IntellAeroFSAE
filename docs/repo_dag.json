@@ -1546,6 +1546,7 @@
         "tests/test_gate1_cutcell_srd.py",
         "tests/test_gate3_fsi_adjoint_opt.py",
         "tests/test_hex_bl_strand.py",
+        "tests/test_hp_ac_fr_solver.py",
         "tests/test_hybrid_e2e.py",
         "tests/test_ibm_wm_adjoint.py",
         "tests/test_multilevel_cutcell_amr.py",
@@ -1792,6 +1793,7 @@
         "tests/test_gate1_cutcell_srd.py",
         "tests/test_gate3_fsi_adjoint_opt.py",
         "tests/test_hex_bl_strand.py",
+        "tests/test_hp_ac_fr_solver.py",
         "tests/test_hybrid_e2e.py",
         "tests/test_ibm_wm_adjoint.py",
         "tests/test_multilevel_cutcell_amr.py",
@@ -1828,6 +1830,7 @@
         "tests/test_3d_mstrand_overset.py",
         "tests/test_blind_scheduler.py",
         "tests/test_fsae_front_wing_geometry.py",
+        "tests/test_hp_ac_fr_solver.py",
         "tests/test_ibm_wm_adjoint.py",
         "tests/test_r1_rotating_wheel.py",
         "tests/test_r2_porous_cooling.py"
@@ -2726,7 +2729,7 @@
       "id": "fsae_aero.physics.hp_ac_fr_solver",
       "path": "src/fsae_aero/physics/hp_ac_fr_solver.py",
       "layer": "L2_physics",
-      "lines": 1384,
+      "lines": 1768,
       "docstring": "High-order VCJH/ESFR Artificial Compressibility solver with genuine h/p-AMR.",
       "classes": [
         "HPACFRConfig",
@@ -3761,16 +3764,16 @@
   },
   "oversized_files": [
     {
+      "path": "src/fsae_aero/physics/hp_ac_fr_solver.py",
+      "lines": 1768
+    },
+    {
       "path": "src/fsae_aero/gui/static/app.js",
       "lines": 1674
     },
     {
       "path": "src/fsae_aero/workflows/pipeline.py",
       "lines": 1608
-    },
-    {
-      "path": "src/fsae_aero/physics/hp_ac_fr_solver.py",
-      "lines": 1384
     },
     {
       "path": "src/fsae_aero/parallel/distributed_solver.py",

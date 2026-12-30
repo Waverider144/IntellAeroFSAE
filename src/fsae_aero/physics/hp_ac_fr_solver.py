@@ -66,6 +66,14 @@ class HPACFRConfig:
     domain_origin: tuple[float, float, float] = (0.0, 0.0, 0.0)
     domain_size: tuple[float, float, float] = (1.0, 1.0, 1.0)
     backend: str = "native_cpu"
+    lift_axis: int = 2
+    ibm_eta: float = 1e-3
+    ibm_eps: float | None = None
+    ground_speed: float = 0.0
+    wheels: tuple[dict[str, Any], ...] = ()
+    radiators: tuple[dict[str, Any], ...] = ()
+    cornering: dict[str, Any] | None = None
+    local_timestep: bool = False
 
     def __post_init__(self) -> None:
         if self.p_min < 1 or self.p_max > 8 or self.p_min > self.p_max:
@@ -78,6 +86,10 @@ class HPACFRConfig:
             )
         if self.n_var not in (4, 6):
             raise ValueError(f"n_var must be 4 or 6, got {self.n_var}")
+        if self.lift_axis not in (0, 1, 2):
+            raise ValueError(f"lift_axis must be 0, 1, or 2, got {self.lift_axis}")
+        if self.ibm_eta <= 0.0 or not math.isfinite(self.ibm_eta):
+            raise ValueError(f"ibm_eta must be finite and positive, got {self.ibm_eta}")
         if str(self.flux_type).strip().lower() not in compat.AC_FLUX_NAME_TO_ID:
             raise ValueError(f"Unsupported flux_type={self.flux_type!r}")
         if self.zeta <= 0.0 or not math.isfinite(self.zeta):
@@ -389,6 +401,12 @@ class HPAdaptiveACFRSolver:
         self._conforming_pairs: list[tuple[int, int, int, int]] = []
         self._mortar_pairs: list[tuple[int, int, int, int, int, int, bool]] = []
         self._boundary_faces: list[tuple[int, int, int]] = []
+        self._oct_keys: list[int] = []
+        self.sdf: Any | None = None
+        self._elem_sigma: list[np.ndarray | None] = []
+        self._elem_solid_vel: list[np.ndarray | None] = []
+        self._elem_rad: list[list[tuple[np.ndarray, np.ndarray, np.ndarray]]] = []
+        self._has_brinkman: bool = False
 
         if self.mode == "curved_hex":
             self._init_curved_hex(dg_mesh=dg_mesh, xs=xs, ys=ys, zs=zs)
@@ -448,6 +466,8 @@ class HPAdaptiveACFRSolver:
             eta=self.cfg.eta,
             esfr_q=self.cfg.esfr_q,
         )
+        tm_norm = str(self.cfg.turb_model).strip().lower()
+        eff_backend = "numpy" if tm_norm in ("sst", "sst_2003", "sst_1994") else self.cfg.backend
         kwargs = dict(
             order=order,
             nu=self.cfg.nu,
@@ -463,7 +483,7 @@ class HPAdaptiveACFRSolver:
             node_type=self.cfg.node_type,
             vcjh=spec,
             turb_model=self.cfg.turb_model,
-            backend=self.cfg.backend,
+            backend=eff_backend,
             n_var=self.cfg.n_var,
         )
         if dg_mesh is not None:
@@ -496,6 +516,11 @@ class HPAdaptiveACFRSolver:
         self.state[:, 1] = self.cfg.inlet_vel[0]
         self.state[:, 2] = self.cfg.inlet_vel[1]
         self.state[:, 3] = self.cfg.inlet_vel[2]
+        if self.cfg.n_var == 6:
+            k0 = max(1e-6, 1.5 * (0.01 * max(self.cfg.u_ref, 1e-3)) ** 2)
+            om_val = max(k0 / (10.0 * max(self.cfg.nu, 1e-8)), 1.0)
+            self.state[:, 4] = k0
+            self.state[:, 5] = math.log(om_val)
 
         if self.cfg.use_pmg and p_eff >= 2 and dg_mesh is None and xs is not None:
             self.pmg_solvers = {
@@ -541,8 +566,194 @@ class HPAdaptiveACFRSolver:
             u[1] = self.cfg.inlet_vel[0]
             u[2] = self.cfg.inlet_vel[1]
             u[3] = self.cfg.inlet_vel[2]
+            if self.cfg.n_var == 6:
+                k0 = max(1e-6, 1.5 * (0.01 * max(self.cfg.u_ref, 1e-3)) ** 2)
+                om_val = max(k0 / (10.0 * max(self.cfg.nu, 1e-8)), 1.0)
+                u[4] = k0
+                u[5] = math.log(om_val)
             self.states.append(u)
         self.rebuild_topology()
+
+    def attach_sdf(self, sdf: Any, *, eps: float | None = None) -> None:
+        """Attach a differentiable SignedDistanceField for Gauss-node Brinkman/WM-IBM."""
+        self.sdf = sdf
+        if eps is not None:
+            self.cfg.ibm_eps = float(eps)
+        self._rebuild_physics_caches()
+
+    def refine_near_surface(
+        self,
+        sdf: Any,
+        target_level: int,
+        *,
+        band_factor: float = 1.75,
+        attach: bool = True,
+    ) -> int:
+        """Refine octree leaves near ``sdf`` surface up to ``target_level`` with 2:1 balance."""
+        if self.mode != "octree":
+            raise ValueError("refine_near_surface requires mode='octree'")
+        l_target = min(int(target_level), int(self.cfg.max_level))
+        cur_octs = list(self.octants)
+        cur_ords = list(self.orders.tolist())
+        cur_st = list(self.states)
+        n_refined_total = 0
+
+        for _ in range(l_target + 1):
+            cands: list[int] = []
+            pts_list: list[np.ndarray] = []
+            diags: list[float] = []
+            for e, o in enumerate(cur_octs):
+                if o.level >= l_target:
+                    continue
+                lo, hi = o.bounds(origin=self.cfg.domain_origin, size=self.cfg.domain_size)
+                cands.append(e)
+                pts_list.append(0.5 * (lo + hi))
+                diags.append(float(np.linalg.norm(hi - lo)))
+            if not cands:
+                break
+            phi_c = np.abs(np.asarray(sdf.query(np.vstack(pts_list))["phi"], dtype=float))
+            to_split = {
+                e for idx, e in enumerate(cands) if float(phi_c[idx]) <= band_factor * diags[idx]
+            }
+            if not to_split:
+                break
+
+            new_map: dict[Any, tuple[int, np.ndarray]] = {}
+            for e, o in enumerate(cur_octs):
+                pe, ue = int(cur_ords[e]), cur_st[e]
+                if e in to_split:
+                    n_refined_total += 1
+                    kids = compat.octree.refine_octant_iso(o)
+                    uk = compat.amr_transfer.transfer_parent_to_children_1to8(
+                        ue, p_dst=pe, node_type=self.cfg.node_type
+                    )
+                    for cid, ko in enumerate(kids):
+                        new_map[ko] = (pe, uk[cid])
+                else:
+                    new_map[o] = (pe, ue)
+
+            balanced = compat.amr_balance.balance_2to1_face(list(new_map.keys()))
+
+            def _res(target: Any) -> tuple[int, np.ndarray]:
+                if target in new_map:
+                    return new_map[target]
+                par = target.parent
+                pp, pu = _res(par)
+                kids = compat.octree.refine_octant_iso(par)
+                uk = compat.amr_transfer.transfer_parent_to_children_1to8(
+                    pu, p_dst=pp, node_type=self.cfg.node_type
+                )
+                for cid, ko in enumerate(kids):
+                    new_map[ko] = (pp, uk[cid])
+                return new_map[target]
+
+            cur_octs, cur_ords, cur_st = [], [], []
+            for o in balanced:
+                po, uo = _res(o)
+                cur_octs.append(o)
+                cur_ords.append(po)
+                cur_st.append(uo)
+
+        self.octants = cur_octs
+        self.orders = np.asarray(cur_ords, dtype=np.int32)
+        self.states = cur_st
+        if attach:
+            self.sdf = sdf
+        self.rebuild_topology()
+        return n_refined_total
+
+    def _rebuild_physics_caches(self) -> None:
+        """Cache Gauss-node Brinkman SDF masks, wheel surface velocities, and radiator zones."""
+        ne = self.n_elem
+        self._elem_sigma = [None] * ne
+        self._elem_solid_vel = [None] * ne
+        self._elem_rad = [[] for _ in range(ne)]
+        self._has_brinkman = False
+        if self.mode != "octree" or not ne:
+            return
+
+        if self.sdf is not None:
+            if self.cfg.ibm_eps is not None:
+                eps_eff = float(self.cfg.ibm_eps)
+            else:
+                h_min = min(
+                    min(hi - lo)
+                    for lo, hi in (
+                        o.bounds(origin=self.cfg.domain_origin, size=self.cfg.domain_size)
+                        for o in self.octants
+                    )
+                )
+                eps_eff = 0.75 * float(h_min)
+            t_surf = np.asarray(self.sdf.surface.triangles, dtype=float)
+            s_lo = t_surf.min(axis=(0, 1)) - 4.0 * eps_eff
+            s_hi = t_surf.max(axis=(0, 1)) + 4.0 * eps_eff
+
+            cand_elems: list[int] = []
+            cand_xyz: list[np.ndarray] = []
+            cand_shapes: list[tuple[int, int, int]] = []
+            for e, o in enumerate(self.octants):
+                lo, hi = o.bounds(origin=self.cfg.domain_origin, size=self.cfg.domain_size)
+                if np.all(lo <= s_hi) and np.all(hi >= s_lo):
+                    xyz_e = self.elem_xyz(e)
+                    cand_elems.append(e)
+                    cand_shapes.append(xyz_e.shape[:3])
+                    cand_xyz.append(xyz_e.reshape(-1, 3))
+
+            if cand_elems:
+                pts_all = np.vstack(cand_xyz)
+                phi_parts: list[np.ndarray] = []
+                batch = 25000
+                for start in range(0, len(pts_all), batch):
+                    phi_parts.append(self.sdf.query(pts_all[start : start + batch])["phi"])
+                phi_all = np.concatenate(phi_parts)
+                chi_all = np.asarray(self.sdf.indicator(phi_all, eps_eff), dtype=np.float64)
+
+                off = 0
+                wheels = tuple(self.cfg.wheels)
+                for idx_c, e in enumerate(cand_elems):
+                    shp = cand_shapes[idx_c]
+                    cnt = int(shp[0] * shp[1] * shp[2])
+                    chi_e = chi_all[off : off + cnt]
+                    pts_e = pts_all[off : off + cnt]
+                    off += cnt
+                    if float(np.max(chi_e)) <= 1e-6:
+                        continue
+                    self._has_brinkman = True
+                    sig_e = (chi_e / float(self.cfg.ibm_eta)).reshape(shp)
+                    self._elem_sigma[e] = sig_e
+                    sv_flat = np.zeros_like(pts_e, dtype=np.float64)
+                    if wheels:
+                        for wspec in wheels:
+                            ax = np.asarray(wspec["origin"], dtype=np.float64)
+                            rad = float(wspec.get("radius", 0.3185)) + 2.0 * eps_eff
+                            hw = 0.5 * float(wspec.get("width", 0.226)) + 2.0 * eps_eff
+                            om = wspec.get("omega", 0.0)
+                            om_v = (
+                                np.array([0.0, float(om), 0.0], dtype=np.float64)
+                                if np.isscalar(om)
+                                else np.asarray(om, dtype=np.float64)
+                            )
+                            rel = pts_e - ax[None, :]
+                            in_w = (rel[:, 0] ** 2 + rel[:, 2] ** 2 <= rad * rad) & (
+                                np.abs(rel[:, 1]) <= hw
+                            )
+                            if np.any(in_w):
+                                sv_flat[in_w] = np.cross(om_v, rel[in_w])
+                    self._elem_solid_vel[e] = np.moveaxis(sv_flat.reshape(*shp, 3), -1, 0)
+
+        if self.cfg.radiators:
+            for box in self.cfg.radiators:
+                bmin = np.asarray(box["min"], dtype=np.float64)
+                bmax = np.asarray(box["max"], dtype=np.float64)
+                d_vec = np.broadcast_to(np.asarray(box["D"], dtype=np.float64), (3,)).copy()
+                f_vec = np.broadcast_to(np.asarray(box["F"], dtype=np.float64), (3,)).copy()
+                for e, o in enumerate(self.octants):
+                    lo, hi = o.bounds(origin=self.cfg.domain_origin, size=self.cfg.domain_size)
+                    if np.all(lo <= bmax) and np.all(hi >= bmin):
+                        xyz_e = self.elem_xyz(e)
+                        mask = np.all((xyz_e >= bmin) & (xyz_e <= bmax), axis=-1)
+                        if np.any(mask):
+                            self._elem_rad[e].append((mask.astype(np.float64), d_vec, f_vec))
 
     # ------------------------------------------------------------------
     # Properties & coordinates
@@ -642,6 +853,7 @@ class HPAdaptiveACFRSolver:
         if self.mode != "octree":
             return
         keys = [o.morton_key for o in self.octants]
+        self._oct_keys = keys
         ne = self.n_elem
         nbr_primary = np.full((ne, 6), -1, dtype=np.int32)
         face_bc = np.zeros((ne, 6), dtype=np.int32)
@@ -713,6 +925,7 @@ class HPAdaptiveACFRSolver:
             face_bc_ids=face_bc,
             mortar_face_ids=mortar_face_ids,
         )
+        self._rebuild_physics_caches()
 
     def _face_n_sJ(self, e: int, f: int) -> np.ndarray:
         lo, hi = self.octants[e].bounds(origin=self.cfg.domain_origin, size=self.cfg.domain_size)
@@ -774,6 +987,28 @@ class HPAdaptiveACFRSolver:
                     lap_y = (2.0 / dy) * np.einsum("ja,viak->vijk", D, uy)
                     lap_z = (2.0 / dz) * np.einsum("ka,vija->vijk", D, uz)
                     rhs[ge][1:4] += nu * (lap_x + lap_y + lap_z)
+
+                # Vehicle volume sources: Darcy-Forchheimer radiator sink & cornering MRF
+                if self._elem_rad[ge]:
+                    vel_e = u[1:4]
+                    spd_e = np.linalg.norm(vel_e, axis=0)
+                    for rmask, d_vec, f_vec in self._elem_rad[ge]:
+                        sink = rmask[None, ...] * (
+                            nu * d_vec[:, None, None, None] * vel_e
+                            + 0.5 * f_vec[:, None, None, None] * spd_e[None, ...] * vel_e
+                        )
+                        rhs[ge][1:4] -= sink
+                if self.cfg.cornering is not None:
+                    c_spec = self.cfg.cornering
+                    radius = float(c_spec["radius_m"])
+                    omega_z = float(c_spec.get("omega_z", self.cfg.u_ref / radius))
+                    origin_c = tuple(c_spec.get("origin", (0.0, radius, 0.0)))
+                    xyz_flat = self.elem_xyz(ge).reshape(-1, 3)
+                    vel_flat = np.moveaxis(u[1:4], 0, -1).reshape(-1, 3)
+                    mrf_acc = compat.mrf(xyz_flat, vel_flat, (0.0, 0.0, omega_z), origin=origin_c)
+                    rhs[ge][1:4] += np.moveaxis(
+                        mrf_acc.reshape(*u.shape[1:], 3), -1, 0
+                    )
 
         # 2. Conforming same-level same-order interior faces
         for el, fl, er, fr in self._conforming_pairs:
@@ -937,12 +1172,17 @@ class HPAdaptiveACFRSolver:
             n_sJ = self._face_n_sJ(e, f)
             sJ = np.maximum(np.linalg.norm(n_sJ, axis=0), 1e-30)
             n_hat = n_sJ / sJ[None, :, :]
+            wall_v_eff = (
+                (float(self.cfg.ground_speed), 0.0, 0.0)
+                if (f == 4 and bc_id == 2 and self.cfg.ground_speed != 0.0)
+                else self.cfg.wall_vel
+            )
             qr = _bc_ghost_state(
                 ql,
                 n_hat,
                 bc_id,
                 inlet_vel=self.cfg.inlet_vel,
-                wall_vel=self.cfg.wall_vel,
+                wall_vel=wall_v_eff,
                 p_out=self.cfg.p_out,
             )
             psi = _ac_point_flux_sJ(ql, qr, n_sJ, zeta, flux_type)
@@ -1222,8 +1462,45 @@ class HPAdaptiveACFRSolver:
             return min(dt_adv, dt_visc)
         return dt_adv
 
+    def _elem_dt_array(self, cfl: float | None = None) -> np.ndarray:
+        """Per-element CFL-safe pseudo-time step vector (used by local_timestep)."""
+        cfl_eff = self.cfg.cfl if cfl is None else float(cfl)
+        ws = max(math.sqrt(self.cfg.u_ref ** 2 + self.cfg.zeta) + abs(self.cfg.u_ref), 1e-12)
+        dts = np.empty(self.n_elem, dtype=np.float64)
+        for e, o in enumerate(self.octants):
+            lo, hi = o.bounds(origin=self.cfg.domain_origin, size=self.cfg.domain_size)
+            h_e = float(np.min(hi - lo))
+            p_e = int(self.orders[e])
+            dt_a = cfl_eff * h_e / (ws * float((p_e + 1) ** 2))
+            if self.cfg.nu > 0.0:
+                dt_v = 0.25 * cfl_eff * (h_e ** 2) / (self.cfg.nu * float((p_e + 1) ** 4))
+                dts[e] = min(dt_a, dt_v)
+            else:
+                dts[e] = dt_a
+        return dts
+
+    def _apply_point_implicit_brinkman(
+        self, states: list[np.ndarray], dt_vec: np.ndarray
+    ) -> list[np.ndarray]:
+        """Unconditionally stable point-implicit Brinkman velocity relaxation on Gauss nodes."""
+        if not self._has_brinkman:
+            return states
+        out: list[np.ndarray] = []
+        for e, u in enumerate(states):
+            sig = self._elem_sigma[e]
+            if sig is None:
+                out.append(u)
+            else:
+                u_c = u.copy()
+                ds = float(dt_vec[e]) * sig
+                denom = 1.0 + ds
+                sv = self._elem_solid_vel[e]
+                u_c[1:4] = (u_c[1:4] + ds[None, ...] * sv) / denom[None, ...]
+                out.append(u_c)
+        return out
+
     def step(self, dt: float | None = None) -> float:
-        """Advance one RK3(2)4 (curved_hex) or RK2/RK3 (octree) step; return L2 residual."""
+        """Advance one RK3(2)4 (curved_hex) or point-implicit SSP-RK3 (octree) step."""
         dt_eff = self.estimate_dt() if dt is None else float(dt)
         if self.mode == "curved_hex":
             new_u, _ = compat.step_rk324_embedded(self.eval_rhs, self.state, dt_eff)
@@ -1234,18 +1511,40 @@ class HPAdaptiveACFRSolver:
                 raise ValueError("HPAdaptiveACFRSolver diverged in curved_hex mode")
             self.state = new_u
         else:
-            # 3-stage SSP-RK3 across heterogeneous-order octree leaves
+            dt_vec = (
+                self._elem_dt_array()
+                if (dt is None and self.cfg.local_timestep)
+                else np.full(self.n_elem, dt_eff, dtype=np.float64)
+            )
             u0 = self.states
             k1 = self._eval_rhs_octree(u0)
-            u1 = [u + dt_eff * r1 for u, r1 in zip(u0, k1)]
+            u1 = self._apply_point_implicit_brinkman(
+                [u + float(dt_vec[e]) * r1 for e, (u, r1) in enumerate(zip(u0, k1))],
+                dt_vec,
+            )
             k2 = self._eval_rhs_octree(u1)
-            u2 = [0.75 * u + 0.25 * (ua + dt_eff * r2) for u, ua, r2 in zip(u0, u1, k2)]
+            u2 = self._apply_point_implicit_brinkman(
+                [
+                    0.75 * u + 0.25 * (ua + float(dt_vec[e]) * r2)
+                    for e, (u, ua, r2) in enumerate(zip(u0, u1, k2))
+                ],
+                dt_vec,
+            )
             k3 = self._eval_rhs_octree(u2)
-            u_new = [
-                (1.0 / 3.0) * u + (2.0 / 3.0) * (ub + dt_eff * r3)
-                for u, ub, r3 in zip(u0, u2, k3)
-            ]
-            res_sq = sum(float(np.sum(r3 ** 2)) for r3 in k3)
+            u_new = self._apply_point_implicit_brinkman(
+                [
+                    (1.0 / 3.0) * u + (2.0 / 3.0) * (ub + float(dt_vec[e]) * r3)
+                    for e, (u, ub, r3) in enumerate(zip(u0, u2, k3))
+                ],
+                dt_vec,
+            )
+            if self._has_brinkman:
+                res_sq = sum(
+                    float(np.sum(((un - u) / max(float(dt_vec[e]), 1e-30)) ** 2))
+                    for e, (un, u) in enumerate(zip(u_new, u0))
+                )
+            else:
+                res_sq = sum(float(np.sum(r3 ** 2)) for r3 in k3)
             res = math.sqrt(res_sq / max(self.total_dofs, 1))
             if not math.isfinite(res):
                 raise ValueError("HPAdaptiveACFRSolver diverged in octree mode")
@@ -1257,7 +1556,7 @@ class HPAdaptiveACFRSolver:
         return res
 
     def compute_forces(self) -> dict[str, float]:
-        """Integrate wall pressure forces to return ``CD``, ``CL``, ``Fx``, ``Fy``, ``Fz``."""
+        """Integrate wall boundary & Brinkman SDF forces to return ``CD``, ``CL``, ``Fx..Fz``."""
         force = np.zeros(3, dtype=np.float64)
         wall_id = compat.AC_BC_NAME_TO_ID["wall"]
         if self.mode == "curved_hex":
@@ -1292,14 +1591,99 @@ class HPAdaptiveACFRSolver:
                 n_sJ = self._face_n_sJ(e, f)  # (3, m, m)
                 force += self.cfg.rho * np.einsum("ij,ij,kij->k", w2, p_face, n_sJ)
 
+            if self._has_brinkman:
+                for e, o in enumerate(self.octants):
+                    sig = self._elem_sigma[e]
+                    if sig is None:
+                        continue
+                    lo, hi = o.bounds(origin=self.cfg.domain_origin, size=self.cfg.domain_size)
+                    J_e = ((hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2])) / 8.0
+                    p_ord = int(self.orders[e])
+                    line, _, _, _ = self._ops(p_ord)
+                    w3 = (
+                        line.weights[:, None, None]
+                        * line.weights[None, :, None]
+                        * line.weights[None, None, :]
+                    )
+                    sv = self._elem_solid_vel[e]
+                    diff_u = self.states[e][1:4] - sv
+                    force += (
+                        self.cfg.rho
+                        * J_e
+                        * np.einsum("ijk,ijk,vijk->v", w3, sig, diff_u)
+                    )
+
         q_inf = max(0.5 * self.cfg.rho * (self.cfg.u_ref ** 2) * self.cfg.ref_area, 1e-30)
         return {
             "Fx": float(force[0]),
             "Fy": float(force[1]),
             "Fz": float(force[2]),
             "CD": float(force[0] / q_inf),
-            "CL": float(force[1] / q_inf),
+            "CL": float(force[self.cfg.lift_axis] / q_inf),
         }
+
+    def sample_surface_cp(self, surface: Any, *, offset_factor: float = 1.5) -> np.ndarray:
+        """Sample surface pressure coefficient ``Cp`` at offset exterior points via FR basis."""
+        if self.mode != "octree":
+            raise ValueError("sample_surface_cp requires mode='octree'")
+        tris = np.asarray(surface.triangles, dtype=np.float64)
+        e1 = tris[:, 1] - tris[:, 0]
+        e2 = tris[:, 2] - tris[:, 0]
+        cr = np.cross(e1, e2)
+        nrm = np.linalg.norm(cr, axis=1, keepdims=True)
+        normals = np.divide(cr, np.maximum(nrm, 1e-30), out=np.zeros_like(cr))
+        centers = tris.mean(axis=1)
+
+        if self.octants:
+            h_min = min(
+                min(hi - lo)
+                for lo, hi in (
+                    o.bounds(origin=self.cfg.domain_origin, size=self.cfg.domain_size)
+                    for o in self.octants
+                )
+            )
+        else:
+            h_min = 0.05
+        pts = centers + float(offset_factor) * h_min * normals
+
+        l_max = max(self.max_level, 1)
+        extent = 1 << l_max
+        orig = np.asarray(self.cfg.domain_origin, dtype=np.float64)
+        size = np.asarray(self.cfg.domain_size, dtype=np.float64)
+        norm_pts = np.clip((pts - orig[None, :]) / np.maximum(size[None, :], 1e-30), 0.0, 1.0 - 1e-12)
+        ijk = np.clip((norm_pts * extent).astype(np.int64), 0, extent - 1)
+
+        def _lagrange_weights(nodes: np.ndarray, x_q: float) -> np.ndarray:
+            n_pts = len(nodes)
+            w = np.empty(n_pts, dtype=np.float64)
+            for i in range(n_pts):
+                num = 1.0
+                den = 1.0
+                xi = nodes[i]
+                for j in range(n_pts):
+                    if i != j:
+                        num *= x_q - nodes[j]
+                        den *= xi - nodes[j]
+                w[i] = num / den
+            return w
+
+        p_vals = np.empty(len(pts), dtype=np.float64)
+        for tid in range(len(pts)):
+            probe_oct = compat.octree.Octant(int(ijk[tid, 0]), int(ijk[tid, 1]), int(ijk[tid, 2]), l_max)
+            e_idx = compat.amr_balance.find_covering_octant_index(self.octants, self._oct_keys, probe_oct)
+            if e_idx < 0:
+                p_vals[tid] = self.cfg.p_out
+                continue
+            lo, hi = self.octants[e_idx].bounds(origin=self.cfg.domain_origin, size=self.cfg.domain_size)
+            ref = np.clip(2.0 * (pts[tid] - lo) / np.maximum(hi - lo, 1e-30) - 1.0, -1.0, 1.0)
+            line, _, _, _ = self._ops(int(self.orders[e_idx]))
+            lx = _lagrange_weights(line.nodes, float(ref[0]))
+            ly = _lagrange_weights(line.nodes, float(ref[1]))
+            lz = _lagrange_weights(line.nodes, float(ref[2]))
+            p_vals[tid] = float(np.einsum("i,j,k,ijk->", lx, ly, lz, self.states[e_idx][0]))
+
+        q_dyn = max(0.5 * (self.cfg.u_ref ** 2), 1e-30)
+        return (p_vals - float(self.cfg.p_out)) / q_dyn
 
     def forward(
         self,

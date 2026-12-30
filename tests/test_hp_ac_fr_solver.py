@@ -278,3 +278,153 @@ def test_curved_hex_p2_vcjh_pmg_wall_forces_and_section_solver_p2():
     assert sec.ac.p == 2 and sec.ac.vcjh_spec.preset == "huynh_g2"
     out_p2 = sec.solve(compute_grad=False)
     assert out_p2["steps"] == 2 and math.isfinite(out_p2["residual"])
+
+
+def _cube_surface(cx: float, cy: float, cz: float, hx: float, hy: float, hz: float):
+    from fsae_aero.geometry import ingest
+
+    v = np.array(
+        [
+            [cx - hx, cy - hy, cz - hz],
+            [cx + hx, cy - hy, cz - hz],
+            [cx + hx, cy + hy, cz - hz],
+            [cx - hx, cy + hy, cz - hz],
+            [cx - hx, cy - hy, cz + hz],
+            [cx + hx, cy - hy, cz + hz],
+            [cx + hx, cy + hy, cz + hz],
+            [cx - hx, cy + hy, cz + hz],
+        ],
+        dtype=float,
+    )
+    idx = np.array(
+        [
+            [0, 2, 1],
+            [0, 3, 2],
+            [4, 5, 6],
+            [4, 6, 7],
+            [0, 1, 5],
+            [0, 5, 4],
+            [2, 3, 7],
+            [2, 7, 6],
+            [0, 4, 7],
+            [0, 7, 3],
+            [1, 2, 6],
+            [1, 6, 5],
+        ]
+    )
+    return ingest.from_triangles(v[idx], tags="bluff_body", units="m", orient=True)
+
+
+def test_octree_fr_sdf_brinkman_bluff_body_and_adapt_hp():
+    """Verify 3D SDF near-surface octree refinement, point-implicit Brinkman forces, Cp & h/p AMR."""
+    from fsae_aero.geometry.sdf_field import SignedDistanceField
+
+    surf = _cube_surface(0.5, 0.5, 0.5, 0.12, 0.12, 0.12)
+    sdf = SignedDistanceField(surf)
+    cfg = HPACFRConfig(
+        p_init=2,
+        p_min=2,
+        p_max=3,
+        vcjh_scheme="dg",
+        flux_type="bassi_exact",
+        init_level=2,
+        max_level=3,
+        dorfler_theta=0.6,
+        smoothness_threshold=0.15,
+        nu=1e-2,
+        rho=1.225,
+        zeta=12.0,
+        u_ref=4.0,
+        ref_area=0.24 * 0.24,
+        inlet_vel=(4.0, 0.0, 0.0),
+        ground_speed=4.0,
+        bc_types=("inlet", "outlet", "slip", "slip", "wall", "slip"),
+        ibm_eta=1e-4,
+        local_timestep=True,
+    )
+    solver = HPAdaptiveACFRSolver(cfg, mode="octree")
+    n_ref = solver.refine_near_surface(sdf, target_level=3, band_factor=1.5)
+    assert n_ref > 0
+    assert compat.amr_balance.is_2to1_face_balanced(solver.octants)
+    assert solver._has_brinkman
+
+    res = solver.forward(n_steps=15)
+    assert res["steps"] == 15
+    assert math.isfinite(res["residual"])
+    assert res["CD"] > 0.05
+    cp = solver.sample_surface_cp(surf)
+    assert cp.shape == (len(surf.triangles),) and np.all(np.isfinite(cp))
+
+    rep = solver.adapt_hp(indicator_field="u")
+    assert rep.balanced_2to1
+    assert solver._has_brinkman
+    res2 = solver.forward(n_steps=4)
+    assert math.isfinite(res2["residual"])
+
+
+def test_octree_fr_vehicle_sources_radiator_wheels_cornering():
+    """Verify Darcy-Forchheimer radiator sink, rotating wheel Brinkman velocity, and cornering MRF."""
+    from fsae_aero.geometry.sdf_field import SignedDistanceField
+
+    wheel_surf = _cube_surface(0.5, 0.5, 0.35, 0.14, 0.10, 0.14)
+    wheel_sdf = SignedDistanceField(wheel_surf)
+    cfg = HPACFRConfig(
+        p_init=2,
+        p_min=2,
+        p_max=3,
+        nu=1e-2,
+        rho=1.225,
+        zeta=10.0,
+        u_ref=5.0,
+        inlet_vel=(5.0, 0.0, 0.0),
+        bc_types=("inlet", "outlet", "slip", "slip", "slip", "slip"),
+        wheels=({"origin": (0.5, 0.5, 0.35), "radius": 0.15, "width": 0.22, "omega": -25.0},),
+        radiators=(
+            {
+                "min": (0.15, 0.25, 0.25),
+                "max": (0.30, 0.75, 0.75),
+                "D": (2.0e4, 2.0e4, 2.0e4),
+                "F": (20.0, 20.0, 20.0),
+            },
+        ),
+        cornering={"radius_m": 12.0, "omega_z": 0.4, "origin": (0.5, 12.5, 0.0)},
+        ibm_eta=5e-4,
+        local_timestep=True,
+    )
+    solver = HPAdaptiveACFRSolver(cfg, mode="octree")
+    solver.refine_near_surface(wheel_sdf, target_level=2)
+    assert any(len(r) > 0 for r in solver._elem_rad)
+    assert solver._has_brinkman
+
+    rhs0 = solver.eval_rhs()
+    # Lateral cornering force + radiator deceleration must be active and finite
+    assert all(np.all(np.isfinite(r)) for r in rhs0)
+    res = solver.forward(n_steps=6)
+    assert res["steps"] == 6 and math.isfinite(res["residual"])
+
+
+def test_curved_hex_fr_p2_turbulent_nvar6():
+    """Verify curved-hex p=2 AC-FR runs cleanly with n_var=6 WALE & SST models."""
+    xs = np.linspace(0.0, 1.0, 4)
+    for tm in ("wale", "sst_2003"):
+        cfg = HPACFRConfig(
+            p_init=2,
+            p_min=2,
+            p_max=3,
+            vcjh_scheme="dg",
+            flux_type="bassi_exact",
+            n_var=6,
+            turb_model=tm,
+            nu=1e-2,
+            rho=1.225,
+            zeta=8.0,
+            u_ref=2.0,
+            inlet_vel=(2.0, 0.0, 0.0),
+            bc_types=("inlet", "outlet", "wall", "slip", "periodic", "periodic"),
+            backend="native_cpu",
+        )
+        slv = HPAdaptiveACFRSolver(cfg, mode="curved_hex", xs=xs, ys=xs, zs=xs)
+        out = slv.forward(n_steps=3)
+        assert out["steps"] == 3 and math.isfinite(out["residual"])
+        assert slv.state.shape[1] == 6
+
