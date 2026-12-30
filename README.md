@@ -16,8 +16,8 @@ flowchart LR
 ## Visual Benchmark Highlights
 
 ### 1. TUM DrivAer Fastback V&V: High-Order FR (`p >= 2`, VCJH/WALE LES) on 96 MPI Ranks (`51.2 m`, `BR=0.082%`, `Re=4.90×10⁶`)
-![DrivAer Fastback FR WALE V&V](docs/figures/drivaer_fr_hp_vv.png)
-- **Strict AutoCFD1/TUM Free-Air BC (`51.2 m` box, `BR=0.0824%`, `U=16 m/s`, WALE LES, 96 MPI ranks on `g49`)**: Converges monotonically across octree levels from `L6` (`0.8014`) $\to$ `L7` (`0.4032`) $\to$ `L8` (`h_min = 0.20 m`, `5,636` elem, `608,688` DOFs, **`CD = 0.2708 ± 0.0048`** at `cfl=0.20`, within **+11.45%** of TUM `0.243`; detailed chassis `F_D_L8_p2_MGRW` **`CD = 0.3283 ± 0.0125`**, capturing positive underbody drag penalty **`ΔCD = +0.0114`** vs `L8` `cfl=0.25` and **`ΔCL = -0.2455`** moving-ground lift relief). See [DrivAer FR V&V Report](benchmarks/reports/drivaer_fr_hp_vv.md) & [Scorecard JSON](benchmarks/scorecards/drivaer_fr_hp_vv.json).
+![DrivAer Fastback FR WALE V&V](docs/figures/drivaer_fr_hp_vv.svg)
+- **Strict AutoCFD1/TUM Free-Air BC (`51.2 m` box, `BR=0.0824%`, `U=16 m/s`, WALE LES, 64–96 MPI ranks on `g49`)**: Converges monotonically from `L6` (`0.8014`) $\to$ `L7` (`0.4032`) $\to$ `L8 p=2` (`0.3169`, `5,636` elem, `608,688` DOFs) $\to$ **mixed `p=2/3` `h/p`-AMR** (`7,050` elem, `799,436` DOFs, `257` `p=3` elements, `2.18e-16` transfer error, **`CD = 0.2734 ± 0.0585`**, **`CL = -0.1366`**, within **+12.51%** of TUM `0.243`; Liutex `1,867` vortex core cells); detailed chassis `F_D_L8_p2_MGRW` **`CD = 0.3283 ± 0.0125`** captures positive underbody drag penalty (**`ΔCD = +0.0114`** vs `L8 p=2` `MGRW` and **`ΔCL = -0.2455`** moving-ground relief). See [DrivAer FR V&V Report](benchmarks/reports/drivaer_fr_hp_vv.md) & [Scorecard JSON](benchmarks/scorecards/drivaer_fr_hp_vv.json).
 - **Previous Cut-Cell Reference (`51.2 m` domain, `dx_min=0.05 m`)**: ![DrivAer Cut-Cell Benchmark](docs/figures/drivaer_vv_benchmark.svg) ([T4 Report](benchmarks/reports/drivaer_t4_benchmark.md)).
 
 ### 2. High-Precision FSAE Front Wing Adjoint Optimization (+325.8% L6 Downforce, L/D 0.85 -> 2.55, L7 `k-ω SST` Verification)

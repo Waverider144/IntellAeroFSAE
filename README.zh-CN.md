@@ -16,8 +16,8 @@ flowchart LR
 ## 核心可视化成果一览
 
 ### 1. TUM DrivAer Fastback 高阶 FR（`p >= 2`, VCJH/WALE LES）V&V 严格自由空气对标（`51.2 m` 域、`BR=0.082%`、`Re=4.90×10⁶`，96 核 MPI）
-![DrivAer Fastback FR WALE V&V](docs/figures/drivaer_fr_hp_vv.png)
-- **严格 TUM/AutoCFD1 自由空气 BC（`51.2 m` 域、`BR=0.0824%`、`U=16 m/s`、WALE 亚格子模型、`g49` 96 核 MPI）**：随八叉树加密从 `L6` (`0.8014`) $\to$ `L7` (`0.4032`) $\to$ `L8` (`h_min = 0.20 m`, `5,636` 单元, `608,688` DOFs) 单调收敛至 **`CD = 0.2708 ± 0.0048`**（`cfl=0.20`，距 TUM `0.243` 偏差 **+11.45%**）；详细底盘 `F_D_L8_p2_MGRW` 测得 **`CD = 0.3283 ± 0.0125`**（抓出正的底盘阻力增量 **`ΔCD = +0.0114`** 与移动地面卸载 **`ΔCL = -0.2455`**）。详见 [DrivAer FR V&V 报告](benchmarks/reports/drivaer_fr_hp_vv.md) 与 [Scorecard JSON](benchmarks/scorecards/drivaer_fr_hp_vv.json)。
+![DrivAer Fastback FR WALE V&V](docs/figures/drivaer_fr_hp_vv.svg)
+- **严格 TUM/AutoCFD1 自由空气 BC（`51.2 m` 域、`BR=0.0824%`、`U=16 m/s`、WALE 亚格子模型、`g49` 64–96 核 MPI）**：随八叉树与阶次加密从 `L6` (`0.8014`) $\to$ `L7` (`0.4032`) $\to$ `L8 p=2` (`0.3169`, `5,636` 单元, `608,688` DOFs) 单调收敛至 **混合 `p=2/3` `h/p`-AMR**（`7,050` 单元、`799,436` DOFs、`257` 个 `p=3` 单元、`2.18e-16` 守恒传输误差、**`CD = 0.2734 ± 0.0585`**、**`CL = -0.1366`**，距 TUM `0.243` 偏差 **+12.51%**，Liutex 识别 **1,867** 个涡核单元）；详细底盘 `F_D_L8_p2_MGRW` 测得 **`CD = 0.3283 ± 0.0125`**（抓出正的底盘阻力增量 **`ΔCD = +0.0114`** 与移动地面卸载 **`ΔCL = -0.2455`**）。详见 [DrivAer FR V&V 报告](benchmarks/reports/drivaer_fr_hp_vv.md) 与 [Scorecard JSON](benchmarks/scorecards/drivaer_fr_hp_vv.json)。
 - **历史 Cut-Cell 对标参考（`51.2 m` 域、`dx_min=0.05 m`）**：参见 [T4 对标报告](benchmarks/reports/drivaer_t4_benchmark.md) 与 [图件](docs/figures/drivaer_vv_benchmark.svg)。
 
 ### 2. 三片式 FSAE 前翼高精度伴随优化（L6 下压力 +325.8%，L/D 从 0.85 升至 2.55，L7 `k-ω SST` 复核）
