@@ -35,7 +35,7 @@ def test_cli_blind_probe_and_yaml_schema(tmp_path: Path, capsys):
     assert "recommended_ranks" in out["data"]["scaling_preview"]
 
     base = yaml.safe_load(Path("presets/fsae_pipeline.yaml").read_text(encoding="utf-8"))
-    base["mesh_mode"] = "ibm"
+    base["mesh_mode"] = "fr_hp"
     base["residual_interval"] = "auto"
     base["wheels"] = [
         {"name": "fl", "center": [0.4, 0.6, 0.228], "radius": 0.228, "width": 0.185, "mode": "mrf"}

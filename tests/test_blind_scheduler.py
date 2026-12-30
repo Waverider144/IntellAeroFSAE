@@ -8,8 +8,8 @@ from fsae_aero import compat
 from fsae_aero.budget import BudgetManager
 from fsae_aero.geometry import ingest
 from fsae_aero.geometry.sdf_field import SignedDistanceField
-from fsae_aero.parallel import DistributedIBMACSolver, get_mpi_comm
-from fsae_aero.physics.ibm_ac_solver import build_background_octree
+from fsae_aero.parallel import DistributedHPACFRSolver, get_mpi_comm
+from fsae_aero.physics import HPACFRConfig
 
 
 def test_budget_manager_auto_uses_blind_probe_without_gpu_name_table(monkeypatch) -> None:
@@ -49,7 +49,7 @@ def test_budget_manager_auto_uses_blind_probe_without_gpu_name_table(monkeypatch
     assert bm.policy["total_vram_mib"] == 24564.0
 
 
-def test_distributed_ibm_auto_residual_interval(tmp_path, monkeypatch) -> None:
+def test_distributed_fr_blind_scheduler(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
     v = np.array(
@@ -66,18 +66,26 @@ def test_distributed_ibm_auto_residual_interval(tmp_path, monkeypatch) -> None:
         ]
     )
     surf = ingest.from_triangles(v[idx], tags="wing", units="m", orient=False)
-    plan = BudgetManager("auto").plan(n_cells=64, level=3, p=1)
-    sdf = SignedDistanceField(surf)
-    mesh = build_background_octree(surf, level=3, base_level=2, length=1.6, origin=(-0.6, -0.8, 0.0), sdf=sdf)
-    cfg = {
-        "speed": 20.0,
-        "ground_speed": 20.0,
-        "rho": 1.225,
-        "mu": 1.81e-5,
-        "steps": 5,
-        "residual_interval": "auto",
-    }
-    sol = DistributedIBMACSolver(mesh, sdf, cfg, plan, get_mpi_comm(), backend="native_cpu")
-    res = sol.forward()
-    assert res["steps"] == 5
+    plan = BudgetManager("auto").plan_fr(n_cells=64, p=2)
+    assert plan["p"] >= 2
+    sdf = SignedDistanceField(surf, eps=0.25)
+    fr_cfg = HPACFRConfig(
+        p_init=2,
+        p_min=2,
+        p_max=4,
+        init_level=1,
+        max_level=2,
+        nu=0.05,
+        rho=1.225,
+        u_ref=20.0,
+        bc_types=("inlet", "outlet", "slip", "slip", "slip", "slip"),
+        inlet_vel=(20.0, 0.0, 0.0),
+        domain_origin=(-0.6, -0.8, 0.0),
+        domain_size=(1.6, 1.6, 1.6),
+        ibm_eta=0.05,
+        ibm_eps=0.25,
+    )
+    sol = DistributedHPACFRSolver(fr_cfg, comm=get_mpi_comm(), sdf=sdf, backend="native_cpu")
+    res = sol.forward(n_steps=4)
+    assert res["steps"] == 4
     assert np.isfinite(res["residual"])

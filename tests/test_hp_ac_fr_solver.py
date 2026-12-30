@@ -10,11 +10,11 @@ import pytest
 from fsae_aero import compat
 from fsae_aero.budget import BudgetManager
 from fsae_aero.cli import case_config
-from fsae_aero.physics.cutcell_ac_solver import SectionSolver
 from fsae_aero.physics.hp_ac_fr_solver import (
     HPACFRConfig,
     HPAdaptationReport,
     HPAdaptiveACFRSolver,
+    SectionSolver,
     build_fr_operator_spec,
 )
 

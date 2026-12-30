@@ -10,10 +10,10 @@ from urllib.request import Request, urlopen
 import numpy as np
 
 from fsae_aero import cli
-from fsae_aero.budget import BudgetManager
-from fsae_aero.geometry import cutcell_builder, ingest
+from fsae_aero.geometry import ingest
+from fsae_aero.geometry.sdf_field import SignedDistanceField
 from fsae_aero.gui.server import create_server
-from fsae_aero.physics.cutcell_ac_solver import CutCellACSolver
+from fsae_aero.physics import HPACFRConfig, HPAdaptiveACFRSolver, fr_steady_solve
 from fsae_aero.physics.dynamic_vehicle import (
     DynamicAeroMap,
     NewmarkWingFSI,
@@ -24,28 +24,36 @@ from fsae_aero.workflows.dynamic_sim import run_dynamic_suite
 from fsae_aero.workflows.fastback import loft
 
 
-def test_cutcell_cornering_mrf_curved_flow() -> None:
+def test_fr_cornering_mrf_curved_flow() -> None:
     rings = [
         [[0.0, y, 0.0], [0.25, y, 0.0], [0.25, y, 0.05], [0.0, y, 0.05]]
         for y in np.linspace(-0.25, 0.25, 7)
     ]
     surf = ingest.from_triangles(loft(rings), "front_wing", ride_height=0.05)
-    mesh = cutcell_builder.build(surf, level=3, length=0.80, origin=(-0.25, -0.40, 0.0))
-    plan = BudgetManager("cpu").plan(p=2, level=0, n_cells=max(960, 8**3), steps=12, dimension=3)
-    cfg = {
-        "speed": 15.0,
-        "ground_speed": 15.0,
-        "rho": 1.225,
-        "mu": 1.8e-5,
-        "steps": 10,
-        "farfield": True,
-        "cfl": 0.6,
-        "cornering": {"radius_m": 9.125},
-    }
-    solver = CutCellACSolver(mesh, cfg, plan, backend="native_cpu")
-    assert solver.cornering_frame is not None
-    res = solver.forward()
-    forces = np.asarray(res["forces"], dtype=float)
+    fr_cfg = HPACFRConfig(
+        p_init=2,
+        p_min=2,
+        p_max=4,
+        init_level=1,
+        max_level=1,
+        u_ref=15.0,
+        rho=1.225,
+        nu=0.3,
+        zeta=22.5,
+        bc_types=("inlet", "outlet", "slip", "slip", "slip", "slip"),
+        inlet_vel=(15.0, 0.0, 0.0),
+        ground_speed=15.0,
+        domain_origin=(-0.25, -0.40, 0.0),
+        domain_size=(0.80, 0.80, 0.80),
+        ibm_eta=0.05,
+        ibm_eps=0.25,
+        cornering={"radius_m": 9.125},
+    )
+    sdf = SignedDistanceField(surf, eps=fr_cfg.ibm_eps)
+    solver = HPAdaptiveACFRSolver(fr_cfg, mode="octree")
+    solver.attach_sdf(sdf, eps=fr_cfg.ibm_eps)
+    res = fr_steady_solve(solver, warmup_steps=3, max_newton=20)
+    forces = np.asarray([res["forces"]["Fx"], res["forces"]["Fy"], res["forces"]["Fz"]], dtype=float)
     assert np.all(np.isfinite(forces))
     assert abs(forces[1]) > 0.0
 

@@ -2,10 +2,10 @@
   "schema_version": "intellaero-fsae.repo-dag/1",
   "meta": {
     "project": "IntellAero-FSAE",
-    "python_module_count": 93,
-    "internal_edge_count": 295,
+    "python_module_count": 85,
+    "internal_edge_count": 222,
     "cycle_count": 2,
-    "test_file_count": 49,
+    "test_file_count": 38,
     "hard_invariants": [
       "Approach 2A boundary: ONLY src/fsae_aero/compat.py may import intellfoam (enforced by tests/test_repo_hygiene_2a.py).",
       "Zero-overhead AD switch: --diff off bypasses adjoint allocations and solves completely.",
@@ -78,36 +78,28 @@
     "L3_parallel_overset": [
       "fsae_aero.overset",
       "fsae_aero.overset.assembly",
-      "fsae_aero.overset.coupled_solver",
       "fsae_aero.overset.fr_overset",
       "fsae_aero.overset.interpolation",
       "fsae_aero.parallel",
       "fsae_aero.parallel.comm",
       "fsae_aero.parallel.distributed_fr",
       "fsae_aero.parallel.distributed_overset",
-      "fsae_aero.parallel.distributed_solver",
       "fsae_aero.parallel.domain_mesh",
       "fsae_aero.parallel.io_pvtu",
-      "fsae_aero.parallel.krylov",
       "fsae_aero.parallel.partition"
     ],
     "L2_physics": [
       "fsae_aero.physics",
       "fsae_aero.physics.aero_kpis",
       "fsae_aero.physics.coupled_fsi",
-      "fsae_aero.physics.cutcell_ac_solver",
       "fsae_aero.physics.dynamic_vehicle",
       "fsae_aero.physics.fr_adjoint",
       "fsae_aero.physics.hp_ac_fr_solver",
-      "fsae_aero.physics.ibm_ac_solver",
-      "fsae_aero.physics.ibm_adjoint",
       "fsae_aero.physics.kernels",
       "fsae_aero.physics.porous_cooling",
       "fsae_aero.physics.rotating_wheel",
-      "fsae_aero.physics.steady_ac",
       "fsae_aero.physics.struct_wing_fem",
-      "fsae_aero.physics.tble_wall_model",
-      "fsae_aero.physics.turbulence"
+      "fsae_aero.physics.tble_wall_model"
     ],
     "L5_workflows": [
       "fsae_aero.workflows",
@@ -160,10 +152,6 @@
     },
     {
       "from": "fsae_aero.cli",
-      "to": "fsae_aero.geometry.cutcell_builder"
-    },
-    {
-      "from": "fsae_aero.cli",
       "to": "fsae_aero.geometry.ingest"
     },
     {
@@ -188,11 +176,7 @@
     },
     {
       "from": "fsae_aero.cli",
-      "to": "fsae_aero.physics.cutcell_ac_solver"
-    },
-    {
-      "from": "fsae_aero.cli",
-      "to": "fsae_aero.physics.ibm_ac_solver"
+      "to": "fsae_aero.physics.hp_ac_fr_solver"
     },
     {
       "from": "fsae_aero.cli",
@@ -201,10 +185,6 @@
     {
       "from": "fsae_aero.cli",
       "to": "fsae_aero.physics.rotating_wheel"
-    },
-    {
-      "from": "fsae_aero.cli",
-      "to": "fsae_aero.physics.turbulence"
     },
     {
       "from": "fsae_aero.cli",
@@ -296,15 +276,15 @@
     },
     {
       "from": "fsae_aero.colab.verify",
+      "to": "fsae_aero.geometry.sdf_field"
+    },
+    {
+      "from": "fsae_aero.colab.verify",
       "to": "fsae_aero.physics"
     },
     {
       "from": "fsae_aero.colab.verify",
       "to": "fsae_aero.physics.coupled_fsi"
-    },
-    {
-      "from": "fsae_aero.colab.verify",
-      "to": "fsae_aero.physics.cutcell_ac_solver"
     },
     {
       "from": "fsae_aero.colab.verify",
@@ -352,7 +332,11 @@
     },
     {
       "from": "fsae_aero.geometry.amr_adapter",
-      "to": "fsae_aero.physics.cutcell_ac_solver"
+      "to": "fsae_aero.geometry.sdf_field"
+    },
+    {
+      "from": "fsae_aero.geometry.amr_adapter",
+      "to": "fsae_aero.physics"
     },
     {
       "from": "fsae_aero.geometry.cutcell_builder",
@@ -540,14 +524,6 @@
     },
     {
       "from": "fsae_aero.optim.fsi_adjoint",
-      "to": "fsae_aero.geometry"
-    },
-    {
-      "from": "fsae_aero.optim.fsi_adjoint",
-      "to": "fsae_aero.geometry.cutcell_builder"
-    },
-    {
-      "from": "fsae_aero.optim.fsi_adjoint",
       "to": "fsae_aero.geometry.ingest"
     },
     {
@@ -556,15 +532,7 @@
     },
     {
       "from": "fsae_aero.optim.fsi_adjoint",
-      "to": "fsae_aero.geometry.sensitivity"
-    },
-    {
-      "from": "fsae_aero.optim.fsi_adjoint",
       "to": "fsae_aero.physics.coupled_fsi"
-    },
-    {
-      "from": "fsae_aero.optim.fsi_adjoint",
-      "to": "fsae_aero.physics.cutcell_ac_solver"
     },
     {
       "from": "fsae_aero.optim.fsi_adjoint",
@@ -575,20 +543,12 @@
       "to": "fsae_aero.physics.hp_ac_fr_solver"
     },
     {
-      "from": "fsae_aero.optim.fsi_adjoint",
-      "to": "fsae_aero.physics.steady_ac"
-    },
-    {
       "from": "fsae_aero.optim.parameterization",
       "to": "fsae_aero.compat"
     },
     {
       "from": "fsae_aero.overset",
       "to": "fsae_aero.overset.assembly"
-    },
-    {
-      "from": "fsae_aero.overset",
-      "to": "fsae_aero.overset.coupled_solver"
     },
     {
       "from": "fsae_aero.overset",
@@ -601,42 +561,6 @@
     {
       "from": "fsae_aero.overset.assembly",
       "to": "fsae_aero.geometry.sdf_field"
-    },
-    {
-      "from": "fsae_aero.overset.coupled_solver",
-      "to": "fsae_aero.budget"
-    },
-    {
-      "from": "fsae_aero.overset.coupled_solver",
-      "to": "fsae_aero.geometry.sdf_field"
-    },
-    {
-      "from": "fsae_aero.overset.coupled_solver",
-      "to": "fsae_aero.overset.assembly"
-    },
-    {
-      "from": "fsae_aero.overset.coupled_solver",
-      "to": "fsae_aero.overset.interpolation"
-    },
-    {
-      "from": "fsae_aero.overset.coupled_solver",
-      "to": "fsae_aero.physics"
-    },
-    {
-      "from": "fsae_aero.overset.coupled_solver",
-      "to": "fsae_aero.physics.kernels"
-    },
-    {
-      "from": "fsae_aero.overset.coupled_solver",
-      "to": "fsae_aero.physics.steady_ac"
-    },
-    {
-      "from": "fsae_aero.overset.coupled_solver",
-      "to": "fsae_aero.physics.tble_wall_model"
-    },
-    {
-      "from": "fsae_aero.overset.coupled_solver",
-      "to": "fsae_aero.physics.turbulence"
     },
     {
       "from": "fsae_aero.overset.fr_overset",
@@ -664,19 +588,11 @@
     },
     {
       "from": "fsae_aero.parallel",
-      "to": "fsae_aero.parallel.distributed_solver"
-    },
-    {
-      "from": "fsae_aero.parallel",
       "to": "fsae_aero.parallel.domain_mesh"
     },
     {
       "from": "fsae_aero.parallel",
       "to": "fsae_aero.parallel.io_pvtu"
-    },
-    {
-      "from": "fsae_aero.parallel",
-      "to": "fsae_aero.parallel.krylov"
     },
     {
       "from": "fsae_aero.parallel",
@@ -715,46 +631,6 @@
       "to": "fsae_aero.parallel.partition"
     },
     {
-      "from": "fsae_aero.parallel.distributed_solver",
-      "to": "fsae_aero.budget"
-    },
-    {
-      "from": "fsae_aero.parallel.distributed_solver",
-      "to": "fsae_aero.compat"
-    },
-    {
-      "from": "fsae_aero.parallel.distributed_solver",
-      "to": "fsae_aero.geometry.sdf_field"
-    },
-    {
-      "from": "fsae_aero.parallel.distributed_solver",
-      "to": "fsae_aero.parallel.comm"
-    },
-    {
-      "from": "fsae_aero.parallel.distributed_solver",
-      "to": "fsae_aero.parallel.domain_mesh"
-    },
-    {
-      "from": "fsae_aero.parallel.distributed_solver",
-      "to": "fsae_aero.parallel.partition"
-    },
-    {
-      "from": "fsae_aero.parallel.distributed_solver",
-      "to": "fsae_aero.physics"
-    },
-    {
-      "from": "fsae_aero.parallel.distributed_solver",
-      "to": "fsae_aero.physics.ibm_ac_solver"
-    },
-    {
-      "from": "fsae_aero.parallel.distributed_solver",
-      "to": "fsae_aero.physics.kernels"
-    },
-    {
-      "from": "fsae_aero.parallel.distributed_solver",
-      "to": "fsae_aero.physics.rotating_wheel"
-    },
-    {
       "from": "fsae_aero.parallel.domain_mesh",
       "to": "fsae_aero.parallel.comm"
     },
@@ -765,18 +641,6 @@
     {
       "from": "fsae_aero.parallel.io_pvtu",
       "to": "fsae_aero.workflows.report"
-    },
-    {
-      "from": "fsae_aero.parallel.krylov",
-      "to": "fsae_aero.budget"
-    },
-    {
-      "from": "fsae_aero.parallel.krylov",
-      "to": "fsae_aero.parallel.distributed_solver"
-    },
-    {
-      "from": "fsae_aero.parallel.krylov",
-      "to": "fsae_aero.physics.steady_ac"
     },
     {
       "from": "fsae_aero.parallel.partition",
@@ -808,10 +672,6 @@
     },
     {
       "from": "fsae_aero.physics.coupled_fsi",
-      "to": "fsae_aero.geometry.cutcell_builder"
-    },
-    {
-      "from": "fsae_aero.physics.coupled_fsi",
       "to": "fsae_aero.geometry.fsi_mapper"
     },
     {
@@ -821,10 +681,6 @@
     {
       "from": "fsae_aero.physics.coupled_fsi",
       "to": "fsae_aero.geometry.sdf_field"
-    },
-    {
-      "from": "fsae_aero.physics.coupled_fsi",
-      "to": "fsae_aero.physics.cutcell_ac_solver"
     },
     {
       "from": "fsae_aero.physics.coupled_fsi",
@@ -843,30 +699,6 @@
       "to": "fsae_aero.workflows.fastback"
     },
     {
-      "from": "fsae_aero.physics.cutcell_ac_solver",
-      "to": "fsae_aero.budget"
-    },
-    {
-      "from": "fsae_aero.physics.cutcell_ac_solver",
-      "to": "fsae_aero.compat"
-    },
-    {
-      "from": "fsae_aero.physics.cutcell_ac_solver",
-      "to": "fsae_aero.physics.aero_kpis"
-    },
-    {
-      "from": "fsae_aero.physics.cutcell_ac_solver",
-      "to": "fsae_aero.physics.kernels"
-    },
-    {
-      "from": "fsae_aero.physics.cutcell_ac_solver",
-      "to": "fsae_aero.physics.tble_wall_model"
-    },
-    {
-      "from": "fsae_aero.physics.cutcell_ac_solver",
-      "to": "fsae_aero.physics.turbulence"
-    },
-    {
       "from": "fsae_aero.physics.fr_adjoint",
       "to": "fsae_aero.budget"
     },
@@ -876,55 +708,19 @@
     },
     {
       "from": "fsae_aero.physics.hp_ac_fr_solver",
-      "to": "fsae_aero.compat"
-    },
-    {
-      "from": "fsae_aero.physics.ibm_ac_solver",
       "to": "fsae_aero.budget"
     },
     {
-      "from": "fsae_aero.physics.ibm_ac_solver",
+      "from": "fsae_aero.physics.hp_ac_fr_solver",
       "to": "fsae_aero.compat"
     },
     {
-      "from": "fsae_aero.physics.ibm_ac_solver",
-      "to": "fsae_aero.geometry"
+      "from": "fsae_aero.physics.hp_ac_fr_solver",
+      "to": "fsae_aero.physics.aero_kpis"
     },
     {
-      "from": "fsae_aero.physics.ibm_ac_solver",
-      "to": "fsae_aero.geometry.cutcell_builder"
-    },
-    {
-      "from": "fsae_aero.physics.ibm_ac_solver",
-      "to": "fsae_aero.geometry.ingest"
-    },
-    {
-      "from": "fsae_aero.physics.ibm_ac_solver",
-      "to": "fsae_aero.geometry.sdf_field"
-    },
-    {
-      "from": "fsae_aero.physics.ibm_ac_solver",
+      "from": "fsae_aero.physics.hp_ac_fr_solver",
       "to": "fsae_aero.physics.kernels"
-    },
-    {
-      "from": "fsae_aero.physics.ibm_ac_solver",
-      "to": "fsae_aero.physics.porous_cooling"
-    },
-    {
-      "from": "fsae_aero.physics.ibm_ac_solver",
-      "to": "fsae_aero.physics.rotating_wheel"
-    },
-    {
-      "from": "fsae_aero.physics.ibm_adjoint",
-      "to": "fsae_aero.budget"
-    },
-    {
-      "from": "fsae_aero.physics.ibm_adjoint",
-      "to": "fsae_aero.physics.ibm_ac_solver"
-    },
-    {
-      "from": "fsae_aero.physics.ibm_adjoint",
-      "to": "fsae_aero.physics.steady_ac"
     },
     {
       "from": "fsae_aero.physics.kernels",
@@ -939,19 +735,7 @@
       "to": "fsae_aero.overset.assembly"
     },
     {
-      "from": "fsae_aero.physics.steady_ac",
-      "to": "fsae_aero.budget"
-    },
-    {
-      "from": "fsae_aero.physics.steady_ac",
-      "to": "fsae_aero.physics.kernels"
-    },
-    {
       "from": "fsae_aero.physics.struct_wing_fem",
-      "to": "fsae_aero.compat"
-    },
-    {
-      "from": "fsae_aero.physics.turbulence",
       "to": "fsae_aero.compat"
     },
     {
@@ -1072,15 +856,7 @@
     },
     {
       "from": "fsae_aero.workflows.highlift_wing_opt",
-      "to": "fsae_aero.geometry.hex_bl_gen"
-    },
-    {
-      "from": "fsae_aero.workflows.highlift_wing_opt",
       "to": "fsae_aero.geometry.ingest"
-    },
-    {
-      "from": "fsae_aero.workflows.highlift_wing_opt",
-      "to": "fsae_aero.geometry.sdf_field"
     },
     {
       "from": "fsae_aero.workflows.highlift_wing_opt",
@@ -1088,39 +864,7 @@
     },
     {
       "from": "fsae_aero.workflows.highlift_wing_opt",
-      "to": "fsae_aero.overset"
-    },
-    {
-      "from": "fsae_aero.workflows.highlift_wing_opt",
-      "to": "fsae_aero.physics"
-    },
-    {
-      "from": "fsae_aero.workflows.highlift_wing_opt",
-      "to": "fsae_aero.physics.ibm_ac_solver"
-    },
-    {
-      "from": "fsae_aero.workflows.highlift_wing_opt",
-      "to": "fsae_aero.physics.kernels"
-    },
-    {
-      "from": "fsae_aero.workflows.highlift_wing_opt",
       "to": "fsae_aero.workflows.fastback"
-    },
-    {
-      "from": "fsae_aero.workflows.highlift_wing_opt",
-      "to": "fsae_aero.workflows.optimization"
-    },
-    {
-      "from": "fsae_aero.workflows.hybrid_solver",
-      "to": "fsae_aero.geometry"
-    },
-    {
-      "from": "fsae_aero.workflows.hybrid_solver",
-      "to": "fsae_aero.geometry.cutcell_builder"
-    },
-    {
-      "from": "fsae_aero.workflows.hybrid_solver",
-      "to": "fsae_aero.geometry.hex_bl_gen"
     },
     {
       "from": "fsae_aero.workflows.hybrid_solver",
@@ -1129,10 +873,6 @@
     {
       "from": "fsae_aero.workflows.hybrid_solver",
       "to": "fsae_aero.geometry.sdf_field"
-    },
-    {
-      "from": "fsae_aero.workflows.hybrid_solver",
-      "to": "fsae_aero.overset"
     },
     {
       "from": "fsae_aero.workflows.hybrid_solver",
@@ -1143,24 +883,8 @@
       "to": "fsae_aero.physics"
     },
     {
-      "from": "fsae_aero.workflows.hybrid_solver",
-      "to": "fsae_aero.physics.cutcell_ac_solver"
-    },
-    {
-      "from": "fsae_aero.workflows.hybrid_solver",
-      "to": "fsae_aero.physics.ibm_ac_solver"
-    },
-    {
-      "from": "fsae_aero.workflows.hybrid_solver",
-      "to": "fsae_aero.physics.kernels"
-    },
-    {
       "from": "fsae_aero.workflows.optimization",
       "to": "fsae_aero.geometry"
-    },
-    {
-      "from": "fsae_aero.workflows.optimization",
-      "to": "fsae_aero.geometry.cutcell_builder"
     },
     {
       "from": "fsae_aero.workflows.optimization",
@@ -1173,14 +897,6 @@
     {
       "from": "fsae_aero.workflows.optimization",
       "to": "fsae_aero.physics.coupled_fsi"
-    },
-    {
-      "from": "fsae_aero.workflows.optimization",
-      "to": "fsae_aero.physics.cutcell_ac_solver"
-    },
-    {
-      "from": "fsae_aero.workflows.optimization",
-      "to": "fsae_aero.physics.steady_ac"
     },
     {
       "from": "fsae_aero.workflows.optimization",
@@ -1204,14 +920,6 @@
     },
     {
       "from": "fsae_aero.workflows.pipeline",
-      "to": "fsae_aero.geometry.cutcell_builder"
-    },
-    {
-      "from": "fsae_aero.workflows.pipeline",
-      "to": "fsae_aero.geometry.hex_bl_gen"
-    },
-    {
-      "from": "fsae_aero.workflows.pipeline",
       "to": "fsae_aero.geometry.ingest"
     },
     {
@@ -1228,19 +936,11 @@
     },
     {
       "from": "fsae_aero.workflows.pipeline",
-      "to": "fsae_aero.physics.cutcell_ac_solver"
-    },
-    {
-      "from": "fsae_aero.workflows.pipeline",
-      "to": "fsae_aero.physics.ibm_ac_solver"
+      "to": "fsae_aero.physics.hp_ac_fr_solver"
     },
     {
       "from": "fsae_aero.workflows.pipeline",
       "to": "fsae_aero.physics.porous_cooling"
-    },
-    {
-      "from": "fsae_aero.workflows.pipeline",
-      "to": "fsae_aero.physics.turbulence"
     },
     {
       "from": "fsae_aero.workflows.pipeline",
@@ -1335,26 +1035,21 @@
       "imports_internal": [],
       "imported_by": [],
       "related_tests": [
-        "tests/test_amr_hp_cutcell.py",
         "tests/test_audit_hardening.py",
         "tests/test_blind_scheduler.py",
-        "tests/test_cad_component_adjoint.py",
         "tests/test_catpart_e2e.py",
         "tests/test_cli_gui_r1_r4_parity.py",
         "tests/test_dynamic_fsae.py",
         "tests/test_fr_phase_f3.py",
         "tests/test_fr_phase_f4.py",
         "tests/test_gate0_foundation.py",
-        "tests/test_gate1_cutcell_srd.py",
         "tests/test_gate3_fsi_adjoint_opt.py",
         "tests/test_gate3_optim_units.py",
         "tests/test_highlift_overset_camber.py",
         "tests/test_hp_ac_fr_solver.py",
-        "tests/test_hybrid_e2e.py",
         "tests/test_pipeline_gui_showcase.py",
         "tests/test_postprocessing_suite.py",
         "tests/test_tolerance_sensitivity.py",
-        "tests/test_turbulence_suite.py",
         "tests/test_windows_compat.py",
         "tests/test_windows_packaging.py"
       ]
@@ -1380,39 +1075,20 @@
         "fsae_aero.cli",
         "fsae_aero.colab.verify",
         "fsae_aero.optim.fsi_adjoint",
-        "fsae_aero.overset.coupled_solver",
-        "fsae_aero.parallel.distributed_solver",
-        "fsae_aero.parallel.krylov",
         "fsae_aero.physics.coupled_fsi",
-        "fsae_aero.physics.cutcell_ac_solver",
         "fsae_aero.physics.fr_adjoint",
-        "fsae_aero.physics.ibm_ac_solver",
-        "fsae_aero.physics.ibm_adjoint",
-        "fsae_aero.physics.steady_ac",
+        "fsae_aero.physics.hp_ac_fr_solver",
         "fsae_aero.workflows.pipeline"
       ],
       "related_tests": [
-        "tests/test_3d_mstrand_overset.py",
-        "tests/test_amr_hp_cutcell.py",
         "tests/test_blind_scheduler.py",
-        "tests/test_cad_component_adjoint.py",
-        "tests/test_dynamic_fsae.py",
         "tests/test_fr_adjoint.py",
         "tests/test_fr_phase_f4.py",
         "tests/test_gate0_foundation.py",
-        "tests/test_gate1_cutcell_srd.py",
         "tests/test_gate2_fsi_aeromap.py",
-        "tests/test_hex_bl_strand.py",
+        "tests/test_highlift_overset_camber.py",
         "tests/test_hp_ac_fr_solver.py",
-        "tests/test_hybrid_e2e.py",
-        "tests/test_ibm_wm_adjoint.py",
-        "tests/test_multilevel_cutcell_amr.py",
-        "tests/test_overset_core.py",
-        "tests/test_r1_rotating_wheel.py",
-        "tests/test_r2_porous_cooling.py",
-        "tests/test_tble_wall_model.py",
         "tests/test_tolerance_sensitivity.py",
-        "tests/test_turbulence_suite.py",
         "tests/test_windows_compat.py"
       ]
     },
@@ -1420,7 +1096,7 @@
       "id": "fsae_aero.cli",
       "path": "src/fsae_aero/cli.py",
       "layer": "L6_cli_gui",
-      "lines": 978,
+      "lines": 977,
       "docstring": "Command line and schema for wing sections and embedded 3D wings.",
       "classes": [
         "Parser"
@@ -1434,18 +1110,15 @@
         "fsae_aero.budget",
         "fsae_aero.compat",
         "fsae_aero.geometry",
-        "fsae_aero.geometry.cutcell_builder",
         "fsae_aero.geometry.ingest",
         "fsae_aero.geometry.sdf_field",
         "fsae_aero.gui.desktop",
         "fsae_aero.gui.server",
         "fsae_aero.parallel",
         "fsae_aero.physics",
-        "fsae_aero.physics.cutcell_ac_solver",
-        "fsae_aero.physics.ibm_ac_solver",
+        "fsae_aero.physics.hp_ac_fr_solver",
         "fsae_aero.physics.porous_cooling",
         "fsae_aero.physics.rotating_wheel",
-        "fsae_aero.physics.turbulence",
         "fsae_aero.post",
         "fsae_aero.post.delta_report",
         "fsae_aero.post.wake_drag",
@@ -1467,7 +1140,6 @@
         "fsae_aero.gui.server"
       ],
       "related_tests": [
-        "tests/test_cad_component_adjoint.py",
         "tests/test_catpart_e2e.py",
         "tests/test_cli_gui_r1_r4_parity.py",
         "tests/test_dynamic_fsae.py",
@@ -1477,12 +1149,10 @@
         "tests/test_gate3_fsi_adjoint_opt.py",
         "tests/test_highlift_overset_camber.py",
         "tests/test_hp_ac_fr_solver.py",
-        "tests/test_hybrid_e2e.py",
         "tests/test_pipeline_gui_showcase.py",
         "tests/test_postprocessing_suite.py",
         "tests/test_r4_coastdown_energy_lts.py",
         "tests/test_tolerance_sensitivity.py",
-        "tests/test_turbulence_suite.py",
         "tests/test_windows_packaging.py"
       ]
     },
@@ -1520,7 +1190,7 @@
       "id": "fsae_aero.colab.verify",
       "path": "src/fsae_aero/colab/verify.py",
       "layer": "L7_colab",
-      "lines": 662,
+      "lines": 508,
       "docstring": "Remote-only T4 gate. Paths below are members of the Colab pack archive.",
       "classes": [],
       "public_functions": [
@@ -1542,9 +1212,9 @@
         "fsae_aero.geometry.amr_adapter",
         "fsae_aero.geometry.cutcell_builder",
         "fsae_aero.geometry.ingest",
+        "fsae_aero.geometry.sdf_field",
         "fsae_aero.physics",
         "fsae_aero.physics.coupled_fsi",
-        "fsae_aero.physics.cutcell_ac_solver",
         "fsae_aero.physics.kernels",
         "fsae_aero.workflows.fastback",
         "fsae_aero.workflows.wing"
@@ -1576,26 +1246,20 @@
         "fsae_aero.optim.parameterization",
         "fsae_aero.overset.fr_overset",
         "fsae_aero.parallel.distributed_fr",
-        "fsae_aero.parallel.distributed_solver",
         "fsae_aero.parallel.partition",
         "fsae_aero.physics.aero_kpis",
         "fsae_aero.physics.coupled_fsi",
-        "fsae_aero.physics.cutcell_ac_solver",
         "fsae_aero.physics.hp_ac_fr_solver",
-        "fsae_aero.physics.ibm_ac_solver",
         "fsae_aero.physics.kernels",
         "fsae_aero.physics.struct_wing_fem",
-        "fsae_aero.physics.turbulence",
         "fsae_aero.post.suite",
         "fsae_aero.workflows.pipeline"
       ],
       "related_tests": [
-        "tests/test_amr_hp_cutcell.py",
         "tests/test_audit_hardening.py",
         "tests/test_blind_scheduler.py",
         "tests/test_fr_phase_f3.py",
         "tests/test_gate0_foundation.py",
-        "tests/test_gate1_cutcell_srd.py",
         "tests/test_gate3_fsi_adjoint_opt.py",
         "tests/test_gate3_optim_units.py",
         "tests/test_hp_ac_fr_solver.py",
@@ -1621,22 +1285,16 @@
       "imported_by": [
         "fsae_aero.cli",
         "fsae_aero.colab.verify",
-        "fsae_aero.optim.fsi_adjoint",
         "fsae_aero.physics.coupled_fsi",
-        "fsae_aero.physics.ibm_ac_solver",
         "fsae_aero.workflows.fastback",
         "fsae_aero.workflows.highlift_wing_opt",
-        "fsae_aero.workflows.hybrid_solver",
         "fsae_aero.workflows.optimization",
         "fsae_aero.workflows.pipeline",
         "fsae_aero.workflows.showcase"
       ],
       "related_tests": [
-        "tests/test_3d_mstrand_overset.py",
-        "tests/test_amr_hp_cutcell.py",
         "tests/test_audit_hardening.py",
         "tests/test_blind_scheduler.py",
-        "tests/test_cad_component_adjoint.py",
         "tests/test_catpart_e2e.py",
         "tests/test_drivaer_highres_geometry.py",
         "tests/test_dynamic_fsae.py",
@@ -1644,25 +1302,18 @@
         "tests/test_fr_phase_f3.py",
         "tests/test_fr_phase_f4.py",
         "tests/test_fsae_front_wing_geometry.py",
-        "tests/test_gate1_cutcell_srd.py",
         "tests/test_gate3_fsi_adjoint_opt.py",
         "tests/test_hex_bl_strand.py",
         "tests/test_hp_ac_fr_solver.py",
-        "tests/test_hybrid_e2e.py",
-        "tests/test_ibm_wm_adjoint.py",
-        "tests/test_multilevel_cutcell_amr.py",
         "tests/test_qt_gl_viewport.py",
-        "tests/test_r1_rotating_wheel.py",
-        "tests/test_r2_porous_cooling.py",
-        "tests/test_tble_wall_model.py",
-        "tests/test_turbulence_suite.py"
+        "tests/test_r1_rotating_wheel.py"
       ]
     },
     {
       "id": "fsae_aero.geometry.amr_adapter",
       "path": "src/fsae_aero/geometry/amr_adapter.py",
       "layer": "L1_geometry",
-      "lines": 442,
+      "lines": 459,
       "docstring": "Adaptive 2:1 balanced h-AMR, adjoint goal-oriented marking, and hp order buckets.",
       "classes": [],
       "public_functions": [
@@ -1677,16 +1328,14 @@
       "imports_internal": [
         "fsae_aero.compat",
         "fsae_aero.geometry.cutcell_builder",
-        "fsae_aero.physics.cutcell_ac_solver"
+        "fsae_aero.geometry.sdf_field",
+        "fsae_aero.physics"
       ],
       "imported_by": [
         "fsae_aero.colab.verify",
         "fsae_aero.geometry"
       ],
-      "related_tests": [
-        "tests/test_amr_hp_cutcell.py",
-        "tests/test_multilevel_cutcell_amr.py"
-      ]
+      "related_tests": []
     },
     {
       "id": "fsae_aero.geometry.components",
@@ -1707,7 +1356,6 @@
         "fsae_aero.workflows.cad_optimize"
       ],
       "related_tests": [
-        "tests/test_cad_component_adjoint.py",
         "tests/test_fr_phase_f4.py"
       ]
     },
@@ -1731,30 +1379,16 @@
         "fsae_aero.geometry.ingest"
       ],
       "imported_by": [
-        "fsae_aero.cli",
         "fsae_aero.colab.verify",
         "fsae_aero.geometry",
         "fsae_aero.geometry.amr_adapter",
         "fsae_aero.geometry.sdf_field",
-        "fsae_aero.geometry.sensitivity",
-        "fsae_aero.optim.fsi_adjoint",
-        "fsae_aero.physics.coupled_fsi",
-        "fsae_aero.physics.ibm_ac_solver",
-        "fsae_aero.workflows.hybrid_solver",
-        "fsae_aero.workflows.optimization",
-        "fsae_aero.workflows.pipeline"
+        "fsae_aero.geometry.sensitivity"
       ],
       "related_tests": [
-        "tests/test_3d_mstrand_overset.py",
-        "tests/test_amr_hp_cutcell.py",
-        "tests/test_cad_component_adjoint.py",
         "tests/test_drivaer_highres_geometry.py",
-        "tests/test_dynamic_fsae.py",
-        "tests/test_gate1_cutcell_srd.py",
         "tests/test_gate3_fsi_adjoint_opt.py",
-        "tests/test_multilevel_cutcell_amr.py",
-        "tests/test_tble_wall_model.py",
-        "tests/test_turbulence_suite.py"
+        "tests/test_r1_rotating_wheel.py"
       ]
     },
     {
@@ -1776,10 +1410,7 @@
       "imported_by": [
         "fsae_aero.geometry"
       ],
-      "related_tests": [
-        "tests/test_3d_mstrand_overset.py",
-        "tests/test_multilevel_cutcell_amr.py"
-      ]
+      "related_tests": []
     },
     {
       "id": "fsae_aero.geometry.fsae_front_wing",
@@ -1797,9 +1428,7 @@
       "imported_by": [
         "fsae_aero.geometry"
       ],
-      "related_tests": [
-        "tests/test_3d_mstrand_overset.py"
-      ]
+      "related_tests": []
     },
     {
       "id": "fsae_aero.geometry.fsi_mapper",
@@ -1840,13 +1469,8 @@
         "fsae_aero.overset.assembly",
         "fsae_aero.workflows.report"
       ],
-      "imported_by": [
-        "fsae_aero.workflows.highlift_wing_opt",
-        "fsae_aero.workflows.hybrid_solver",
-        "fsae_aero.workflows.pipeline"
-      ],
+      "imported_by": [],
       "related_tests": [
-        "tests/test_3d_mstrand_overset.py",
         "tests/test_hex_bl_strand.py"
       ]
     },
@@ -1876,7 +1500,6 @@
         "fsae_aero.geometry.sdf_field",
         "fsae_aero.optim.fsi_adjoint",
         "fsae_aero.physics.coupled_fsi",
-        "fsae_aero.physics.ibm_ac_solver",
         "fsae_aero.workflows.cad_optimize",
         "fsae_aero.workflows.fastback",
         "fsae_aero.workflows.highlift_wing_opt",
@@ -1886,25 +1509,17 @@
         "fsae_aero.workflows.showcase"
       ],
       "related_tests": [
-        "tests/test_amr_hp_cutcell.py",
         "tests/test_audit_hardening.py",
         "tests/test_blind_scheduler.py",
-        "tests/test_cad_component_adjoint.py",
         "tests/test_catpart_e2e.py",
         "tests/test_dynamic_fsae.py",
         "tests/test_fr_adjoint.py",
         "tests/test_fr_phase_f3.py",
         "tests/test_fr_phase_f4.py",
-        "tests/test_gate1_cutcell_srd.py",
         "tests/test_gate3_fsi_adjoint_opt.py",
         "tests/test_hex_bl_strand.py",
         "tests/test_hp_ac_fr_solver.py",
-        "tests/test_hybrid_e2e.py",
-        "tests/test_ibm_wm_adjoint.py",
-        "tests/test_multilevel_cutcell_amr.py",
-        "tests/test_r1_rotating_wheel.py",
-        "tests/test_r2_porous_cooling.py",
-        "tests/test_tble_wall_model.py"
+        "tests/test_r1_rotating_wheel.py"
       ]
     },
     {
@@ -1923,26 +1538,21 @@
       ],
       "imported_by": [
         "fsae_aero.cli",
+        "fsae_aero.colab.verify",
+        "fsae_aero.geometry.amr_adapter",
         "fsae_aero.optim.fsi_adjoint",
         "fsae_aero.overset.assembly",
-        "fsae_aero.overset.coupled_solver",
-        "fsae_aero.parallel.distributed_solver",
         "fsae_aero.physics.coupled_fsi",
-        "fsae_aero.physics.ibm_ac_solver",
-        "fsae_aero.workflows.highlift_wing_opt",
         "fsae_aero.workflows.hybrid_solver",
         "fsae_aero.workflows.pipeline"
       ],
       "related_tests": [
-        "tests/test_3d_mstrand_overset.py",
         "tests/test_blind_scheduler.py",
+        "tests/test_dynamic_fsae.py",
         "tests/test_fr_adjoint.py",
         "tests/test_fr_phase_f3.py",
         "tests/test_fsae_front_wing_geometry.py",
-        "tests/test_hp_ac_fr_solver.py",
-        "tests/test_ibm_wm_adjoint.py",
-        "tests/test_r1_rotating_wheel.py",
-        "tests/test_r2_porous_cooling.py"
+        "tests/test_hp_ac_fr_solver.py"
       ]
     },
     {
@@ -1960,7 +1570,6 @@
         "fsae_aero.physics.kernels"
       ],
       "imported_by": [
-        "fsae_aero.optim.fsi_adjoint",
         "fsae_aero.physics.kernels"
       ],
       "related_tests": []
@@ -2139,7 +1748,7 @@
       "id": "fsae_aero.gui.qt_app.post_studio",
       "path": "src/fsae_aero/gui/qt_app/post_studio.py",
       "layer": "L6_cli_gui",
-      "lines": 446,
+      "lines": 448,
       "docstring": "Native Qt 6 Post-Processing Studio (switchable & detachable multi-monitor panel).",
       "classes": [
         "PostProcessingStudioWidget"
@@ -2301,7 +1910,6 @@
         "fsae_aero.workflows.optimization"
       ],
       "related_tests": [
-        "tests/test_cad_component_adjoint.py",
         "tests/test_camber_thickness_cst.py",
         "tests/test_fr_adjoint.py",
         "tests/test_gate3_optim_units.py",
@@ -2331,12 +1939,9 @@
       "id": "fsae_aero.optim.fsi_adjoint",
       "path": "src/fsae_aero/optim/fsi_adjoint.py",
       "layer": "L4_optim_post_validation",
-      "lines": 867,
+      "lines": 578,
       "docstring": "Partitioned discrete adjoint on a fixed material interface.",
       "classes": [
-        "LoadTransfer",
-        "CoupledFSIAdjoint",
-        "RigidAeroAdjoint",
         "FRRigidAeroAdjoint",
         "FRCoupledFSIAdjoint"
       ],
@@ -2346,16 +1951,11 @@
       "imports_internal": [
         "fsae_aero.budget",
         "fsae_aero.compat",
-        "fsae_aero.geometry",
-        "fsae_aero.geometry.cutcell_builder",
         "fsae_aero.geometry.ingest",
         "fsae_aero.geometry.sdf_field",
-        "fsae_aero.geometry.sensitivity",
         "fsae_aero.physics.coupled_fsi",
-        "fsae_aero.physics.cutcell_ac_solver",
         "fsae_aero.physics.fr_adjoint",
-        "fsae_aero.physics.hp_ac_fr_solver",
-        "fsae_aero.physics.steady_ac"
+        "fsae_aero.physics.hp_ac_fr_solver"
       ],
       "imported_by": [
         "fsae_aero.optim"
@@ -2408,22 +2008,17 @@
       "id": "fsae_aero.overset",
       "path": "src/fsae_aero/overset/__init__.py",
       "layer": "L3_parallel_overset",
-      "lines": 40,
-      "docstring": "Overset (Chimera) grid assembly, conservative coupling, and differentiable adjoint.",
+      "lines": 37,
+      "docstring": "Overset (Chimera) grid assembly and high-order Nodal FR / SlidingMortar coupling.",
       "classes": [],
       "public_functions": [],
       "imports_internal": [
         "fsae_aero.overset.assembly",
-        "fsae_aero.overset.coupled_solver",
         "fsae_aero.overset.fr_overset",
         "fsae_aero.overset.interpolation"
       ],
-      "imported_by": [
-        "fsae_aero.workflows.highlift_wing_opt",
-        "fsae_aero.workflows.hybrid_solver"
-      ],
+      "imported_by": [],
       "related_tests": [
-        "tests/test_3d_mstrand_overset.py",
         "tests/test_fr_phase_f3.py",
         "tests/test_hex_bl_strand.py",
         "tests/test_overset_core.py"
@@ -2449,7 +2044,6 @@
       "imported_by": [
         "fsae_aero.geometry.hex_bl_gen",
         "fsae_aero.overset",
-        "fsae_aero.overset.coupled_solver",
         "fsae_aero.overset.interpolation",
         "fsae_aero.parallel.distributed_overset",
         "fsae_aero.physics.rotating_wheel"
@@ -2457,34 +2051,6 @@
       "related_tests": [
         "tests/test_r1_rotating_wheel.py"
       ]
-    },
-    {
-      "id": "fsae_aero.overset.coupled_solver",
-      "path": "src/fsae_aero/overset/coupled_solver.py",
-      "layer": "L3_parallel_overset",
-      "lines": 890,
-      "docstring": "Multi-zone coupled AC solver & differentiable adjoint with exact dW/dx_r.",
-      "classes": [
-        "OversetCoupledACSolver"
-      ],
-      "public_functions": [
-        "overset_steady_solve"
-      ],
-      "imports_internal": [
-        "fsae_aero.budget",
-        "fsae_aero.geometry.sdf_field",
-        "fsae_aero.overset.assembly",
-        "fsae_aero.overset.interpolation",
-        "fsae_aero.physics",
-        "fsae_aero.physics.kernels",
-        "fsae_aero.physics.steady_ac",
-        "fsae_aero.physics.tble_wall_model",
-        "fsae_aero.physics.turbulence"
-      ],
-      "imported_by": [
-        "fsae_aero.overset"
-      ],
-      "related_tests": []
     },
     {
       "id": "fsae_aero.overset.fr_overset",
@@ -2528,29 +2094,24 @@
       ],
       "imported_by": [
         "fsae_aero.overset",
-        "fsae_aero.overset.coupled_solver",
         "fsae_aero.parallel.distributed_overset"
       ],
-      "related_tests": [
-        "tests/test_overset_core.py"
-      ]
+      "related_tests": []
     },
     {
       "id": "fsae_aero.parallel",
       "path": "src/fsae_aero/parallel/__init__.py",
       "layer": "L3_parallel_overset",
-      "lines": 43,
-      "docstring": "Distributed MPI domain decomposition, weighted Morton SFC partitioning, and PetscSF halo comms.",
+      "lines": 30,
+      "docstring": "Distributed MPI domain decomposition, weighted Morton SFC partitioning, and FR solvers.",
       "classes": [],
       "public_functions": [],
       "imports_internal": [
         "fsae_aero.parallel.comm",
         "fsae_aero.parallel.distributed_fr",
         "fsae_aero.parallel.distributed_overset",
-        "fsae_aero.parallel.distributed_solver",
         "fsae_aero.parallel.domain_mesh",
         "fsae_aero.parallel.io_pvtu",
-        "fsae_aero.parallel.krylov",
         "fsae_aero.parallel.partition"
       ],
       "imported_by": [
@@ -2581,7 +2142,6 @@
         "fsae_aero.parallel",
         "fsae_aero.parallel.distributed_fr",
         "fsae_aero.parallel.distributed_overset",
-        "fsae_aero.parallel.distributed_solver",
         "fsae_aero.parallel.domain_mesh",
         "fsae_aero.parallel.io_pvtu"
       ],
@@ -2633,35 +2193,6 @@
       "related_tests": []
     },
     {
-      "id": "fsae_aero.parallel.distributed_solver",
-      "path": "src/fsae_aero/parallel/distributed_solver.py",
-      "layer": "L3_parallel_overset",
-      "lines": 1106,
-      "docstring": "Distributed MPI + OpenMP/CUDA solvers for WM-IBM and Cut-Cell Delta-SRD.",
-      "classes": [
-        "DistributedIBMACSolver",
-        "DistributedCutCellACSolver"
-      ],
-      "public_functions": [],
-      "imports_internal": [
-        "fsae_aero.budget",
-        "fsae_aero.compat",
-        "fsae_aero.geometry.sdf_field",
-        "fsae_aero.parallel.comm",
-        "fsae_aero.parallel.domain_mesh",
-        "fsae_aero.parallel.partition",
-        "fsae_aero.physics",
-        "fsae_aero.physics.ibm_ac_solver",
-        "fsae_aero.physics.kernels",
-        "fsae_aero.physics.rotating_wheel"
-      ],
-      "imported_by": [
-        "fsae_aero.parallel",
-        "fsae_aero.parallel.krylov"
-      ],
-      "related_tests": []
-    },
-    {
       "id": "fsae_aero.parallel.domain_mesh",
       "path": "src/fsae_aero/parallel/domain_mesh.py",
       "layer": "L3_parallel_overset",
@@ -2678,8 +2209,7 @@
         "fsae_aero.parallel.comm"
       ],
       "imported_by": [
-        "fsae_aero.parallel",
-        "fsae_aero.parallel.distributed_solver"
+        "fsae_aero.parallel"
       ],
       "related_tests": []
     },
@@ -2696,30 +2226,6 @@
       "imports_internal": [
         "fsae_aero.parallel.comm",
         "fsae_aero.workflows.report"
-      ],
-      "imported_by": [
-        "fsae_aero.parallel"
-      ],
-      "related_tests": []
-    },
-    {
-      "id": "fsae_aero.parallel.krylov",
-      "path": "src/fsae_aero/parallel/krylov.py",
-      "layer": "L3_parallel_overset",
-      "lines": 483,
-      "docstring": "Distributed CGS2-GMRES Krylov solver and parallel discrete WM-IBM steady/adjoint.",
-      "classes": [
-        "DistributedIBMLinearization",
-        "DistributedIBMAdjoint"
-      ],
-      "public_functions": [
-        "distributed_cgs2_gmres",
-        "distributed_ibm_steady_solve"
-      ],
-      "imports_internal": [
-        "fsae_aero.budget",
-        "fsae_aero.parallel.distributed_solver",
-        "fsae_aero.physics.steady_ac"
       ],
       "imported_by": [
         "fsae_aero.parallel"
@@ -2745,8 +2251,7 @@
       "imported_by": [
         "fsae_aero.parallel",
         "fsae_aero.parallel.distributed_fr",
-        "fsae_aero.parallel.distributed_overset",
-        "fsae_aero.parallel.distributed_solver"
+        "fsae_aero.parallel.distributed_overset"
       ],
       "related_tests": []
     },
@@ -2754,7 +2259,7 @@
       "id": "fsae_aero.physics",
       "path": "src/fsae_aero/physics/__init__.py",
       "layer": "L2_physics",
-      "lines": 13,
+      "lines": 25,
       "docstring": "IntellAero FSAE physics solvers (high-order AC-FR, h/p-AMR, smooth SDF adjoint).",
       "classes": [],
       "public_functions": [],
@@ -2765,20 +2270,18 @@
       "imported_by": [
         "fsae_aero.cli",
         "fsae_aero.colab.verify",
-        "fsae_aero.overset.coupled_solver",
-        "fsae_aero.parallel.distributed_solver",
-        "fsae_aero.workflows.highlift_wing_opt",
+        "fsae_aero.geometry.amr_adapter",
         "fsae_aero.workflows.hybrid_solver",
         "fsae_aero.workflows.pipeline"
       ],
       "related_tests": [
         "tests/test_audit_hardening.py",
+        "tests/test_blind_scheduler.py",
+        "tests/test_dynamic_fsae.py",
         "tests/test_fr_adjoint.py",
         "tests/test_fr_phase_f3.py",
         "tests/test_fr_phase_f4.py",
-        "tests/test_gate1_cutcell_srd.py",
-        "tests/test_gate3_fsi_adjoint_opt.py",
-        "tests/test_tble_wall_model.py"
+        "tests/test_gate3_fsi_adjoint_opt.py"
       ]
     },
     {
@@ -2795,7 +2298,7 @@
         "fsae_aero.compat"
       ],
       "imported_by": [
-        "fsae_aero.physics.cutcell_ac_solver"
+        "fsae_aero.physics.hp_ac_fr_solver"
       ],
       "related_tests": []
     },
@@ -2803,10 +2306,9 @@
       "id": "fsae_aero.physics.coupled_fsi",
       "path": "src/fsae_aero/physics/coupled_fsi.py",
       "layer": "L2_physics",
-      "lines": 593,
+      "lines": 383,
       "docstring": "Steady partitioned front wing. SI units, +x downstream and +z up.",
       "classes": [
-        "CoupledFSISolver",
         "CoupledFRFSISolver"
       ],
       "public_functions": [],
@@ -2814,11 +2316,9 @@
         "fsae_aero.budget",
         "fsae_aero.compat",
         "fsae_aero.geometry",
-        "fsae_aero.geometry.cutcell_builder",
         "fsae_aero.geometry.fsi_mapper",
         "fsae_aero.geometry.ingest",
         "fsae_aero.geometry.sdf_field",
-        "fsae_aero.physics.cutcell_ac_solver",
         "fsae_aero.physics.fr_adjoint",
         "fsae_aero.physics.hp_ac_fr_solver",
         "fsae_aero.physics.struct_wing_fem",
@@ -2833,50 +2333,6 @@
       "related_tests": [
         "tests/test_fr_adjoint.py",
         "tests/test_gate2_fsi_aeromap.py"
-      ]
-    },
-    {
-      "id": "fsae_aero.physics.cutcell_ac_solver",
-      "path": "src/fsae_aero/physics/cutcell_ac_solver.py",
-      "layer": "L2_physics",
-      "lines": 639,
-      "docstring": "Gate 0 body-fitted AC-FR section. All distances are in metres.",
-      "classes": [
-        "ZeroOverheadADSwitch",
-        "SectionSolver",
-        "CutCellACSolver"
-      ],
-      "public_functions": [
-        "section"
-      ],
-      "imports_internal": [
-        "fsae_aero.budget",
-        "fsae_aero.compat",
-        "fsae_aero.physics.aero_kpis",
-        "fsae_aero.physics.kernels",
-        "fsae_aero.physics.tble_wall_model",
-        "fsae_aero.physics.turbulence"
-      ],
-      "imported_by": [
-        "fsae_aero.cli",
-        "fsae_aero.colab.verify",
-        "fsae_aero.geometry.amr_adapter",
-        "fsae_aero.optim.fsi_adjoint",
-        "fsae_aero.physics.coupled_fsi",
-        "fsae_aero.workflows.hybrid_solver",
-        "fsae_aero.workflows.optimization",
-        "fsae_aero.workflows.pipeline"
-      ],
-      "related_tests": [
-        "tests/test_amr_hp_cutcell.py",
-        "tests/test_cad_component_adjoint.py",
-        "tests/test_dynamic_fsae.py",
-        "tests/test_gate0_foundation.py",
-        "tests/test_gate1_cutcell_srd.py",
-        "tests/test_hp_ac_fr_solver.py",
-        "tests/test_multilevel_cutcell_amr.py",
-        "tests/test_tble_wall_model.py",
-        "tests/test_turbulence_suite.py"
       ]
     },
     {
@@ -2905,7 +2361,7 @@
       "id": "fsae_aero.physics.fr_adjoint",
       "path": "src/fsae_aero/physics/fr_adjoint.py",
       "layer": "L2_physics",
-      "lines": 454,
+      "lines": 499,
       "docstring": "Steady JFNK/Newton solver and smooth SDF discrete adjoint for HPAdaptiveACFRSolver.",
       "classes": [
         "FRLinearization",
@@ -2929,91 +2385,39 @@
       "id": "fsae_aero.physics.hp_ac_fr_solver",
       "path": "src/fsae_aero/physics/hp_ac_fr_solver.py",
       "layer": "L2_physics",
-      "lines": 2288,
+      "lines": 2531,
       "docstring": "High-order VCJH/ESFR Artificial Compressibility solver with genuine h/p-AMR.",
       "classes": [
+        "ZeroOverheadADSwitch",
         "HPACFRConfig",
         "HPAdaptationReport",
-        "HPAdaptiveACFRSolver"
+        "HPAdaptiveACFRSolver",
+        "SectionSolver"
       ],
       "public_functions": [
-        "build_fr_operator_spec"
+        "normalize_turb_model",
+        "build_fr_operator_spec",
+        "section"
       ],
       "imports_internal": [
-        "fsae_aero.compat"
+        "fsae_aero.budget",
+        "fsae_aero.compat",
+        "fsae_aero.physics.aero_kpis",
+        "fsae_aero.physics.kernels"
       ],
       "imported_by": [
+        "fsae_aero.cli",
         "fsae_aero.optim.fsi_adjoint",
         "fsae_aero.overset.fr_overset",
         "fsae_aero.parallel.distributed_fr",
         "fsae_aero.physics",
         "fsae_aero.physics.coupled_fsi",
-        "fsae_aero.physics.fr_adjoint"
-      ],
-      "related_tests": [
-        "tests/test_hp_ac_fr_solver.py"
-      ]
-    },
-    {
-      "id": "fsae_aero.physics.ibm_ac_solver",
-      "path": "src/fsae_aero/physics/ibm_ac_solver.py",
-      "layer": "L2_physics",
-      "lines": 472,
-      "docstring": "Force-source-term Immersed Boundary Method (Brinkman + Tamaki-Kawai WM-IBM).",
-      "classes": [
-        "IBMMesh",
-        "IBMACSolver"
-      ],
-      "public_functions": [
-        "build_background_octree"
-      ],
-      "imports_internal": [
-        "fsae_aero.budget",
-        "fsae_aero.compat",
-        "fsae_aero.geometry",
-        "fsae_aero.geometry.cutcell_builder",
-        "fsae_aero.geometry.ingest",
-        "fsae_aero.geometry.sdf_field",
-        "fsae_aero.physics.kernels",
-        "fsae_aero.physics.porous_cooling",
-        "fsae_aero.physics.rotating_wheel"
-      ],
-      "imported_by": [
-        "fsae_aero.cli",
-        "fsae_aero.parallel.distributed_solver",
-        "fsae_aero.physics.ibm_adjoint",
-        "fsae_aero.workflows.highlift_wing_opt",
-        "fsae_aero.workflows.hybrid_solver",
+        "fsae_aero.physics.fr_adjoint",
         "fsae_aero.workflows.pipeline"
       ],
       "related_tests": [
-        "tests/test_blind_scheduler.py",
-        "tests/test_ibm_wm_adjoint.py",
-        "tests/test_r1_rotating_wheel.py",
-        "tests/test_r2_porous_cooling.py"
-      ]
-    },
-    {
-      "id": "fsae_aero.physics.ibm_adjoint",
-      "path": "src/fsae_aero/physics/ibm_adjoint.py",
-      "layer": "L2_physics",
-      "lines": 268,
-      "docstring": "Steady Newton & smooth SDF discrete adjoint for force-source-term WM-IBM.",
-      "classes": [
-        "IBMLinearization",
-        "IBMAdjoint"
-      ],
-      "public_functions": [
-        "ibm_steady_solve"
-      ],
-      "imports_internal": [
-        "fsae_aero.budget",
-        "fsae_aero.physics.ibm_ac_solver",
-        "fsae_aero.physics.steady_ac"
-      ],
-      "imported_by": [],
-      "related_tests": [
-        "tests/test_ibm_wm_adjoint.py"
+        "tests/test_gate0_foundation.py",
+        "tests/test_hp_ac_fr_solver.py"
       ]
     },
     {
@@ -3048,20 +2452,12 @@
       "imported_by": [
         "fsae_aero.colab.verify",
         "fsae_aero.geometry.sensitivity",
-        "fsae_aero.overset.coupled_solver",
-        "fsae_aero.parallel.distributed_solver",
-        "fsae_aero.physics.cutcell_ac_solver",
-        "fsae_aero.physics.ibm_ac_solver",
-        "fsae_aero.physics.steady_ac",
-        "fsae_aero.workflows.highlift_wing_opt",
-        "fsae_aero.workflows.hybrid_solver"
+        "fsae_aero.physics.hp_ac_fr_solver"
       ],
       "related_tests": [
         "tests/test_audit_hardening.py",
         "tests/test_gate0_foundation.py",
-        "tests/test_gate1_cutcell_srd.py",
-        "tests/test_gate3_fsi_adjoint_opt.py",
-        "tests/test_tble_wall_model.py"
+        "tests/test_gate3_fsi_adjoint_opt.py"
       ]
     },
     {
@@ -3089,7 +2485,6 @@
       "imports_internal": [],
       "imported_by": [
         "fsae_aero.cli",
-        "fsae_aero.physics.ibm_ac_solver",
         "fsae_aero.workflows.pipeline"
       ],
       "related_tests": [
@@ -3120,44 +2515,10 @@
         "fsae_aero.overset.assembly"
       ],
       "imported_by": [
-        "fsae_aero.cli",
-        "fsae_aero.parallel.distributed_solver",
-        "fsae_aero.physics.ibm_ac_solver"
+        "fsae_aero.cli"
       ],
       "related_tests": [
         "tests/test_r1_rotating_wheel.py"
-      ]
-    },
-    {
-      "id": "fsae_aero.physics.steady_ac",
-      "path": "src/fsae_aero/physics/steady_ac.py",
-      "layer": "L2_physics",
-      "lines": 325,
-      "docstring": "Sparse Newton and transposed Newton operators for the moving-ground wing.",
-      "classes": [
-        "Linearization"
-      ],
-      "public_functions": [
-        "outer",
-        "mv",
-        "wall_partials",
-        "steady_solve"
-      ],
-      "imports_internal": [
-        "fsae_aero.budget",
-        "fsae_aero.physics.kernels"
-      ],
-      "imported_by": [
-        "fsae_aero.optim.fsi_adjoint",
-        "fsae_aero.overset.coupled_solver",
-        "fsae_aero.parallel.krylov",
-        "fsae_aero.physics.ibm_adjoint",
-        "fsae_aero.workflows.optimization"
-      ],
-      "related_tests": [
-        "tests/test_amr_hp_cutcell.py",
-        "tests/test_cad_component_adjoint.py",
-        "tests/test_gate3_fsi_adjoint_opt.py"
       ]
     },
     {
@@ -3192,38 +2553,8 @@
         "solve_tble_1d"
       ],
       "imports_internal": [],
-      "imported_by": [
-        "fsae_aero.overset.coupled_solver",
-        "fsae_aero.physics.cutcell_ac_solver"
-      ],
-      "related_tests": [
-        "tests/test_tble_wall_model.py"
-      ]
-    },
-    {
-      "id": "fsae_aero.physics.turbulence",
-      "path": "src/fsae_aero/physics/turbulence.py",
-      "layer": "L2_physics",
-      "lines": 306,
-      "docstring": "Unified 2D/3D FVM turbulence transport wrapper delegating closures to IntellFOAM.",
-      "classes": [
-        "FVTurbulenceZone"
-      ],
-      "public_functions": [
-        "normalize_turb_model"
-      ],
-      "imports_internal": [
-        "fsae_aero.compat"
-      ],
-      "imported_by": [
-        "fsae_aero.cli",
-        "fsae_aero.overset.coupled_solver",
-        "fsae_aero.physics.cutcell_ac_solver",
-        "fsae_aero.workflows.pipeline"
-      ],
-      "related_tests": [
-        "tests/test_turbulence_suite.py"
-      ]
+      "imported_by": [],
+      "related_tests": []
     },
     {
       "id": "fsae_aero.post",
@@ -3317,7 +2648,7 @@
       "id": "fsae_aero.post.suite",
       "path": "src/fsae_aero/post/suite.py",
       "layer": "L4_optim_post_validation",
-      "lines": 528,
+      "lines": 550,
       "docstring": "Unified Phase 1-3 CFD post-processing orchestrator & JSON/VTU/VD bundle writer.",
       "classes": [],
       "public_functions": [
@@ -3497,7 +2828,6 @@
       "related_tests": [
         "tests/test_drivaer_highres_geometry.py",
         "tests/test_fsae_front_wing_geometry.py",
-        "tests/test_hybrid_e2e.py",
         "tests/test_pipeline_gui_showcase.py",
         "tests/test_tolerance_sensitivity.py",
         "tests/test_windows_packaging.py"
@@ -3526,7 +2856,7 @@
       "id": "fsae_aero.workflows.cad_optimize",
       "path": "src/fsae_aero/workflows/cad_optimize.py",
       "layer": "L5_workflows",
-      "lines": 199,
+      "lines": 179,
       "docstring": "Local CAD component parametric adjoint optimization (FFDCage & Rigid Rig) + STL/VTU export.",
       "classes": [],
       "public_functions": [
@@ -3543,7 +2873,6 @@
         "fsae_aero.workflows.pipeline"
       ],
       "related_tests": [
-        "tests/test_cad_component_adjoint.py",
         "tests/test_fr_adjoint.py"
       ]
     },
@@ -3592,72 +2921,49 @@
         "fsae_aero.workflows.showcase"
       ],
       "related_tests": [
-        "tests/test_amr_hp_cutcell.py",
-        "tests/test_cad_component_adjoint.py",
         "tests/test_dynamic_fsae.py",
-        "tests/test_fr_adjoint.py",
-        "tests/test_gate1_cutcell_srd.py",
-        "tests/test_multilevel_cutcell_amr.py",
-        "tests/test_tble_wall_model.py"
+        "tests/test_fr_adjoint.py"
       ]
     },
     {
       "id": "fsae_aero.workflows.highlift_wing_opt",
       "path": "src/fsae_aero/workflows/highlift_wing_opt.py",
       "layer": "L5_workflows",
-      "lines": 441,
+      "lines": 198,
       "docstring": "Unified-envelope Katz Fig. 4-50 multi-element high-lift 2D wing optimization & Strand Hex-BL Overset verification.",
       "classes": [
         "UnifiedWingSetup"
       ],
       "public_functions": [
         "build_unified_envelope_wing",
-        "solve_multi_zone_overset_bl",
-        "run_highlift_2d_overset_opt",
         "run_fr_highlift_optimization"
       ],
       "imports_internal": [
         "fsae_aero.geometry",
-        "fsae_aero.geometry.hex_bl_gen",
         "fsae_aero.geometry.ingest",
-        "fsae_aero.geometry.sdf_field",
         "fsae_aero.optim",
-        "fsae_aero.overset",
-        "fsae_aero.physics",
-        "fsae_aero.physics.ibm_ac_solver",
-        "fsae_aero.physics.kernels",
-        "fsae_aero.workflows.fastback",
-        "fsae_aero.workflows.optimization"
+        "fsae_aero.workflows.fastback"
       ],
       "imported_by": [],
       "related_tests": [
-        "tests/test_highlift_overset_camber.py",
-        "tests/test_turbulence_suite.py"
+        "tests/test_highlift_overset_camber.py"
       ]
     },
     {
       "id": "fsae_aero.workflows.hybrid_solver",
       "path": "src/fsae_aero/workflows/hybrid_solver.py",
       "layer": "L5_workflows",
-      "lines": 386,
-      "docstring": "Hybrid Cut-Cell / Force-Source WM-IBM / Strand Hex-BL Overset workflows.",
+      "lines": 213,
+      "docstring": "High-order FR h/p-AMR and Nodal Overset FR aerodynamic workflows.",
       "classes": [],
       "public_functions": [
-        "run_hybrid_cfd",
-        "run_overset_rigid_sweep"
+        "run_hybrid_cfd"
       ],
       "imports_internal": [
-        "fsae_aero.geometry",
-        "fsae_aero.geometry.cutcell_builder",
-        "fsae_aero.geometry.hex_bl_gen",
         "fsae_aero.geometry.ingest",
         "fsae_aero.geometry.sdf_field",
-        "fsae_aero.overset",
         "fsae_aero.overset.fr_overset",
-        "fsae_aero.physics",
-        "fsae_aero.physics.cutcell_ac_solver",
-        "fsae_aero.physics.ibm_ac_solver",
-        "fsae_aero.physics.kernels"
+        "fsae_aero.physics"
       ],
       "imported_by": [
         "fsae_aero.cli",
@@ -3665,19 +2971,16 @@
       ],
       "related_tests": [
         "tests/test_fr_phase_f4.py",
-        "tests/test_hybrid_e2e.py"
+        "tests/test_highlift_overset_camber.py"
       ]
     },
     {
       "id": "fsae_aero.workflows.optimization",
       "path": "src/fsae_aero/workflows/optimization.py",
       "layer": "L5_workflows",
-      "lines": 424,
+      "lines": 329,
       "docstring": "Small steady wing design problems for the Gate 3 regression.",
-      "classes": [
-        "DesignWing",
-        "SectionWing"
-      ],
+      "classes": [],
       "public_functions": [
         "section",
         "dirty_wing",
@@ -3688,34 +2991,28 @@
       ],
       "imports_internal": [
         "fsae_aero.geometry",
-        "fsae_aero.geometry.cutcell_builder",
         "fsae_aero.geometry.ingest",
         "fsae_aero.optim",
         "fsae_aero.physics.coupled_fsi",
-        "fsae_aero.physics.cutcell_ac_solver",
-        "fsae_aero.physics.steady_ac",
         "fsae_aero.workflows.fastback",
         "fsae_aero.workflows.report"
       ],
       "imported_by": [
         "fsae_aero.cli",
-        "fsae_aero.workflows.highlift_wing_opt",
         "fsae_aero.workflows.pipeline",
         "fsae_aero.workflows.showcase",
         "fsae_aero.workflows.tolerance"
       ],
       "related_tests": [
         "tests/test_gate3_fsi_adjoint_opt.py",
-        "tests/test_hybrid_e2e.py",
-        "tests/test_tolerance_sensitivity.py",
-        "tests/test_turbulence_suite.py"
+        "tests/test_tolerance_sensitivity.py"
       ]
     },
     {
       "id": "fsae_aero.workflows.pipeline",
       "path": "src/fsae_aero/workflows/pipeline.py",
       "layer": "L5_workflows",
-      "lines": 1670,
+      "lines": 1503,
       "docstring": "7-stage aerostructural engineering pipeline with downstream dirty tracking.",
       "classes": [
         "StageState",
@@ -3726,16 +3023,12 @@
         "fsae_aero.budget",
         "fsae_aero.compat",
         "fsae_aero.geometry",
-        "fsae_aero.geometry.cutcell_builder",
-        "fsae_aero.geometry.hex_bl_gen",
         "fsae_aero.geometry.ingest",
         "fsae_aero.geometry.sdf_field",
         "fsae_aero.optim.sobolev_smoother",
         "fsae_aero.physics",
-        "fsae_aero.physics.cutcell_ac_solver",
-        "fsae_aero.physics.ibm_ac_solver",
+        "fsae_aero.physics.hp_ac_fr_solver",
         "fsae_aero.physics.porous_cooling",
-        "fsae_aero.physics.turbulence",
         "fsae_aero.post",
         "fsae_aero.post.delta_report",
         "fsae_aero.post.wake_drag",
@@ -3758,7 +3051,6 @@
         "tests/test_catpart_e2e.py",
         "tests/test_cli_gui_r1_r4_parity.py",
         "tests/test_fr_phase_f4.py",
-        "tests/test_hybrid_e2e.py",
         "tests/test_pipeline_gui_showcase.py"
       ]
     },
@@ -3878,7 +3170,7 @@
       "id": "fsae_aero.workflows.wing",
       "path": "src/fsae_aero/workflows/wing.py",
       "layer": "L5_workflows",
-      "lines": 82,
+      "lines": 104,
       "docstring": "Evaluate embedded-wing cases and export the last solved operating point.",
       "classes": [],
       "public_functions": [
@@ -3984,7 +3276,7 @@
   "oversized_files": [
     {
       "path": "src/fsae_aero/physics/hp_ac_fr_solver.py",
-      "lines": 2288
+      "lines": 2531
     },
     {
       "path": "src/fsae_aero/gui/static/app.js",
@@ -3992,15 +3284,11 @@
     },
     {
       "path": "src/fsae_aero/workflows/pipeline.py",
-      "lines": 1670
-    },
-    {
-      "path": "src/fsae_aero/parallel/distributed_solver.py",
-      "lines": 1106
+      "lines": 1503
     },
     {
       "path": "src/fsae_aero/cli.py",
-      "lines": 978
+      "lines": 977
     },
     {
       "path": "src/fsae_aero/geometry/hex_bl_gen.py",
@@ -4009,14 +3297,6 @@
     {
       "path": "src/fsae_aero/gui/tk_app.py",
       "lines": 939
-    },
-    {
-      "path": "src/fsae_aero/overset/coupled_solver.py",
-      "lines": 890
-    },
-    {
-      "path": "src/fsae_aero/optim/fsi_adjoint.py",
-      "lines": 867
     },
     {
       "path": "src/fsae_aero/gui/static/style.css",
@@ -4031,24 +3311,13 @@
       "lines": 752
     },
     {
-      "path": "src/fsae_aero/colab/verify.py",
-      "lines": 662
-    },
-    {
       "path": "src/fsae_aero/gui/qt_app/gl_viewport.py",
       "lines": 647
-    },
-    {
-      "path": "src/fsae_aero/physics/cutcell_ac_solver.py",
-      "lines": 639
     }
   ],
   "tests": [
-    "tests/test_3d_mstrand_overset.py",
-    "tests/test_amr_hp_cutcell.py",
     "tests/test_audit_hardening.py",
     "tests/test_blind_scheduler.py",
-    "tests/test_cad_component_adjoint.py",
     "tests/test_camber_thickness_cst.py",
     "tests/test_catpart_e2e.py",
     "tests/test_cli_gui_r1_r4_parity.py",
@@ -4060,7 +3329,6 @@
     "tests/test_fr_phase_f4.py",
     "tests/test_fsae_front_wing_geometry.py",
     "tests/test_gate0_foundation.py",
-    "tests/test_gate1_cutcell_srd.py",
     "tests/test_gate2_fsi_aeromap.py",
     "tests/test_gate2_fsi_units.py",
     "tests/test_gate3_fsi_adjoint_opt.py",
@@ -4068,14 +3336,9 @@
     "tests/test_hex_bl_strand.py",
     "tests/test_highlift_overset_camber.py",
     "tests/test_hp_ac_fr_solver.py",
-    "tests/test_hybrid_e2e.py",
-    "tests/test_ibm_wm_adjoint.py",
     "tests/test_mpi_m1_partition_comm.py",
-    "tests/test_mpi_m2_distributed_solver.py",
     "tests/test_mpi_m3_distributed_overset.py",
-    "tests/test_mpi_m4_krylov_adjoint.py",
     "tests/test_mpi_m5_pvtu_cli.py",
-    "tests/test_multilevel_cutcell_amr.py",
     "tests/test_overset_core.py",
     "tests/test_pipeline_gui_showcase.py",
     "tests/test_postprocessing_suite.py",
@@ -4088,9 +3351,7 @@
     "tests/test_r4_coastdown_energy_lts.py",
     "tests/test_repo_dag_and_security.py",
     "tests/test_repo_hygiene_2a.py",
-    "tests/test_tble_wall_model.py",
     "tests/test_tolerance_sensitivity.py",
-    "tests/test_turbulence_suite.py",
     "tests/test_windows_compat.py",
     "tests/test_windows_packaging.py"
   ],

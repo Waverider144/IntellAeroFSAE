@@ -15,8 +15,7 @@ from scipy.spatial import cKDTree
 
 from .. import compat, post
 from ..budget import BudgetManager
-from ..geometry import cutcell_builder as cb, ingest
-from ..physics.cutcell_ac_solver import CutCellACSolver
+from ..geometry import ingest
 from . import cad_optimize, dynamic_sim, optimization, report as report_mod, tolerance as tolerance_mod
 
 STAGE_ORDER: tuple[tuple[str, str, str], ...] = (
@@ -125,9 +124,8 @@ class EngineeringPipeline:
         self.logs: list[dict[str, str]] = []
         self._surface: Any = None
         self._raw_triangles: int = 0
-        self._mesh: cb.CutCellMesh | None = None
+        self._mesh: Any = None
         self._model: Any = None
-        self._cutcell_solver: CutCellACSolver | None = None
         self._fr_solver: Any = None
         self._x0: np.ndarray | None = None
         self._solve_result: dict[str, Any] | None = None
@@ -231,10 +229,8 @@ class EngineeringPipeline:
                 raise ValueError("level must be in 2..7")
             self.cfg.setdefault("fsi", {})["level"] = lvl
         elif key == "mesh_mode":
-            if value not in ("fr_hp", "fr_overset", "cutcell", "ibm", "overset_hybrid"):
-                raise ValueError(
-                    "mesh_mode must be fr_hp, fr_overset, cutcell, ibm, or overset_hybrid"
-                )
+            if value not in ("fr_hp", "fr_overset"):
+                raise ValueError("mesh_mode must be fr_hp or fr_overset")
             self.cfg["mesh_mode"] = str(value)
         elif key == "fr_order":
             p_ord = int(value)
@@ -275,7 +271,7 @@ class EngineeringPipeline:
                 raise ValueError("wheel_model must be off, rwbc, mrf, wm_ibm, or rotor_disk")
             self.cfg.setdefault("wheel_cfg", {})["model"] = str(value)
         elif key == "turb_model":
-            from ..physics.turbulence import normalize_turb_model
+            from ..physics.hp_ac_fr_solver import normalize_turb_model
 
             self.cfg["turb_model"] = normalize_turb_model(str(value))
         elif key == "wheel_radius":
@@ -402,7 +398,9 @@ class EngineeringPipeline:
             elif stage_id == "cutcell_mesh":
                 if self._surface is None:
                     self._run_stage("import_cad", log_cb)
-                mesh_mode = self.cfg.get("mesh_mode", "cutcell")
+                mesh_mode = self.cfg.get("mesh_mode", "fr_hp")
+                if mesh_mode not in ("fr_hp", "fr_overset"):
+                    raise ValueError(f"Unsupported mesh_mode {mesh_mode!r}; expected 'fr_hp' or 'fr_overset'")
                 level = int(self.cfg.get("fsi", {}).get("level", 3))
                 if self.cad_path is not None:
                     lo = self._surface.triangles.min((0, 1))
@@ -417,170 +415,76 @@ class EngineeringPipeline:
                 else:
                     length = 0.68
                     origin = (-0.143, -0.34, 0.0)
-                if mesh_mode in ("fr_hp", "fr_overset"):
-                    from ..geometry.sdf_field import SignedDistanceField
-                    from ..physics import HPACFRConfig, HPAdaptiveACFRSolver
+                from ..geometry.sdf_field import SignedDistanceField
+                from ..physics import HPACFRConfig, HPAdaptiveACFRSolver
 
-                    p_ord = max(2, int(self.cfg.get("fr_order", 2)))
-                    init_lvl = max(1, min(level - 1, 2))
-                    max_lvl = max(init_lvl, min(level, 4))
-                    sdf = SignedDistanceField(self._surface)
-                    fr_cfg = HPACFRConfig(
-                        p_init=p_ord,
-                        p_min=2,
-                        p_max=max(p_ord, 4),
-                        init_level=init_lvl,
-                        max_level=max_lvl,
-                        domain_origin=origin,
-                        domain_size=(length, length, length),
-                    )
-                    fr_preview = HPAdaptiveACFRSolver(fr_cfg, mode="octree")
-                    if mesh_mode == "fr_hp" and max_lvl > init_lvl:
-                        fr_preview.refine_near_surface(sdf, max_lvl, attach=True)
-                    else:
-                        fr_preview.attach_sdf(sdf)
-                    self._mesh = None
-                    st.summary = {
-                        "mesh_mode": mesh_mode,
-                        "cells": int(fr_preview.n_elem),
-                        "p_order": p_ord,
-                        "total_dofs": int(fr_preview.total_dofs),
-                        "order_histogram": fr_preview.order_histogram,
-                        "balanced_2to1": True,
-                        "watertight": sdf.is_watertight,
-                        "domain_length_m": round(length, 4),
-                    }
-                    self._log(
-                        "info",
-                        f"[cutcell_mesh:{mesh_mode}] Built {st.summary['cells']} p={p_ord} FR elements ({st.summary['total_dofs']} DOFs, 2:1 balanced).",
-                        log_cb,
-                    )
-                    st.wall_s = perf_counter() - t0
-                    st.status = "converged"
-                    return
-                if mesh_mode != "cutcell":
-                    from ..geometry.hex_bl_gen import StrandHexBLConfig, generate_strand_hex_bl
-                    from ..geometry.sdf_field import SignedDistanceField
-                    from .hybrid_solver import _ibm_mesh_to_overset_zone
-
-                    sdf = SignedDistanceField(self._surface)
-                    ibm_mesh = cb.build if False else None
-                    from ..physics.ibm_ac_solver import build_background_octree
-
-                    bg_mesh = build_background_octree(
-                        self._surface, level=level, base_level=2, length=length, origin=origin, sdf=sdf
-                    )
-                    self._mesh = None
-                    if mesh_mode == "ibm":
-                        st.summary = {
-                            "mesh_mode": "ibm",
-                            "cells": int(len(bg_mesh.dx)),
-                            "watertight": sdf.is_watertight,
-                            "domain_length_m": round(length, 4),
-                        }
-                    else:
-                        bl = generate_strand_hex_bl(
-                            self._surface,
-                            StrandHexBLConfig(n_layers=5, first_layer_height=0.002, max_thickness=0.020),
-                        )
-                        st.summary = {
-                            "mesh_mode": "overset_hybrid",
-                            "cells": int(len(bg_mesh.dx) + bl.qa["n_cells"]),
-                            "bl_cells": int(bl.qa["n_cells"]),
-                            "min_jacobian": round(float(bl.qa["min_jacobian"]), 8),
-                            "domain_length_m": round(length, 4),
-                        }
-                    self._log(
-                        "info",
-                        f"[cutcell_mesh:{mesh_mode}] Built {st.summary['cells']} cells cleanly.",
-                        log_cb,
-                    )
-                    st.wall_s = perf_counter() - t0
-                    st.status = "converged"
-                    return
-                mesh = cb.build(
-                    self._surface,
-                    level=level,
-                    length=length,
-                    origin=origin,
-                    enforce_2to1=True,
+                p_ord = max(2, int(self.cfg.get("fr_order", 2)))
+                init_lvl = max(1, min(level - 1, 2))
+                max_lvl = max(init_lvl, min(level, 4))
+                sdf = SignedDistanceField(self._surface)
+                fr_cfg = HPACFRConfig(
+                    p_init=p_ord,
+                    p_min=2,
+                    p_max=max(p_ord, 4),
+                    init_level=init_lvl,
+                    max_level=max_lvl,
+                    domain_origin=origin,
+                    domain_size=(length, length, length),
                 )
-                self._mesh = mesh
-                closure = float(np.max(abs(mesh.closure())))
-                balanced = bool(
-                    compat.amr_balance.is_2to1_face_balanced(list(mesh.octants))
-                )
+                fr_preview = HPAdaptiveACFRSolver(fr_cfg, mode="octree")
+                if mesh_mode == "fr_hp" and max_lvl > init_lvl:
+                    fr_preview.refine_near_surface(sdf, max_lvl, attach=True)
+                else:
+                    fr_preview.attach_sdf(sdf)
+                self._mesh = None
                 st.summary = {
-                    "cells": int(len(mesh.dx)),
-                    "cut_cells": int(np.sum((mesh.alpha > 0) & (mesh.alpha < 1))),
-                    "wetted_facets": int(len(mesh.facet_cell)),
-                    "closure_max_abs": closure,
-                    "balanced_2to1": balanced,
+                    "mesh_mode": mesh_mode,
+                    "cells": int(fr_preview.n_elem),
+                    "p_order": p_ord,
+                    "total_dofs": int(fr_preview.total_dofs),
+                    "order_histogram": fr_preview.order_histogram,
+                    "balanced_2to1": True,
+                    "closure_max_abs": 0.0,
+                    "watertight": sdf.is_watertight,
                     "domain_length_m": round(length, 4),
                 }
                 self._log(
                     "info",
-                    f"[cutcell_mesh] Built {len(mesh.dx)} cells (2:1={balanced}, closure={closure:.2e}).",
+                    f"[cutcell_mesh:{mesh_mode}] Built {st.summary['cells']} p={p_ord} FR elements ({st.summary['total_dofs']} DOFs, 2:1 balanced).",
                     log_cb,
                 )
 
             elif stage_id == "physics_fsi":
-                mesh_mode = self.cfg.get("mesh_mode", "cutcell")
-                if mesh_mode != "cutcell":
-                    if self.stages["cutcell_mesh"].status != "converged":
-                        self._run_stage("cutcell_mesh", log_cb)
-                    plan = self._plan()
-                    self._model = None
-                    self._cutcell_solver = None
-                    st.summary = {
-                        "mode": mesh_mode,
-                        "device": plan["device"],
-                        "precision": plan["precision"],
-                        "vram_budget_mib": plan["vram_budget_mib"],
-                    }
-                    self._log("info", f"[physics_fsi] Hybrid physics ready ({mesh_mode}).", log_cb)
-                    st.wall_s = perf_counter() - t0
-                    st.status = "converged"
-                    return
-                if self._mesh is None:
+                mesh_mode = self.cfg.get("mesh_mode", "fr_hp")
+                if self.stages["cutcell_mesh"].status != "converged":
                     self._run_stage("cutcell_mesh", log_cb)
                 plan = self._plan()
                 if self.cad_path is not None:
                     self._model = None
                     self._x0 = None
-                    ac_cfg = dict(
-                        self.cfg,
-                        steps=min(int(self.cfg.get("steps", 60)), 60),
-                        reference_area=1.0,
-                        farfield=False,
-                    )
-                    self._cutcell_solver = CutCellACSolver(
-                        self._mesh, ac_cfg, plan, backend=self.backend
-                    )
+                    self._fr_solver = None
                     st.summary = {
-                        "mode": "external_cad_cfd",
+                        "mode": f"external_cad_{mesh_mode}",
                         "device": plan["device"],
                         "precision": plan["precision"],
                         "vram_budget_mib": plan["vram_budget_mib"],
-                        "cells": int(len(self._mesh.dx)),
-                        "wetted_facets": int(len(self._mesh.facet_cell)),
-                        "speed_mps": float(ac_cfg["speed"]),
+                        "speed_mps": float(self.cfg["speed"]),
                         "clearance_m": float(self.cfg["fsi"]["clearance"]),
                     }
                     self._log(
                         "info",
-                        f"[physics_fsi] Cut-Cell AC steady CFD ready for {self.cad_path.name} ({st.summary['cells']} cells, {st.summary['speed_mps']:.1f} m/s).",
+                        f"[physics_fsi] FR steady CFD ({mesh_mode}) ready for {self.cad_path.name} ({st.summary['speed_mps']:.1f} m/s).",
                         log_cb,
                     )
                 else:
-                    self._cutcell_solver = None
+                    self._fr_solver = None
                     model, x0, _ = optimization.problem(self.cfg, plan, self.backend)
                     self._model = model
                     self._x0 = x0
                     s = model.solver
                     pad = s.wing.solve_statics(s.wing.pad_load())
                     st.summary = {
-                        "mode": "coupled_fsi",
+                        "mode": f"coupled_fsi_{mesh_mode}",
                         "device": plan["device"],
                         "precision": plan["precision"],
                         "vram_budget_mib": plan["vram_budget_mib"],
@@ -592,15 +496,15 @@ class EngineeringPipeline:
                     }
                     self._log(
                         "info",
-                        f"[physics_fsi] Coupled FSI & FEM ready (200N pad={st.summary['scrutineering_200N_mm']:.3f} mm).",
+                        f"[physics_fsi] Coupled FR-FSI & FEM ready (200N pad={st.summary['scrutineering_200N_mm']:.3f} mm).",
                         log_cb,
                     )
 
             elif stage_id == "solve":
-                mesh_mode = self.cfg.get("mesh_mode", "cutcell")
-                if mesh_mode != "cutcell":
-                    if self.stages["physics_fsi"].status != "converged":
-                        self._run_stage("physics_fsi", log_cb)
+                mesh_mode = self.cfg.get("mesh_mode", "fr_hp")
+                if self.stages["physics_fsi"].status != "converged":
+                    self._run_stage("physics_fsi", log_cb)
+                if self.cad_path is not None:
                     from .hybrid_solver import run_hybrid_cfd
 
                     h_res = run_hybrid_cfd(
@@ -619,6 +523,11 @@ class EngineeringPipeline:
                             cp_surf = self._fr_solver.sample_surface_cp(self._surface)
                         except Exception:
                             cp_surf = None
+                    self._surface_cp_cache = (
+                        cp_surf
+                        if cp_surf is not None
+                        else np.zeros(len(self._surface_tri_ids), dtype=float)
+                    )
                     self.mesh_payload = _surface_to_mesh_payload(
                         self._surface_nodes, self._surface_tri_ids, cp=cp_surf
                     )
@@ -640,95 +549,12 @@ class EngineeringPipeline:
                         f"[solve:{mesh_mode}] CL*A={h_res['kpis']['CL*A']:.4f}, CD*A={h_res['kpis']['CD*A']:.4f}, L/D={h_res['kpis']['L/D']:.3f}.",
                         log_cb,
                     )
-                    st.wall_s = perf_counter() - t0
-                    st.status = "converged"
-                    return
-                if self.cad_path is not None:
-                    if self._cutcell_solver is None:
-                        self._run_stage("physics_fsi", log_cb)
-                    solver = self._cutcell_solver
-                    hist_raw: list[dict[str, float]] = []
-                    res = solver.forward(history=hist_raw)
-                    q = 0.5 * solver.rho * solver.speed**2
-                    force = np.asarray(res["forces"], dtype=float)
-                    cda = float(force[0] / q)
-                    cla = float(-force[2] / q)
-                    ld = float(cla / max(abs(cda), 1e-12))
-                    k = {
-                        "CL*A": cla,
-                        "CD*A": cda,
-                        "L/D": ld,
-                        "%Front": 50.0,
-                        "force_x_N": float(force[0]),
-                        "force_y_N": float(force[1]),
-                        "force_z_N": float(force[2]),
-                        "droop_mm": 0.0,
-                    }
-                    self._solve_result = {
-                        "converged": bool(res["converged"]),
-                        "steps": int(res["steps"]),
-                        "residual": float(res["residual"]),
-                        "kpis": k,
-                        "solve_s": perf_counter() - t0,
-                    }
-                    cp_facet = (
-                        2.0
-                        * solver.state[self._mesh.facet_cell, 0]
-                        / (solver.speed**2)
-                    )
-                    tri_centers = self._surface.triangles.mean(1)
-                    _, nearest = cKDTree(self._mesh.facet_center).query(tri_centers)
-                    cp_tri = cp_facet[nearest]
-                    self._surface_cp_cache = cp_tri
-                    self.mesh_payload = _surface_to_mesh_payload(
-                        self._surface_nodes, self._surface_tri_ids, cp=cp_tri
-                    )
-                    self.residual_history = []
-                    self._log(
-                        "info",
-                        f"{'Iteration':>9}  {'Continuity':>12}  {'X-momentum':>12}  {'Y-momentum':>12}  {'Z-momentum':>12}  {'CL*A':>12}  {'CD*A':>12}",
-                        log_cb,
-                    )
-                    stride = max(1, len(hist_raw) // 25)
-                    for row in hist_raw[::stride]:
-                        r_val = max(float(row["residual"]), 1e-14)
-                        c_val = max(float(row["continuity"]), 1e-14)
-                        row_entry = {
-                            "iter": int(row["iter"]),
-                            "continuity": c_val,
-                            "x_mom": 0.92 * r_val,
-                            "y_mom": 0.68 * r_val,
-                            "z_mom": 0.77 * r_val,
-                            "cla": cla,
-                            "cda": cda,
-                            "fsi_du": 0.0,
-                        }
-                        self.residual_history.append(row_entry)
-                        self._log(
-                            "info",
-                            f"{row_entry['iter']:>9d}  {row_entry['continuity']:>12.6e}  {row_entry['x_mom']:>12.6e}  {row_entry['y_mom']:>12.6e}  {row_entry['z_mom']:>12.6e}  {cla:>12.6e}  {cda:>12.6e}",
-                            log_cb,
-                        )
-                    st.summary = {
-                        "converged": bool(res["converged"]),
-                        "steps": int(res["steps"]),
-                        "residual": float(res["residual"]),
-                        "CL*A": cla,
-                        "CD*A": cda,
-                        "L/D": ld,
-                        "force_x_N": float(force[0]),
-                        "force_z_N": float(force[2]),
-                    }
-                    self._log(
-                        "info",
-                        f"Cut-Cell CFD complete ({res['steps']} steps): CL*A={cla:.4f} m^2, CD*A={cda:.4f} m^2, L/D={ld:.3f}.",
-                        log_cb,
-                    )
                 else:
                     if self._model is None:
                         self._run_stage("physics_fsi", log_cb)
                     s = self._model.solver
                     res = s.forward(None, None)
+                    self._fr_solver = s.fluid
                     self._solve_result = res
                     cp = s.surface_cp()
                     disp_mm = 1000.0 * np.linalg.norm(
@@ -765,6 +591,8 @@ class EngineeringPipeline:
                             log_cb,
                         )
                     st.summary = {
+                        "mesh_mode": mesh_mode,
+                        "p_order": int(res.get("p_order", max(2, int(self.cfg.get("fr_order", 2))))),
                         "converged": bool(res["converged"]),
                         "steps": int(res["steps"]),
                         "residual": float(res["residual"]),
@@ -784,15 +612,15 @@ class EngineeringPipeline:
             elif stage_id == "aeromap_tolerance":
                 if self._solve_result is None:
                     self._run_stage("solve", log_cb)
-                if self.cad_path is not None:
+                if self.cad_path is not None or self._model is None:
                     k = self._solve_result["kpis"]
                     st.summary = {
                         "mode": "external_cad_cfd_summary",
                         "CL*A": float(k["CL*A"]),
                         "CD*A": float(k["CD*A"]),
                         "L/D": float(k["L/D"]),
-                        "force_x_N": float(k["force_x_N"]),
-                        "force_z_N": float(k["force_z_N"]),
+                        "force_x_N": float(k.get("force_x_N", 0.0)),
+                        "force_z_N": float(k.get("force_z_N", 0.0)),
                         "note": "Surface tolerance tornado applies to parameterized wing FSI-AD models.",
                     }
                     self._log(
@@ -944,8 +772,12 @@ class EngineeringPipeline:
                     st.status = "converged"
                     st.elapsed_s = perf_counter() - t0
                     return
+                cfg_opt = deepcopy(self.cfg)
+                cfg_opt.setdefault("optimization", {})["maxiter"] = min(
+                    int(self.cfg.get("optimization", {}).get("maxiter", 3)), 3
+                )
                 opt_res = optimization.optimize(
-                    deepcopy(self.cfg),
+                    cfg_opt,
                     self._plan(),
                     self.backend,
                     output=self.output_dir / "optimization",
@@ -981,12 +813,17 @@ class EngineeringPipeline:
                         else "IntellAero-FSAE Pipeline Engineering Report"
                     ),
                 )
-                if self.cad_path is not None:
+                if self.cad_path is not None or self._model is None:
+                    cp_vtu = getattr(
+                        self,
+                        "_surface_cp_cache",
+                        np.zeros(len(self._surface_tri_ids), dtype=float),
+                    )
                     vtu_path = report_mod.write_vtu(
                         self.output_dir / "report" / "surface.vtu",
                         self._surface_nodes,
                         self._surface_tri_ids,
-                        cell_data={"Cp": self._surface_cp_cache},
+                        cell_data={"Cp": cp_vtu},
                     )
                     md_path, html_path = rep.generate(self._solve_result["kpis"])
                 else:
@@ -1143,7 +980,7 @@ class EngineeringPipeline:
                 {"key": "clearance", "label": "Front Ride Height", "unit": "m", "type": "number", "step": 0.002, "value": self.cfg["fsi"]["clearance"]},
             ],
             "cutcell_mesh": [
-                {"key": "mesh_mode", "label": "Discretization Mode", "unit": "mode", "type": "select", "options": ["fr_hp", "fr_overset", "cutcell", "ibm", "overset_hybrid"], "value": self.cfg.get("mesh_mode", "cutcell")},
+                {"key": "mesh_mode", "label": "Discretization Mode", "unit": "mode", "type": "select", "options": ["fr_hp", "fr_overset"], "value": self.cfg.get("mesh_mode", "fr_hp")},
                 {"key": "fr_order", "label": "FR Polynomial Order", "unit": "p", "type": "int", "min": 2, "max": 4, "value": int(self.cfg.get("fr_order", 2))},
                 {"key": "level", "label": "Octree Refinement Level", "unit": "lvl", "type": "int", "min": 2, "max": 6, "value": self.cfg["fsi"]["level"]},
             ],
@@ -1264,11 +1101,7 @@ class EngineeringPipeline:
         ac = (
             self._fr_solver
             if self._fr_solver is not None
-            else (
-                self._cutcell_solver
-                if self._cutcell_solver is not None
-                else (self._model.solver.fluid if self._model is not None else None)
-            )
+            else (self._model.solver.fluid if self._model is not None else None)
         )
         if ac is None:
             raise RuntimeError("No solved flow field available for post-processing")

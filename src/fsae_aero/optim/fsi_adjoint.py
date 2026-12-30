@@ -14,46 +14,11 @@ import numpy as np
 
 from .. import compat
 from ..budget import BudgetExceededError
-from ..geometry import cutcell_builder, ingest
 from ..geometry.ingest import Surface
 from ..geometry.sdf_field import SignedDistanceField
-from ..geometry.sensitivity import CutCellVJP
-from ..physics.coupled_fsi import CoupledFRFSISolver, _brinkman_nodal_load
-from ..physics.cutcell_ac_solver import CutCellACSolver
+from ..physics.coupled_fsi import CoupledFRFSISolver
 from ..physics.fr_adjoint import FRDiscreteAdjoint, FRLinearization, fr_steady_solve
 from ..physics.hp_ac_fr_solver import HPACFRConfig, HPAdaptiveACFRSolver
-from ..physics.steady_ac import Linearization, steady_solve
-
-
-class LoadTransfer:
-    """Transpose of linear triangle hats, including motion of their support."""
-
-    def __init__(self, solver):
-        m = solver.fluid.mesh
-        self.ids = solver.triangles[m.facet_source]
-        a, b, c = solver.vertices[self.ids].transpose(1, 0, 2)
-        normal = np.cross(b - a, c - a)
-        normal /= (normal * normal).sum(1)[:, None]
-        db = np.cross(c - a, normal)
-        dc = np.cross(normal, b - a)
-        self.derivative = np.stack((-db - dc, db, dc), axis=1)
-        self.weights = np.einsum("ijk,ik->ij", self.derivative, m.facet_center - a) + [
-            1,
-            0,
-            0,
-        ]
-        self.force = solver.fluid.forces(solver.fluid.state) * getattr(
-            solver, "span_scale", 1.0
-        )
-
-    def reverse(self, v):
-        seed = v[self.ids]
-        force = np.einsum("ij,ijk->ik", self.weights, seed)
-        bw = np.einsum("ijk,ik->ij", seed, self.force)
-        center = np.einsum("ij,ijk->ik", bw, self.derivative)
-        # Differentiate sum w_i X_i = centroid in the tangent plane.
-        corners = -self.weights[:, :, None] * center[:, None, :]
-        return force, center, corners
 
 
 def stress_partials(wing, u, stiffness):
@@ -76,344 +41,84 @@ def stress_partials(wing, u, stiffness):
     return b, vm[k] / stiffness
 
 
-class CoupledFSIAdjoint:
-    """Callable optimizer model for a CoupledFSISolver and composite map."""
-
-    def __init__(
-        self,
-        solver: Any,
-        param: Any,
-        *,
-        rear_area: float = 0.0,
-        max_wall_sec: float | None = None,
-    ) -> None:
-        self.solver, self.param = solver, param
-        self.density = solver.wing.rho_elem.copy()
-        self.rear_area = rear_area
-        self.deadline = None if max_wall_sec is None else perf_counter() + max_wall_sec
-        ad = solver.cfg.get("differentiation", {})
-        self.enabled = ad.get("enabled", False) and ad.get("mode") == "adjoint"
-        self.iterations = 0
-        self.residuals = {}
-        self.evaluations = 0
-        self.last_surface_gradients: dict[str, np.ndarray] = {}
-        self.last_stiffness_gradients: dict[str, float] = {}
-
-    def remaining(self) -> float | None:
-        if self.deadline is not None:
-            t = self.deadline - perf_counter()
-            if t <= 0:
-                raise BudgetExceededError("optimization exceeded --max-wall-sec")
-            return t
-
-    def forward(self, x: np.ndarray) -> dict[str, float]:
-        self.remaining()
-        s = self.solver
-        s.reference = self.param.eval_surface(x)
-        (stiff,) = self.param.eval_structure(x)
-        s.wing.rho_elem[:] = self.density * stiff ** (1 / s.wing.solid.penal)
-        s.rebuild(
-            s.reference + s.mapper.map_displacement(s.u_s),
-            s.fluid if self.evaluations else None,
+def _brinkman_scatter_vjp(
+    fluid: HPAdaptiveACFRSolver,
+    vertices: np.ndarray,
+    triangles: np.ndarray,
+    v_surf: np.ndarray,
+) -> np.ndarray:
+    """Analytical VJP of closest-point barycentric scatter in ``_brinkman_nodal_load``."""
+    grad_v = np.zeros_like(vertices, dtype=np.float64)
+    rho = float(fluid.cfg.rho)
+    for e, o in enumerate(fluid.octants):
+        sig = fluid._elem_sigma[e]
+        q_e = fluid._elem_sdf_query[e]
+        if sig is None or q_e is None:
+            continue
+        lo, hi = o.bounds(origin=fluid.cfg.domain_origin, size=fluid.cfg.domain_size)
+        J_e = ((hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2])) / 8.0
+        line, _, _, _ = fluid._ops(int(fluid.orders[e]))
+        w3 = (
+            line.weights[:, None, None]
+            * line.weights[None, :, None]
+            * line.weights[None, None, :]
         )
-        self.result = r = s.forward(None, self.remaining())
-        self.evaluations += 1
-        if not r["converged"]:
-            raise RuntimeError(f"FSI failed to converge: {r['fsi']['history'][-1]}")
-        k = r["kpis"]
-        lift = k["CL*A"]
-        pad = s.wing.solve_statics(s.wing.pad_load())
-        # Rear load acts at the rear axle, so its moment about that axle is zero.
-        front = k["%Front"] * lift / (lift - self.rear_area)
-        return {
-            "objective": lift,
-            "CL*A": lift,
-            "CD*A": k["CD*A"],
-            "%Front": front,
-            "deflection_200N_mm": float(1000 * abs(pad["u_s"][:, 2]).max()),
-            "droop_30mps_mm": 1000 * r["fsi"]["droop"],
-            "h_front_mm": float(1000 * s.reference[:, 2].min()),
-            "stress": r["fsi"]["sigma_max"],
-        }
+        sv = fluid._elem_solid_vel[e]
+        df = (rho * J_e) * (w3 * sig)[None, ...] * (fluid.states[e][1:4] - sv)
+        df_flat = np.moveaxis(df, 0, -1).reshape(-1, 3)
+        xyz = fluid.elem_xyz(e).reshape(-1, 3)
+        tids = q_e["tri_ids"]
+        bary = q_e["bary"]
+        tri_verts = triangles[tids]
+        tv = vertices[tri_verts]  # (N, 3, 3)
+        tu = v_surf[tri_verts]  # (N, 3, 3)
+        sc = np.einsum("qi,qki->qk", df_flat, tu)  # (N, 3)
 
-    def grad_enabled(self) -> bool:
-        torch = sys.modules.get("torch")
-        return self.enabled and (torch is None or torch.is_grad_enabled())
+        n_active = np.sum(bary > 1e-12, axis=1)
+        m3 = n_active == 3
+        if np.any(m3):
+            b3 = bary[m3]
+            t3 = tri_verts[m3]
+            w3q = sc[m3]
+            v0, v1, v2 = tv[m3, 0], tv[m3, 1], tv[m3, 2]
+            e1, e2 = v1 - v0, v2 - v0
+            g00 = np.einsum("qi,qi->q", e1, e1)
+            g01 = np.einsum("qi,qi->q", e1, e2)
+            g11 = np.einsum("qi,qi->q", e2, e2)
+            det = g00 * g11 - g01 * g01
+            valid = np.abs(det) > 1e-24
+            if np.any(valid):
+                inv_det = np.where(valid, 1.0 / np.where(valid, det, 1.0), 0.0)
+                r1 = w3q[:, 1] - w3q[:, 0]
+                r2 = w3q[:, 2] - w3q[:, 0]
+                m1 = (g11 * r1 - g01 * r2) * inv_det
+                m2 = (-g01 * r1 + g00 * r2) * inv_det
+                p_proj = (
+                    b3[:, 0:1] * v0 + b3[:, 1:2] * v1 + b3[:, 2:3] * v2
+                )
+                res = xyz[m3] - p_proj
+                mv = m1[:, None] * e1 + m2[:, None] * e2
+                g1 = m1[:, None] * res - b3[:, 1:2] * mv
+                g2 = m2[:, None] * res - b3[:, 2:3] * mv
+                g0 = -(m1 + m2)[:, None] * res - b3[:, 0:1] * mv
+                np.add.at(grad_v, t3[:, 0], g0)
+                np.add.at(grad_v, t3[:, 1], g1)
+                np.add.at(grad_v, t3[:, 2], g2)
 
-    def __call__(
-        self, x: np.ndarray, *, compute_grad: bool = True
-    ) -> dict[str, Any] | tuple[dict[str, float], dict[str, np.ndarray]]:
-        if not compute_grad or not self.grad_enabled():
-            return self.forward(x)
-        return self._differentiate(x)
-
-    def as_torch_module(self) -> Any:
-        # The upstream autograd.Function runs forward inside no_grad, after
-        # checking requires_grad and the caller's grad mode. Its CUDA backward
-        # seed is transferred through DeviceTensorView (kDLCUDA).
-        def objective(x):
-            values, grad = self._differentiate(x)
-            return values["objective"], grad["objective"]
-
-        module = compat.AdjointObjectiveModule(
-            objective, forward_only_fn=lambda x: self.forward(x)["objective"]
-        )
-        return module if self.enabled else lambda x: module(x.detach())
-
-    def _differentiate(self, x):
-        values = self.forward(x)
-        s = self.solver
-        ac = s.fluid
-        m = ac.mesh
-        (stiff,) = self.param.eval_structure(x)
-        lin = Linearization(ac)
-        load = LoadTransfer(s)
-        geom = CutCellVJP(
-            Surface(s.vertices[s.triangles], s.tags),
-            getattr(s, "full_mesh", m),
-            **ac.opts,
-        )
-        q = 0.5 * ac.rho * ac.speed**2
-        span = getattr(s, "span_scale", 1.0)
-        grad = {}
-        surface_grads: dict[str, np.ndarray] = {}
-        stiff_grads: dict[str, float] = {}
-        zero = np.zeros_like(s.vertices)
-        height = zero.copy()
-        height[s.reference[:, 2].argmin(), 2] = 1000
-        grad["h_front_mm"] = self.param.vjp(x, height)
-        surface_grads["h_front_mm"] = height
-        stiff_grads["h_front_mm"] = 0.0
-        grad["deflection_200N_mm"] = self.param.vjp(
-            x, zero, [-values["deflection_200N_mm"] / stiff]
-        )
-        surface_grads["deflection_200N_mm"] = zero
-        stiff_grads["deflection_200N_mm"] = -values["deflection_200N_mm"] / stiff
-        for name in ("CL*A", "CD*A", "%Front", "droop_30mps_mm", "stress"):
-            direct = np.zeros_like(load.force)
-            centroid = np.zeros_like(direct)
-            bu = np.zeros_like(s.u_s)
-            bs = 0.0
-            if name in ("CL*A", "CD*A"):
-                direct[:, 2 if name == "CL*A" else 0] = 1 / q
-            elif name == "%Front":
-                L = s.cfg["wheelbase"]
-                denom = q * (values["CL*A"] - self.rear_area)
-                direct[:, 2] = (
-                    100 * (1 - m.facet_center[:, 0] / L) - values[name]
-                ) / denom
-                centroid[:, 0] = -100 * load.force[:, 2] / (L * denom)
-            elif name == "stress":
-                bu, bs = stress_partials(s.wing, s.u_s @ s.rotation.T, stiff)
-                bu = bu @ s.rotation
-            else:
-                b = zero.copy()
-                b[(s.reference - s.vertices)[:, 2].argmax(), 2] = -1000
-                bu = s.mapper.map_force(b)
-            # lam = -psi_s. Include the explicit geometry dependence of
-            # applied loads in both the structural RHS and the total derivative.
-            lam = np.zeros_like(bu)
-            for step in range(30):
-                self.remaining()
-                force, center, corners = load.reverse(s.mapper.map_displacement(lam))
-                bf = span * (force + direct)
-                psi = lin.transpose(-lin.load_state(bf))
-                seeds = lin.geometry(psi, bf, center + centroid)
-                if hasattr(s, "full_mesh"):
-                    seeds = s.expand_seeds(seeds)
-                gx = geom(**seeds)
-                bx = zero.copy()
-                np.add.at(bx, s.triangles, gx)
-                np.add.at(bx, load.ids, corners)
-                rhs = bu + s.mapper.map_force(bx)
-                rhs = rhs @ s.rotation.T
-                rhs.ravel()[s.wing.mask] = 0
-                trial = s.wing.solve_adjoint(rhs) @ s.rotation
-                self.iterations += 1
-                if step == 0:
-                    scale = max(np.linalg.norm(rhs), 1e-30)
-                else:
-                    # K lam is exactly the previous block RHS.
-                    drop = np.linalg.norm(rhs - previous) / scale
-                    if drop <= 1e-9:
-                        self.residuals[name] = float(drop)
-                        break
-                previous = rhs
-                lam = trial
-            else:
-                raise RuntimeError(f"adjoint did not converge for {name}")
-            ds = float(bs - np.vdot(lam, s.f_s) / stiff)
-            surface_grads[name] = bx.copy()
-            stiff_grads[name] = ds
-            grad[name] = self.param.vjp(x, bx, [ds])
-        grad["objective"] = grad["CL*A"]
-        surface_grads["objective"] = surface_grads["CL*A"]
-        stiff_grads["objective"] = stiff_grads["CL*A"]
-        self.last_surface_gradients = surface_grads
-        self.last_stiffness_gradients = stiff_grads
-        return values, grad
-
-
-class RigidAeroAdjoint:
-    """Pure-fluid discrete adjoint optimizer model for external 3D CAD surfaces."""
-
-    def __init__(
-        self,
-        vertices: np.ndarray,
-        triangles: np.ndarray,
-        tags: np.ndarray,
-        param: Any,
-        cfg: dict[str, Any],
-        plan: dict[str, Any],
-        backend: str = "native_cpu",
-        *,
-        domain: dict[str, Any],
-        linear_solver: str = "auto",
-        max_wall_sec: float | None = None,
-    ) -> None:
-        self.reference = np.asarray(vertices, dtype=float).copy()
-        self.triangles = np.asarray(triangles, dtype=int).copy()
-        self.tags = np.asarray(tags)
-        self.param = param
-        self.cfg = cfg
-        self.plan = plan
-        self.backend = backend
-        self.domain = dict(domain)
-        self.linear_solver = linear_solver
-        self.deadline = None if max_wall_sec is None else perf_counter() + max_wall_sec
-        ad = cfg.get("differentiation", {})
-        self.enabled = ad.get("enabled", True) and ad.get("mode", "adjoint") == "adjoint"
-        self.flow_cfg = dict(
-            cfg,
-            steps=max(25, int(cfg.get("steps", 25))),
-            farfield=True,
-            cfl=0.8,
-            tolerance=max(float(cfg.get("fsi", {}).get("fluid_tol", 1e-6)), 1e-7),
-            linear_solver=linear_solver,
-        )
-        self.evaluations = 0
-        self.iterations = 0
-        self.fluid: CutCellACSolver | None = None
-        self.vertices = self.reference.copy()
-        self.last_surface_gradients: dict[str, np.ndarray] = {}
-        self.last_metrics: dict[str, float] | None = None
-
-    def remaining(self) -> float | None:
-        if self.deadline is not None:
-            t = self.deadline - perf_counter()
-            if t <= 0:
-                raise BudgetExceededError("CAD adjoint optimization exceeded --max-wall-sec")
-            return t
-        return None
-
-    def grad_enabled(self) -> bool:
-        torch = sys.modules.get("torch")
-        return self.enabled and (torch is None or torch.is_grad_enabled())
-
-    def forward(self, x: np.ndarray) -> dict[str, float]:
-        self.remaining()
-        verts = self.param.eval_surface(x)
-        if not np.isfinite(verts).all() or verts[:, 2].min() <= 0:
-            raise ValueError("Deformed CAD geometry intersects ground or is non-finite")
-        self.vertices = verts
-        surface = Surface(verts[self.triangles], self.tags)
-        mesh = cutcell_builder.build(surface, enforce_2to1=True, **self.domain)
-        if float(np.max(abs(mesh.closure()))) > 1e-12:
-            raise ValueError("Invalid Cut-Cell closure during CAD optimization")
-        ac = CutCellACSolver(mesh, self.flow_cfg, self.plan, self.backend)
-        if self.fluid is not None:
-            from ..physics.coupled_fsi import _warm_start
-
-            _warm_start(ac, self.fluid)
-        else:
-            warm_cfg = dict(self.flow_cfg, steps=min(20, int(self.flow_cfg.get("steps", 20))))
-            ac_warm = CutCellACSolver(mesh, warm_cfg, self.plan, self.backend)
-            ac_warm.state = ac.state
-            ac_warm.forward(self.remaining())
-        try:
-            res = steady_solve(ac, self.remaining(), linear_solver=self.linear_solver)
-        except RuntimeError:
-            warm_cfg = dict(self.flow_cfg, steps=35)
-            prev_cfg = ac.cfg
-            ac.cfg = warm_cfg
-            ac.forward(self.remaining())
-            ac.cfg = prev_cfg
-            res = steady_solve(ac, self.remaining(), linear_solver=self.linear_solver)
-
-        self.fluid = ac
-        self.evaluations += 1
-        force = ac.forces(ac.state)
-        q = 0.5 * ac.rho * ac.speed**2
-        total_f = force.sum(0)
-        lift = float(total_f[2] / q)
-        drag = float(total_f[0] / q)
-        wb = float(self.cfg.get("wheelbase", 1.55))
-        front_pct = (
-            float(100.0 * (force[:, 2] * (1.0 - mesh.facet_center[:, 0] / wb)).sum() / max(abs(total_f[2]), 1e-12))
-            if abs(total_f[2]) > 1e-12
-            else 50.0
-        )
-        metrics = {
-            "objective": lift,
-            "CL*A": lift,
-            "CD*A": drag,
-            "L/D": float(-lift / max(abs(drag), 1e-12)),
-            "%Front": front_pct,
-            "h_front_mm": float(1000.0 * verts[:, 2].min()),
-            "steps": int(res["steps"]),
-            "residual": float(res["residual"]),
-        }
-        self.last_metrics = metrics
-        return metrics
-
-    def __call__(
-        self, x: np.ndarray, *, compute_grad: bool = True
-    ) -> dict[str, float] | tuple[dict[str, float], dict[str, np.ndarray]]:
-        if not compute_grad or not self.grad_enabled():
-            return self.forward(x)
-        return self._differentiate(x)
-
-    def _differentiate(self, x: np.ndarray) -> tuple[dict[str, float], dict[str, np.ndarray]]:
-        values = self.forward(x)
-        assert self.fluid is not None
-        ac = self.fluid
-        m = ac.mesh
-        lin = Linearization(ac, linear_solver=self.linear_solver)
-        geom = CutCellVJP(Surface(self.vertices[self.triangles], self.tags), m, **ac.opts)
-        force = ac.forces(ac.state)
-        q = 0.5 * ac.rho * ac.speed**2
-        wb = float(self.cfg.get("wheelbase", 1.55))
-        grad: dict[str, np.ndarray] = {}
-        surface_grads: dict[str, np.ndarray] = {}
-        zero = np.zeros_like(self.vertices)
-        height = zero.copy()
-        height[self.vertices[:, 2].argmin(), 2] = 1000.0
-        grad["h_front_mm"] = self.param.vjp(x, height)
-        surface_grads["h_front_mm"] = height
-
-        for name in ("CL*A", "CD*A", "%Front"):
-            bf = np.zeros_like(force)
-            centroid = np.zeros_like(bf)
-            if name in ("CL*A", "CD*A"):
-                bf[:, 2 if name == "CL*A" else 0] = 1.0 / q
-            else:
-                denom = q * values["CL*A"]
-                if abs(denom) > 1e-12:
-                    bf[:, 2] = (100.0 * (1.0 - m.facet_center[:, 0] / wb) - values["%Front"]) / denom
-                    centroid[:, 0] = -100.0 * force[:, 2] / (wb * denom)
-            psi = lin.transpose(-lin.load_state(bf))
-            seeds = lin.geometry(psi, bf, centroid)
-            gx = geom(**seeds)
-            bx = zero.copy()
-            np.add.at(bx, self.triangles, gx)
-            self.iterations += 1
-            surface_grads[name] = bx
-            grad[name] = self.param.vjp(x, bx)
-
-        grad["objective"] = grad["CL*A"]
-        surface_grads["objective"] = surface_grads["CL*A"]
-        self.last_surface_gradients = surface_grads
-        return values, grad
+        for qi in np.flatnonzero(n_active == 2):
+            b = bary[qi]
+            ia, ib = np.flatnonzero(b > 1e-12)
+            va, vb = tv[qi, ia], tv[qi, ib]
+            eab = vb - va
+            eab2 = float(np.dot(eab, eab))
+            if eab2 <= 1e-24:
+                continue
+            ms = float(sc[qi, ib] - sc[qi, ia]) / eab2
+            res = xyz[qi] - (b[ia] * va + b[ib] * vb)
+            t_idx = tri_verts[qi]
+            grad_v[t_idx[ib]] += ms * res - b[ib] * ms * eab
+            grad_v[t_idx[ia]] += -ms * res - b[ia] * ms * eab
+    return grad_v
 
 
 class FRRigidAeroAdjoint:
@@ -835,7 +540,9 @@ class FRCoupledFSIAdjoint:
                     elem_weights=tot_w,
                     vertices=s.vertices,
                     triangles=s.triangles,
-                )["grad_vertices"]
+                )["grad_vertices"] + _brinkman_scatter_vjp(
+                    ac, s.vertices, s.triangles, v_surf
+                )
                 rhs = bu + s.mapper.map_force(bx)
                 rhs = rhs @ s.rotation.T
                 rhs.ravel()[s.wing.mask] = 0.0
@@ -865,3 +572,7 @@ class FRCoupledFSIAdjoint:
         self.last_surface_gradients = surface_grads
         self.last_stiffness_gradients = stiff_grads
         return values, grad
+
+
+RigidAeroAdjoint = FRRigidAeroAdjoint
+CoupledFSIAdjoint = FRCoupledFSIAdjoint

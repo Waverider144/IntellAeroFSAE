@@ -10,7 +10,7 @@ import yaml
 from fsae_aero import compat
 from fsae_aero.budget import BudgetExceededError, BudgetManager
 from fsae_aero.cli import main, case_config
-from fsae_aero.physics.cutcell_ac_solver import SectionSolver, ZeroOverheadADSwitch
+from fsae_aero.physics.hp_ac_fr_solver import SectionSolver, ZeroOverheadADSwitch
 from fsae_aero.physics.kernels import evaluate
 
 SCREEN = Path("presets/fsae_screen.yaml")

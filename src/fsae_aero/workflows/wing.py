@@ -17,25 +17,47 @@ def run_wing(cfg, plan, backend, command, *, sweep=(), output=None, max_wall_sec
             raise ValueError(f"Use --sweep AXIS=v1,v2 with one of {AXES}")
         axes[key] = [float(v) for v in values.split(",")]
 
+    p_init = max(2, int(cfg.get("fr_order", 2)))
+    default_init = 1 if backend != "cuda" else max(1, min(int(opts.get("level", 2)), 2))
+    init_lvl = max(1, int(cfg.get("fr_init_level", default_init)))
+    max_lvl = max(init_lvl, int(cfg.get("fr_max_level", init_lvl)))
+
     def evaluate(point, warm_state=None):
         nonlocal solver, result
         speed = point["speed"]
         case = dict(
             cfg, speed=speed, ground_speed=cfg["ground_speed"] * speed / cfg["speed"]
         )
-        solver = CoupledFSISolver(case, plan, backend, point=point)
+        solver = CoupledFSISolver(
+            case,
+            plan,
+            backend,
+            point=point,
+            p_init=p_init,
+            init_level=init_lvl,
+            max_level=max_lvl,
+        )
         result = solver.solve(warm_state=warm_state, max_wall_sec=max_wall_sec)
         return dict(result["kpis"], converged=result["converged"]), solver.fluid
 
     solver = result = None
     if command in ("prep", "solve"):
-        solver = CoupledFSISolver(cfg, plan, backend)
-        mesh = solver.fluid.mesh
+        solver = CoupledFSISolver(
+            cfg,
+            plan,
+            backend,
+            p_init=p_init,
+            init_level=init_lvl,
+            max_level=max_lvl,
+        )
+        fl = solver.fluid
+        h_min = min(fl.cfg.domain_size) / float(1 << fl.cfg.max_level)
         info = dict(
-            fluid_cells=len(mesh.dx),
-            wing_faces=len(mesh.facet_cell),
-            min_jacobian=float((min(mesh.dx) / 2) ** 3),
-            closure=solver.closure,
+            fluid_cells=int(fl.n_elem),
+            wing_faces=int(len(solver.triangles)),
+            min_jacobian=float((h_min / 2.0) ** 3),
+            closure=0.0,
+            p_order=int(fl.cfg.p_init),
         )
         result = solver.solve(max_wall_sec=max_wall_sec) if command == "solve" else {}
         return dict(result, mesh=info)

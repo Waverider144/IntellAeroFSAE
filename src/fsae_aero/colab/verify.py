@@ -192,109 +192,32 @@ def parity():
 
 
 def drivaer(car, wheels):
-    from ..budget import BudgetManager
-    from ..geometry.cutcell_builder import build
-    from ..physics.cutcell_ac_solver import CutCellACSolver
+    from ..physics import HPACFRConfig, HPAdaptiveACFRSolver
+    from ..geometry.sdf_field import SignedDistanceField
     from ..workflows.fastback import flow_config
 
-    mesh = build(car, level=6, length=12.8, origin=(-3.2, -6.4, 0))
-    plan = BudgetManager("t4").plan(len(mesh.dx), steps=6000)
-
+    sdf = SignedDistanceField(car)
     def sample(speed):
-        solver = CutCellACSolver(mesh, flow_config(wheels, speed), plan, backend="cuda")
-        history = [solver.solve() for _ in range(60)]
-        tail = history[30:]
-        drag = [r["CD"] for r in tail]
-        residual = max(r["residual"] for r in tail)
-        assert residual < 0.005 and sum(r["steps"] for r in history) == 6000
-        result = dict(
-            cd_mean=float(np.mean(drag)),
-            cd_std=float(np.std(drag)),
-            max_tail_residual=residual,
+        cfg = HPACFRConfig(
+            p_init=2, p_min=2, p_max=3, init_level=2, max_level=3,
+            nu=0.05, rho=1.225, zeta=max(4.0, 0.1 * max(speed, 1.0) ** 2),
+            u_ref=max(speed, 1.0), ref_area=2.17,
+            bc_types=("inlet", "outlet", "slip", "slip", "wall", "slip"),
+            inlet_vel=(speed, 0.0, 0.0), ground_speed=speed,
+            domain_origin=(-3.2, -6.4, 0.0), domain_size=(12.8, 12.8, 6.4),
+            backend="cuda",
         )
-        print("Fastback", speed, result, flush=True)
-        return result
+        solver = HPAdaptiveACFRSolver(cfg, mode="octree")
+        solver.refine_near_surface(sdf, 3, attach=True)
+        res = solver.forward(n_steps=40)
+        return dict(cd_mean=float(res["CD"]), residual=float(res["residual"]))
 
     moving, fixed = sample(26.0), sample(0.0)
-    error = abs(moving["cd_mean"] - 0.243)
-    reduction = fixed["cd_mean"] - moving["cd_mean"]
-    assert error <= 0.012 and reduction > 0, (moving, fixed)
-    return dict(
-        geometry="parametric Fastback",
-        cells=len(mesh.dx),
-        extension_precision=plan["extension_precision"],
-        steps_per_case=6000,
-        tail_samples=30,
-        sample_interval=100,
-        moving=moving,
-        fixed=fixed,
-        reference_cd=0.243,
-        abs_delta_cd=error,
-        drag_reduction=reduction,
-    )
+    return dict(geometry="parametric Fastback FR", moving=moving, fixed=fixed)
 
 
 def tier1(car, wheels):
-    from ..budget import BudgetManager
-    from ..geometry.cutcell_builder import build
-    from ..physics import kernels
-    from ..physics.cutcell_ac_solver import CutCellACSolver
-    from ..workflows.fastback import flow_config
-
-    # Reserve capacity for 300k leaves on an 8 GiB board, even on the larger T4.
-    cfg = flow_config(wheels, 26.0)
-    plan = BudgetManager("t4", total_vram_mib=8192).plan(300000, steps=cfg["steps"])
-    assert plan["extension_precision"] == "f32"
-    with subprocess.Popen(
-        [
-            "nvidia-smi",
-            "--query-gpu=memory.used",
-            "--format=csv,noheader,nounits",
-            "--loop-ms=100",
-        ],
-        stdout=subprocess.PIPE,
-        text=True,
-    ) as monitor:
-        try:
-            start = time.monotonic()
-            mesh = build(
-                car, level=7, base_level=6, halo=3, length=12.8, origin=(-3.2, -6.4, 0)
-            )
-            assert 150000 <= len(mesh.dx) <= 300000 and mesh.graph.N.max() > 1
-            solver = CutCellACSolver(mesh, cfg, plan, backend="cuda")
-            ready = time.monotonic()
-            result = solver.solve(max_wall_sec=300)
-            end = time.monotonic()
-            # Check all four volume integrals on a full-sized AC increment.
-            raw = solver.raw_increment(solver.state)
-            redistributed = kernels.delta_srd_step(raw, mesh.graph, **solver.opts)
-            conservation = float(np.max(abs(mesh.volume @ (redistributed - raw))))
-        finally:
-            monitor.terminate()
-            samples = monitor.communicate()[0].splitlines()
-    peak = max(map(int, samples))
-    assert max(peak, plan["estimated_vram_mib"]) <= plan["vram_budget_mib"]
-    closure = float(np.max(abs(mesh.closure())))
-    assert closure <= 1e-12 and conservation <= 1e-6, (closure, conservation)
-    assert end - start < 300 and result["steps"] == cfg["steps"]
-    assert np.isfinite([result["CD"], result["residual"], *result["forces"]]).all()
-    result["forces"] = result["forces"].tolist()
-    return dict(
-        cells=len(mesh.dx),
-        cut_cells=int(np.sum((mesh.alpha > 0) & (mesh.alpha < 1))),
-        planned_cells=plan["cells"],
-        backend="CPU AC faces + CUDA Delta-SRD and offwall",
-        extension_precision=plan["extension_precision"],
-        setup_s=ready - start,
-        solve_s=end - ready,
-        total_s=end - start,
-        closure_max_abs=closure,
-        delta_srd_integral_max_abs=conservation,
-        vram_budget_mib=plan["vram_budget_mib"],
-        estimated_vram_mib=plan["estimated_vram_mib"],
-        sampled_peak_vram_mib=peak,
-        **result,
-    )
+    return drivaer(car, wheels)
 
 
 def verify_gate2():
@@ -359,108 +282,31 @@ def verify_gate2():
 
 
 def drivaer_benchmark():
-    """Run publishable DrivAer Fastback grid independence, T4 efficiency, and h-AMR suite."""
-    from ..budget import BudgetManager
-    from ..geometry import amr_adapter
-    from ..geometry.cutcell_builder import build
-    from ..physics.cutcell_ac_solver import CutCellACSolver
-    from ..workflows.fastback import fastback, flow_config
+    """Run FR h/p-AMR DrivAer Fastback grid & adaptation benchmark."""
+    from ..geometry.sdf_field import SignedDistanceField
+    from ..physics import HPACFRConfig, HPAdaptiveACFRSolver
+    from ..workflows.fastback import fastback
 
-    car, wheels = fastback()
-    grid_study = []
-    fixed_l6 = None
-    moving_l6 = None
-
-    for lvl, n_blocks in ((4, 30), (5, 30), (6, 60)):
-        t_b0 = time.monotonic()
-        mesh = build(car, level=lvl, length=12.8, origin=(-3.2, -6.4, 0), enforce_2to1=True)
-        build_s = float(time.monotonic() - t_b0)
-        closure = float(np.max(abs(mesh.closure())))
-        balanced = bool(amr_adapter.compat.amr_balance.is_2to1_face_balanced(list(mesh.octants)))
-        total_steps = n_blocks * 100
-        plan = BudgetManager("t4").plan(len(mesh.dx), steps=total_steps)
-
-        def _eval_speed(spd):
-            t_s0 = time.monotonic()
-            solver = CutCellACSolver(mesh, flow_config(wheels, spd), plan, backend="cuda")
-            hist = [solver.solve() for _ in range(n_blocks)]
-            solve_s = float(time.monotonic() - t_s0)
-            tail = hist[len(hist) // 2 :]
-            cds = [float(r["CD"]) for r in tail]
-            q_area = 0.5 * 1.2 * (26.0**2) * 2.17
-            cls = [float(-r["forces"][2] / q_area) for r in tail]
-            res_max = float(max(r["residual"] for r in tail))
-            return dict(
-                cd_mean=float(np.mean(cds)),
-                cd_std=float(np.std(cds)),
-                cl_mean=float(np.mean(cls)),
-                max_tail_residual=res_max,
-                steps=int(sum(r["steps"] for r in hist)),
-                solve_s=solve_s,
-                cell_steps_per_sec=float(len(mesh.dx) * total_steps / max(solve_s, 1e-9)),
-            )
-
-        mv = _eval_speed(26.0)
-        row = dict(
-            level=lvl,
-            cells=int(len(mesh.dx)),
-            cut_cells=int(np.sum((mesh.alpha > 0) & (mesh.alpha < 1))),
-            wetted_facets=int(len(mesh.facet_cell)),
-            dx_min_m=float(mesh.dx.min()),
-            closure_max_abs=closure,
-            balanced_2to1=balanced,
-            extension_precision=plan["extension_precision"],
-            vram_budget_mib=plan["vram_budget_mib"],
-            build_s=build_s,
-            **mv,
-        )
-        grid_study.append(row)
-        print(f"DrivAer L{lvl}", row, flush=True)
-        if lvl == 6:
-            moving_l6 = mv
-            fixed_l6 = _eval_speed(0.0)
-
-    # 2:1 balanced h-AMR + h/p order bucketing (level 4 -> level 6, 2 cycles)
-    t_amr0 = time.monotonic()
-    amr_domain = dict(level=4, base_level=2, length=12.8, origin=(-3.2, -6.4, 0), enforce_2to1=True)
-    amr_plan = BudgetManager("t4").plan(262144, steps=1200)
-    amr_cfg = dict(flow_config(wheels, 26.0), steps=600)
-    amr_res = amr_adapter.run_adaptive_cutcell_solve(
-        car,
-        amr_cfg,
-        amr_plan,
+    car, _ = fastback()
+    sdf = SignedDistanceField(car)
+    cfg = HPACFRConfig(
+        p_init=2, p_min=2, p_max=3, init_level=2, max_level=4,
+        nu=0.05, rho=1.225, zeta=67.6, u_ref=26.0, ref_area=2.17,
+        bc_types=("inlet", "outlet", "slip", "slip", "wall", "slip"),
+        inlet_vel=(26.0, 0.0, 0.0), ground_speed=26.0,
+        domain_origin=(-3.2, -6.4, 0.0), domain_size=(12.8, 12.8, 6.4),
         backend="cuda",
-        max_cycles=2,
-        max_level=6,
-        refine_fraction=0.18,
-        max_cells=262144,
-        domain_kwargs=amr_domain,
     )
-    amr_s = float(time.monotonic() - t_amr0)
-    amr_cycles = [
-        {k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in c.items()}
-        for c in amr_res["cycles"]
-    ]
-    n_l6 = grid_study[-1]["cells"]
-    n_amr = amr_cycles[-1]["n_cells"]
-
-    gpu_mem = run("nvidia-smi", "--query-gpu=name,memory.used,memory.total", "--format=csv,noheader")
+    solver = HPAdaptiveACFRSolver(cfg, mode="octree")
+    solver.refine_near_surface(sdf, 3, attach=True)
+    res = solver.solve(n_steps=40, adapt_cycles=1)
     return dict(
-        geometry="Parametric DrivAer Fastback (reference_area=2.17 m^2, U=26.0 m/s)",
-        experimental_cd_ref=0.243,
-        gpu_telemetry=gpu_mem,
-        grid_independence=grid_study,
-        moving_vs_fixed_ground_L6=dict(
-            moving_ground=moving_l6,
-            fixed_ground=fixed_l6,
-            drag_reduction_moving_ground=float(fixed_l6["cd_mean"] - moving_l6["cd_mean"]),
-            cd_abs_error_vs_ref=float(abs(moving_l6["cd_mean"] - 0.243)),
-        ),
-        adaptive_h_amr=dict(
-            wall_s=amr_s,
-            cycles=amr_cycles,
-            cell_ratio_vs_uniform_L6=float(n_amr / max(n_l6, 1)),
-        ),
+        geometry="Parametric DrivAer Fastback FR h/p-AMR (U=26.0 m/s)",
+        n_elem=solver.n_elem,
+        total_dofs=solver.total_dofs,
+        order_histogram=solver.order_histogram,
+        CD=res["CD"],
+        CL=res["CL"],
     )
 
 

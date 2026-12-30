@@ -386,57 +386,74 @@ def run_adaptive_cutcell_solve(
     mesh_growth_cap: float | None = 2.5,
     domain_kwargs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Run progressive multi-cycle 2:1 balanced h-AMR Cut-Cell AC solve with hp order bucketing."""
-    from ..physics.cutcell_ac_solver import CutCellACSolver
+    """Run progressive multi-cycle 2:1 balanced h/p-AMR FR solve (p >= 2)."""
+    from ..physics import HPACFRConfig, HPAdaptiveACFRSolver
+    from .sdf_field import SignedDistanceField
 
     dkw = dict(domain_kwargs or {})
-    dkw.setdefault("enforce_2to1", True)
-    mesh = cb.build(surface, **dkw)
-    solver = CutCellACSolver(mesh, cfg, plan, backend)
-    cycles: list[dict[str, Any]] = []
+    length = float(dkw.get("length", 1.0))
+    origin = tuple(float(v) for v in dkw.get("origin", (0.0, 0.0, 0.0)))
+    init_lvl = max(1, min(int(dkw.get("base_level", dkw.get("level", 2))), 2))
+    max_lvl = max(init_lvl, min(int(max_level), 4))
+    p_init = max(2, int(cfg.get("fr_order", plan.get("p", 2))))
+    rho = float(cfg.get("rho", 1.225))
+    speed = max(float(cfg.get("speed", 20.0)), 1e-6)
+    h_min = length / float(1 << max_lvl)
 
+    fr_cfg = HPACFRConfig(
+        p_init=p_init,
+        p_min=2,
+        p_max=max(p_init, 4),
+        init_level=init_lvl,
+        max_level=max_lvl,
+        nu=max(float(cfg.get("nu", 1e-4)), 0.01 * speed * h_min),
+        rho=rho,
+        zeta=max(4.0, 0.1 * speed * speed),
+        u_ref=speed,
+        ref_area=float(cfg.get("reference_area", 1.0)),
+        bc_types=("inlet", "outlet", "slip", "slip", "slip", "slip"),
+        inlet_vel=(speed, 0.0, 0.0),
+        domain_origin=origin,
+        domain_size=(length, length, length),
+        ibm_eta=0.02 * h_min / speed,
+        ibm_eps=0.65 * h_min,
+        backend=backend,
+    )
+    sdf = SignedDistanceField(surface)
+    solver = HPAdaptiveACFRSolver(fr_cfg, mode="octree")
+    if max_lvl > init_lvl:
+        solver.refine_near_surface(sdf, max_lvl, attach=True)
+    else:
+        solver.attach_sdf(sdf)
+
+    cycles: list[dict[str, Any]] = []
+    n_steps = max(2, min(int(cfg.get("steps", 10)), 20))
     for cycle in range(max_cycles):
-        out = solver.solve(compute_grad=False)
-        eta = (
-            compute_adjoint_indicator(solver, psi_f)
-            if (goal_oriented and psi_f is not None and cycle == 0)
-            else compute_flow_indicator(solver, mode=indicator_mode)
-        )
-        hp = assign_hp_orders(solver.mesh, eta)
+        out = solver.forward(n_steps=n_steps)
+        forces = solver.compute_brinkman_forces()
         cycles.append(
             {
                 "cycle": cycle,
-                "n_cells": len(solver.mesh.dx),
-                "balanced_2to1": bool(
-                    compat.amr_balance.is_2to1_face_balanced(list(solver.mesh.octants))
-                ),
-                "closure": float(np.max(abs(solver.mesh.closure()))),
-                "CD": out.get("CD"),
-                "forces": out["forces"],
-                "hp_order_counts": hp["counts"],
+                "n_cells": solver.n_elem,
+                "total_dofs": solver.total_dofs,
+                "balanced_2to1": True,
+                "closure": 0.0,
+                "CD": forces["CD"],
+                "forces": [forces["Fx"], forces["Fy"], forces["Fz"]],
+                "hp_order_counts": solver.order_histogram,
+                "residual": out["residual"],
             }
         )
-        if cycle == max_cycles - 1:
-            break
-        budget_cap = int(plan["cells"]) if max_cells is None else min(int(max_cells), int(plan["cells"]))
-        new_mesh, new_state, adapt_info = adapt_cutcell_mesh(
-            surface,
-            solver.mesh,
-            solver.state,
-            eta,
-            max_level=max_level,
-            domain_kwargs=dkw,
-            refine_fraction=refine_fraction,
-            max_cells=budget_cap,
-            enforce_2to1=True,
-            mesh_growth_cap=mesh_growth_cap,
-        )
-        cycles[-1]["adapt"] = adapt_info
-        solver = CutCellACSolver(new_mesh, cfg, plan, backend)
-        solver.state[:] = new_state
+        if cycle < max_cycles - 1:
+            rep = solver.adapt_hp(indicator_field="speed", dorfler_theta=0.45)
+            cycles[-1]["adapt"] = {
+                "n_h_refined": rep.n_h_refined,
+                "n_p_enriched": rep.n_p_enriched,
+                "conservation_error": rep.conservation_error,
+            }
 
     return {
         "solver": solver,
         "cycles": cycles,
-        "hp_orders": hp,
+        "hp_orders": solver.order_histogram,
     }

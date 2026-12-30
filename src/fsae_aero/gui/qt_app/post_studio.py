@@ -365,9 +365,11 @@ class PostProcessingStudioWidget(QWidget):
 
         if p and p.get("trad_post"):
             tp = p["trad_post"]
-            yp = tp["yplus_qa"]
+            yp = tp.get("yplus_qa") or {}
+            wake_cpt = tp.get("wake_cpt") or {}
+            sep_frac = float(tp.get("oilflow_separation_fraction", 0.0))
             self.lbl_trad_kpis.setText(
-                f"y+ mean={yp['area_mean']:.1f}, max={yp['max']:.1f} | Wake Cpt_min={tp['wake_cpt']['cpt_min']:.3f} | Oil-flow separation={100*tp['oilflow_separation_fraction']:.1f}%"
+                f"y+ mean={yp.get('area_mean', 0.0):.1f}, max={yp.get('max', 0.0):.1f} | Wake Cpt_min={wake_cpt.get('cpt_min', 0.0):.3f} | Oil-flow separation={100*sep_frac:.1f}%"
             )
             vals = [
                 yp.get("pct_viscous_sublayer_lt_1", 0.0),
@@ -385,7 +387,7 @@ class PostProcessingStudioWidget(QWidget):
                 self.tbl_trad_comp.setItem(i, 2, QTableWidgetItem(f"{c['CD_pressure_A']:.4f}"))
                 self.tbl_trad_comp.setItem(i, 3, QTableWidgetItem(f"{c['CD_viscous_A']:.4f}"))
                 self.tbl_trad_comp.setItem(i, 4, QTableWidgetItem(f"{c['CLA_downforce']:.4f}"))
-            ov_parts.append(f"[Trad CFD] y+_mean={yp['area_mean']:.1f}, Cpt_min={tp['wake_cpt']['cpt_min']:.3f}")
+            ov_parts.append(f"[Trad CFD] y+_mean={yp.get('area_mean', 0.0):.1f}, Cpt_min={wake_cpt.get('cpt_min', 0.0):.3f}")
 
         if p and p.get("advanced_vortex") and p.get("wake_drag_exergy") and p.get("modal_acoustics"):
             vx, wk, ma = p["advanced_vortex"], p["wake_drag_exergy"], p["modal_acoustics"]

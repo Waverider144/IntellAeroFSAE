@@ -1285,7 +1285,7 @@
   const PROP_DOCS = {
     clearance: ["前翼离地间隙 / Front Ride Height", "前翼最低点至移动地面的 Z 向最小间隙 (m)。修改将自动标记切割体网格及下游阶段过期。"],
     level: ["八叉树加密层级 / Octree Level", "贴体加密的 Morton 2:1 平衡八叉树深度 (最小网格尺寸 h = L / 2^level)。"],
-    mesh_mode: ["离散求解模式 / Discretization Mode", "fr_hp 为高阶 VCJH/ESFR (p >= 2) + 2:1 h/p-AMR 八叉树，fr_overset 为高阶节点重叠 FR，cutcell/ibm/overset_hybrid 为兼容旧模式。"],
+    mesh_mode: ["离散求解模式 / Discretization Mode", "fr_hp 为高阶 VCJH/ESFR (p >= 2) + 2:1 h/p-AMR 八叉树，fr_overset 为高阶节点重叠 FR。"],
     fr_order: ["FR 多项式阶数 / FR Polynomial Order", "Flux Reconstruction 多项式阶数 p (2..4，严格禁止 p=1 退化为低阶线性元)。"],
     speed: ["来流与移动地面速度 / Speed", "风洞入口来流速度与移动地面带速度 (+X 方向, m/s)。"],
     E0: ["等效碳纤维模量 / CFRP Modulus", "SolidSIMPAdjoint 结构有限元使用的碳纤维层合板等效弹性模量 (Pa)。"],

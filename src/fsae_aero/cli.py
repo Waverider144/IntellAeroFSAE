@@ -59,17 +59,11 @@ def case_config(path, diff):
         ),
     )
     if "turb_model" in cfg:
-        from .physics.turbulence import normalize_turb_model
+        from .physics.hp_ac_fr_solver import normalize_turb_model
 
         cfg["turb_model"] = normalize_turb_model(cfg["turb_model"])
-    if "mesh_mode" in cfg and cfg["mesh_mode"] not in (
-        "fr_hp",
-        "fr_overset",
-        "cutcell",
-        "ibm",
-        "overset_hybrid",
-    ):
-        raise ValueError("mesh_mode must be fr_hp, fr_overset, cutcell, ibm, or overset_hybrid")
+    if "mesh_mode" in cfg and cfg["mesh_mode"] not in ("fr_hp", "fr_overset"):
+        raise ValueError("mesh_mode must be fr_hp or fr_overset")
     if "fr_order" in cfg:
         p_ord = positive(cfg["fr_order"], "fr_order", True)
         if not 2 <= p_ord <= 4:
@@ -442,7 +436,7 @@ def execute(args):
             cad_path=args.cad,
         )
         pipe.run(from_stage="import_cad", to_stage="solve")
-        ac = pipe._cutcell_solver if pipe._cutcell_solver is not None else pipe._model.solver.fluid
+        ac = pipe._fr_solver if pipe._fr_solver is not None else pipe._model.solver.fluid
         result.update(
             post.run_postprocessing_suite(
                 ac,
@@ -454,8 +448,10 @@ def execute(args):
         )
         return result
     if command == "dynamic":
-        from .physics.cutcell_ac_solver import CutCellACSolver
+        from .geometry.sdf_field import SignedDistanceField
+        from .physics import HPACFRConfig, HPAdaptiveACFRSolver, fr_steady_solve
         from .workflows.dynamic_sim import run_dynamic_suite
+        from .workflows.hybrid_solver import _domain_from_surface
         from .workflows.pipeline import EngineeringPipeline
 
         baseline_kpis = None
@@ -475,21 +471,41 @@ def execute(args):
                     pipe._model.solver.wing.pad_load()
                 )
                 static_200n_m = max(float(abs(pad["u_s"][:, 2]).max()), 1e-4)
-            if args.cfd_cornering and pipe._mesh is not None:
-                c_cfg = dict(
-                    cfg,
-                    steps=min(int(cfg.get("steps", 30)), 30),
-                    reference_area=1.0,
-                    farfield=pipe._model is not None,
+            if args.cfd_cornering and pipe._surface is not None:
+                length, origin = _domain_from_surface(pipe._surface)
+                p_ord = max(2, int(cfg.get("fr_order", 2)))
+                spd = max(float(cfg.get("speed", 25.0)), 1e-6)
+                rho_c = float(cfg.get("rho", 1.225))
+                nu_raw = float(cfg.get("nu", float(cfg.get("mu", 1.8e-5)) / rho_c))
+                h_box = length / 2.0
+                fr_cfg = HPACFRConfig(
+                    p_init=p_ord,
+                    p_min=2,
+                    p_max=max(p_ord, 4),
+                    init_level=1,
+                    max_level=1,
+                    u_ref=spd,
+                    rho=rho_c,
+                    nu=max(nu_raw, 0.02 * spd * h_box),
+                    zeta=max(4.0, 0.1 * spd * spd),
+                    bc_types=("inlet", "outlet", "slip", "slip", "slip", "slip"),
+                    inlet_vel=(spd, 0.0, 0.0),
+                    ground_speed=float(cfg.get("ground_speed", spd)),
+                    domain_origin=origin,
+                    domain_size=(length, length, length),
+                    ibm_eta=0.02 * h_box / spd,
+                    ibm_eps=0.45 * h_box,
                     cornering={"radius_m": 9.125},
                 )
-                c_solver = CutCellACSolver(pipe._mesh, c_cfg, plan, backend=args.backend)
-                c_res = c_solver.forward()
+                sdf = SignedDistanceField(pipe._surface, eps=fr_cfg.ibm_eps)
+                c_solver = HPAdaptiveACFRSolver(fr_cfg, mode="octree")
+                c_solver.attach_sdf(sdf, eps=fr_cfg.ibm_eps)
+                c_res = fr_steady_solve(c_solver, max_wall_sec=args.max_wall_sec)
                 f_vec = c_res["forces"]
                 cfd_corner = {
-                    "force_x_N": float(f_vec[0]),
-                    "force_y_N": float(f_vec[1]),
-                    "force_z_N": float(f_vec[2]),
+                    "force_x_N": float(f_vec["Fx"]),
+                    "force_y_N": float(f_vec["Fy"]),
+                    "force_z_N": float(f_vec["Fz"]),
                 }
         result.update(
             run_dynamic_suite(
@@ -504,7 +520,7 @@ def execute(args):
     if command == "pipeline":
         from .workflows.pipeline import EngineeringPipeline
 
-        cfg["mesh_mode"] = args.mesh_mode
+        cfg["mesh_mode"] = args.mesh_mode or cfg.get("mesh_mode", "fr_hp")
         cfg["fr_order"] = max(2, int(args.fr_order))
         cfg.setdefault("cad_opt", {}).update(
             {
@@ -556,10 +572,6 @@ def execute(args):
                 max_triangles=20000,
             )
             maxiter = int(cfg.get("optimization", {}).get("maxiter", 4))
-            use_fr = (
-                getattr(args, "solver_backend", "auto") == "fr"
-                or getattr(args, "mesh_mode", "cutcell") in ("fr_hp", "fr_overset")
-            )
             res = optimize_cad_component(
                 surf,
                 cfg,
@@ -569,7 +581,7 @@ def execute(args):
                 mode=args.opt_mode,
                 maxiter=min(maxiter, 8),
                 linear_solver=args.linear_solver,
-                solver_backend="fr" if use_fr else "cutcell",
+                solver_backend="fr",
                 p_init=max(2, int(getattr(args, "fr_order", 2))),
                 output_dir=args.output or "build/cad_opt",
                 max_wall_sec=args.max_wall_sec,
@@ -592,15 +604,10 @@ def execute(args):
         )
         return result
     if command == "solve" and getattr(args, "mpi", False):
-        from .geometry import cutcell_builder, ingest
+        from .geometry import ingest
         from .geometry.sdf_field import SignedDistanceField
-        from .parallel import (
-            DistributedCutCellACSolver,
-            DistributedIBMACSolver,
-            get_mpi_comm,
-            write_distributed_pvtu,
-        )
-        from .physics.ibm_ac_solver import build_background_octree
+        from .parallel import DistributedHPACFRSolver, get_mpi_comm, write_distributed_pvtu
+        from .physics import HPACFRConfig
         from .workflows import optimization
         from .workflows.hybrid_solver import _domain_from_surface
 
@@ -625,9 +632,10 @@ def execute(args):
             )
         length, origin = _domain_from_surface(surf)
         level = max(4, min(6, int(cfg.get("fsi", {}).get("level", 4))))
-        if args.mesh_mode == "fr_hp":
-            from .parallel import DistributedHPACFRSolver
-            from .physics import HPACFRConfig
+        mpi_mode = args.mesh_mode or cfg.get("mesh_mode", "fr_hp")
+        if mpi_mode != "fr_hp":
+            raise NotImplementedError("MPI --mpi solve supports --mesh-mode fr_hp")
+        if mpi_mode == "fr_hp":
 
             p_init = max(2, int(getattr(args, "fr_order", 2)))
             init_lvl = max(1, min(level - 2, 2))
@@ -658,71 +666,61 @@ def execute(args):
             dist_fr = DistributedHPACFRSolver(fr_cfg, comm=comm, sdf=sdf, backend=args.backend)
             n_steps = max(2, min(int(cfg.get("steps", 8)), 20))
             fr_res = dist_fr.forward(n_steps=n_steps)
-            result.update(
-                {
-                    "mpi_size": int(comm.Get_size()),
-                    "mesh_mode": "fr_hp",
-                    "p_order": p_init,
-                    "forces": [
-                        float(fr_res["forces"]["Fx"]),
-                        float(fr_res["forces"]["Fy"]),
-                        float(fr_res["forces"]["Fz"]),
-                    ],
-                    "CD": float(fr_res["CD"]),
-                    "CL": float(fr_res["CL"]),
-                    "residual": float(fr_res["residual"]),
-                    "steps": int(fr_res["steps"]),
-                    "n_global": int(fr_res["n_global"]),
-                    "total_dofs": int(fr_res["total_dofs"]),
-                }
-            )
-            return result
-        if args.mesh_mode == "ibm":
-            sdf = SignedDistanceField(surf)
-            mesh = build_background_octree(
-                surf, level=level, base_level=2, length=length, origin=origin, sdf=sdf
-            )
-            solver = DistributedIBMACSolver(mesh, sdf, cfg, plan, comm, backend=args.backend)
-        elif args.mesh_mode == "cutcell":
-            mesh = cutcell_builder.build(
-                surf, level=level, base_level=2, length=length, origin=origin, enforce_2to1=True
-            )
-            solver = DistributedCutCellACSolver(mesh, cfg, plan, comm, backend=args.backend)
-        else:
-            raise NotImplementedError("MPI --mpi solve supports --mesh-mode fr_hp, ibm, or cutcell")
+            out_info: dict[str, Any] = {
+                "mpi_size": int(comm.Get_size()),
+                "mesh_mode": "fr_hp",
+                "p_order": p_init,
+                "forces": [
+                    float(fr_res["forces"]["Fx"]),
+                    float(fr_res["forces"]["Fy"]),
+                    float(fr_res["forces"]["Fz"]),
+                ],
+                "CD": float(fr_res["CD"]),
+                "CL": float(fr_res["CL"]),
+                "residual": float(fr_res["residual"]),
+                "steps": int(fr_res["steps"]),
+                "n_global": int(fr_res["n_global"]),
+                "total_dofs": int(fr_res["total_dofs"]),
+            }
+            if args.output is not None:
+                import numpy as np
 
-        sol_res = solver.forward(max_wall_sec=args.max_wall_sec)
-        n_own = solver.sub.n_owned
-        owned_g = solver.sub.local_global_ids[:n_own]
-        out_info = {
-            "mpi_size": int(comm.Get_size()),
-            "mesh_mode": args.mesh_mode,
-            "forces": [float(v) for v in sol_res["forces"]],
-            "residual": float(sol_res["residual"]),
-            "converged": bool(sol_res["converged"]),
-            "steps": int(sol_res["steps"]),
-            "load_imbalance": float(sol_res["load_imbalance"]),
-        }
-        if args.output is not None:
-            pvtu_path = write_distributed_pvtu(
-                args.output,
-                f"solution_{args.mesh_mode}",
-                solver.mesh.centers[owned_g],
-                solver.mesh.dx[owned_g],
-                {
-                    "pressure": solver.state[:n_own, 0] * solver.rho,
-                    "velocity": solver.state[:n_own, 1:4],
-                },
-                comm=comm,
-            )
-            out_info["pvtu_path"] = str(pvtu_path)
-        result.update(out_info)
-        return result
-    if command == "solve" and args.mesh_mode != "cutcell":
+                n_own = int(dist_fr.n_owned)
+                owned_octs = [dist_fr.global_octants[int(g)] for g in dist_fr.owned_global]
+                centers = np.array(
+                    [o.centroid(origin=fr_cfg.domain_origin, size=fr_cfg.domain_size) for o in owned_octs],
+                    dtype=float,
+                )
+                dx_arr = np.array(
+                    [min(fr_cfg.domain_size) / float(1 << o.level) for o in owned_octs],
+                    dtype=float,
+                )
+                p_cell = np.array(
+                    [float(dist_fr.local_solver.states[e][0].mean()) * fr_cfg.rho for e in range(n_own)],
+                    dtype=float,
+                )
+                u_cell = np.array(
+                    [dist_fr.local_solver.states[e][1:4].mean(axis=(1, 2, 3)) for e in range(n_own)],
+                    dtype=float,
+                )
+                out_info["pvtu_path"] = str(
+                    write_distributed_pvtu(
+                        args.output,
+                        "solution_fr_hp",
+                        centers,
+                        dx_arr,
+                        {"pressure": p_cell, "velocity": u_cell},
+                        comm=comm,
+                    )
+                )
+            result.update(out_info)
+            return result
+    if command == "solve" and (args.mesh_mode is not None or args.cad is not None):
         from .geometry import ingest
         from .workflows import optimization
         from .workflows.hybrid_solver import run_hybrid_cfd
 
+        solve_mode = args.mesh_mode or cfg.get("mesh_mode", "fr_hp")
         if args.cad is not None:
             surf = ingest.load(
                 args.cad,
@@ -747,7 +745,7 @@ def execute(args):
                 surf,
                 cfg,
                 plan,
-                mesh_mode=args.mesh_mode,
+                mesh_mode=solve_mode,
                 backend=args.backend,
                 output_dir=args.output,
             )
@@ -770,7 +768,7 @@ def execute(args):
             )
         )
         return result
-    from .physics.cutcell_ac_solver import SectionSolver
+    from .physics.hp_ac_fr_solver import SectionSolver
 
     solver = SectionSolver(cfg, plan, args.backend)
     result["mesh"] = dict(
@@ -838,20 +836,21 @@ def main(argv=None):
     )
     parser.add_argument(
         "--mesh-mode",
-        choices=("fr_hp", "fr_overset", "cutcell", "ibm", "overset_hybrid"),
-        default="cutcell",
+        choices=("fr_hp", "fr_overset"),
+        default=None,
+        help="FR discretization mode (default: fr_hp)",
     )
     parser.add_argument(
         "--fr-order",
         type=int,
         choices=(2, 3, 4),
         default=2,
-        help="FR polynomial order p >= 2 for fr_hp / fr_overset / --solver-backend fr",
+        help="FR polynomial order p >= 2 for fr_hp / fr_overset",
     )
     parser.add_argument(
         "--solver-backend",
-        choices=("auto", "fr", "cutcell"),
-        default="auto",
+        choices=("auto", "fr"),
+        default="fr",
         help="Discretization backend for CAD adjoint optimization",
     )
     parser.add_argument(

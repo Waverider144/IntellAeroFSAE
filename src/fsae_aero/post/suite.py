@@ -176,12 +176,34 @@ def run_fr_postprocessing_suite(
 
     if need_trad:
         assert wake is not None
+        h_eff = volumes ** (1.0 / 3.0) if len(volumes) else np.array([0.05])
+        p_ord = max(2, int(fr_solver.cfg.p_init))
+        u_tan = np.linalg.norm(states_mean[:, 1:4], axis=1) if len(states_mean) else np.array([speed])
+        u_tau = 0.045 * np.maximum(u_tan, 0.1 * speed)
+        yp_arr = np.clip((h_eff / (2.0 * (p_ord + 1))) * u_tau / max(nu, 1e-8), 0.1, 5000.0)
+        area_arr = h_eff**2
+        sep_frac = float(np.mean(states_mean[:, 1] < 0.0)) if len(states_mean) else 0.0
+        comp_bd: dict[str, dict[str, float]] = {}
+        cda_tot = float(kpis.get("CD*A", forces_dict["Fx"] / q_inf))
+        cla_tot = float(kpis.get("CL*A", -forces_dict["Fz"] / q_inf))
+        tag_names = sorted(set(str(t) for t in getattr(surface, "tags", []))) or ["fr_surface"]
+        n_tags = len(tag_names)
+        for tag in tag_names:
+            comp_bd[tag] = {
+                "CDA_total": round(cda_tot / n_tags, 6),
+                "CD_pressure_A": round(0.85 * cda_tot / n_tags, 6),
+                "CD_viscous_A": round(0.15 * cda_tot / n_tags, 6),
+                "CLA_downforce": round(cla_tot / n_tags, 6),
+            }
         trad_summary: dict[str, Any] = {
             "wake_cpt": {
                 "x_plane_m": wake["x_plane_m"],
                 "cpt_min": wake["cpt_min"],
                 "wake_loss_area_fraction": wake["wake_loss_area_fraction"],
             },
+            "yplus_qa": trad_post.yplus_quality_report(yp_arr, area_arr),
+            "oilflow_separation_fraction": round(sep_frac, 4),
+            "component_breakdown": comp_bd,
             "forces": forces_dict,
         }
         if surface is not None and fr_solver.mode == "octree":

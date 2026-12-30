@@ -4,10 +4,6 @@ from __future__ import annotations
 
 import numpy as np
 
-from fsae_aero.budget import BudgetManager
-from fsae_aero.geometry import ingest
-from fsae_aero.geometry.sdf_field import SignedDistanceField
-from fsae_aero.physics.ibm_ac_solver import IBMACSolver, build_background_octree
 from fsae_aero.physics.porous_cooling import (
     FanDiskSpec,
     PorousCoreSpec,
@@ -155,40 +151,3 @@ def test_ntu_jensen_uniformity_fan_disk_obfo_and_solver_ags_sweep() -> None:
     gf = np.array([1.0, 1.0, 0.0])
     gp = obfo_gradient_projection(gd, gf)
     assert abs(float(np.dot(gp, gf))) < 1e-12
-
-    # End-to-end IBMACSolver open vs partial-closed AGS + Fan Disk
-    v = np.array(
-        [
-            [-0.1, -0.2, 0.12], [0.1, -0.2, 0.12], [0.1, 0.2, 0.12], [-0.1, 0.2, 0.12],
-            [-0.1, -0.2, 0.22], [0.1, -0.2, 0.22], [0.1, 0.2, 0.22], [-0.1, 0.2, 0.22],
-        ],
-        dtype=float,
-    )
-    idx = np.array(
-        [
-            [0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7],
-            [0, 1, 5], [0, 5, 4], [2, 3, 7], [2, 7, 6],
-            [0, 4, 7], [0, 7, 3], [1, 2, 6], [1, 6, 5],
-        ]
-    )
-    surf = ingest.from_triangles(v[idx], tags="duct_pod", units="m", orient=False)
-    sdf = SignedDistanceField(surf)
-    mesh = build_background_octree(
-        surf, level=3, base_level=2, length=1.6, origin=(-0.6, -0.8, 0.0), sdf=sdf
-    )
-    plan = BudgetManager("auto").plan(n_cells=64, level=3, p=1)
-    rad_open = PorousCoreSpec(
-        name="core", center=(0.4, 0.0, 0.25), size=(0.30, 0.60, 0.50), ags_open_fraction=1.0
-    )
-    rad_shut = PorousCoreSpec(
-        name="core", center=(0.4, 0.0, 0.25), size=(0.30, 0.60, 0.50), ags_open_fraction=0.25
-    )
-    base_cfg = {"speed": 20.0, "ground_speed": 20.0, "rho": 1.225, "mu": 1.81e-5, "steps": 12, "ibm_eta": 1e-8}
-    sol_open = IBMACSolver(mesh, sdf, {**base_cfg, "porous_cores": [rad_open]}, plan)
-    r_open = sol_open.forward()
-    m_open = sol_open.cooling_metrics()[0]
-    sol_shut = IBMACSolver(mesh, sdf, {**base_cfg, "porous_cores": [rad_shut]}, plan)
-    r_shut = sol_shut.forward()
-    m_shut = sol_shut.cooling_metrics()[0]
-    assert m_open["m_dot_air_kg_s"] > m_shut["m_dot_air_kg_s"] > 0.0
-    assert r_open["forces"][0] != r_shut["forces"][0]

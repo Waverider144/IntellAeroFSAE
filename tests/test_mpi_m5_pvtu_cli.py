@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 
 
 def test_mpirun_2_pvtu_and_cli_mpi(tmp_path: Path) -> None:
-    """Verify write_distributed_pvtu and `fsae_aero.cli solve --mesh-mode ibm --mpi` under mpirun -np 2."""
+    """Verify write_distributed_pvtu and `fsae_aero.cli solve --mesh-mode fr_hp --fr-order 2 --mpi` under mpirun -np 2."""
     mpirun = shutil.which("mpirun")
     assert mpirun is not None
     env = os.environ.copy()
@@ -55,7 +55,7 @@ assert str(p).endswith("field.pvtu")
         vtu_root = ET.parse(vtu_file).getroot()
         assert vtu_root.attrib["type"] == "UnstructuredGrid"
 
-    # 2. Test CLI `solve --mesh-mode ibm --mpi --json` under mpirun -np 2
+    # 2. Test CLI `solve --mesh-mode fr_hp --fr-order 2 --mpi --json` under mpirun -np 2
     cli_out = tmp_path / "cli_pvtu"
     proc = subprocess.run(
         [
@@ -68,7 +68,9 @@ assert str(p).endswith("field.pvtu")
             "solve",
             "presets/fsae_pipeline.yaml",
             "--mesh-mode",
-            "ibm",
+            "fr_hp",
+            "--fr-order",
+            "2",
             "--mpi",
             "--output",
             str(cli_out),
@@ -79,11 +81,12 @@ assert str(p).endswith("field.pvtu")
         text=True,
         check=True,
     )
-    report = json.loads(proc.stdout)
+    report = json.loads(proc.stdout.strip().splitlines()[-1])
     assert report["ok"] is True
     assert report["data"]["mpi_size"] == 2
-    assert report["data"]["mesh_mode"] == "ibm"
+    assert report["data"]["mesh_mode"] == "fr_hp"
+    assert report["data"]["p_order"] == 2
     assert len(report["data"]["forces"]) == 3
-    assert (cli_out / "solution_ibm.pvtu").is_file()
-    assert (cli_out / "solution_ibm_rank0.vtu").is_file()
-    assert (cli_out / "solution_ibm_rank1.vtu").is_file()
+    assert (cli_out / "solution_fr_hp.pvtu").is_file()
+    assert (cli_out / "solution_fr_hp_rank0.vtu").is_file()
+    assert (cli_out / "solution_fr_hp_rank1.vtu").is_file()

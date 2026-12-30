@@ -55,26 +55,62 @@ class FRLinearization:
 
         if solver.mode == "octree":
             st = [u.copy() for u in solver.states]
+            base_all = solver.eval_steady_residual(st)
+            adj: list[set[int]] = []
             for e in range(solver.n_elem):
-                base = solver.eval_local_steady_residual(st, e)
-                affected = sorted(base.keys())
-                base_flat = {nb: base[nb].ravel() for nb in affected}
-                u_flat = st[e].ravel()
-                col0 = int(offsets[e])
-                for k in range(u_flat.size):
-                    old_v = float(u_flat[k])
-                    eps = fd_eps * max(1.0, abs(old_v))
-                    u_flat[k] = old_v + eps
-                    pert = solver.eval_local_steady_residual(st, e)
-                    inv_eps = 1.0 / eps
-                    for nb in affected:
-                        diff = (pert[nb].ravel() - base_flat[nb]) * inv_eps
-                        nz = np.flatnonzero(np.abs(diff) > 1e-14)
-                        if nz.size:
-                            rows_list.append(offsets[nb] + nz)
-                            cols_list.append(np.full(nz.size, col0 + k, dtype=np.int64))
-                            vals_list.append(diff[nz])
-                    u_flat[k] = old_v
+                s_nb = {e}
+                for el, _, er, _ in solver._elem_conforming[e]:
+                    s_nb.add(el)
+                    s_nb.add(er)
+                for ec, _, ef, _, _, _, _ in solver._elem_mortar[e]:
+                    s_nb.add(ec)
+                    s_nb.add(ef)
+                adj.append(s_nb)
+
+            # Distance-2 greedy graph coloring over (color, p_order) so affected residual
+            # blocks are strictly disjoint across simultaneously perturbed elements.
+            color_of = [-1] * solver.n_elem
+            groups: dict[tuple[int, int], list[int]] = {}
+            for e in range(solver.n_elem):
+                p_e = int(solver.orders[e])
+                used = {
+                    color_of[nb2]
+                    for nb1 in adj[e]
+                    for nb2 in adj[nb1]
+                    if color_of[nb2] >= 0
+                }
+                c = 0
+                while c in used:
+                    c += 1
+                color_of[e] = c
+                groups.setdefault((c, p_e), []).append(e)
+
+            for (_, p_e), elems in sorted(groups.items()):
+                n_loc = st[elems[0]].size
+                flats = [st[e].ravel() for e in elems]
+                base_flats = {
+                    nb: base_all[nb].ravel()
+                    for e in elems
+                    for nb in adj[e]
+                }
+                for k in range(n_loc):
+                    saved: list[tuple[int, float, float]] = []
+                    for idx_e, e in enumerate(elems):
+                        old_v = float(flats[idx_e][k])
+                        eps = fd_eps * max(1.0, abs(old_v))
+                        flats[idx_e][k] = old_v + eps
+                        saved.append((e, old_v, 1.0 / eps))
+                    pert_all = solver.eval_steady_residual(st)
+                    for idx_e, (e, old_v, inv_eps) in enumerate(saved):
+                        flats[idx_e][k] = old_v
+                        col_id = int(offsets[e]) + k
+                        for nb in adj[e]:
+                            diff = (pert_all[nb].ravel() - base_flats[nb]) * inv_eps
+                            nz = np.flatnonzero(np.abs(diff) > 1e-14)
+                            if nz.size:
+                                rows_list.append(offsets[nb] + nz)
+                                cols_list.append(np.full(nz.size, col_id, dtype=np.int64))
+                                vals_list.append(diff[nz])
         else:
             st_arr = solver.state.copy()
             base_flat = np.asarray(solver.eval_rhs(st_arr), dtype=np.float64).ravel()
@@ -201,6 +237,7 @@ def fr_steady_solve(
     warmup_steps: int = 5,
     linear_solver: str = "auto",
     ptc_cfl_init: float = 4.0,
+    cached_lin: FRLinearization | None = None,
 ) -> dict[str, Any]:
     """PTC + damped Newton steady solver for ``HPAdaptiveACFRSolver``."""
     start = perf_counter()
@@ -212,10 +249,10 @@ def fr_steady_solve(
     dt_est = max(float(solver.estimate_dt()), 1e-12)
     ptc_cfl = max(float(ptc_cfl_init), 0.25)
 
-    cached_lin: FRLinearization | None = None
-    cached_inv_dtau: float = -1.0
+    cached_inv_dtau: float = float(cached_lin.ptc_inv_dtau) if cached_lin is not None else -1.0
     reuse_count: int = 0
-    need_refresh: bool = True
+    need_refresh: bool = cached_lin is None
+    use_ptc: bool = False
 
     res_norm = float("inf")
     for it in range(1, int(max_newton) + 1):
@@ -236,11 +273,12 @@ def fr_steady_solve(
                 "residual": res_norm,
                 "forces": forces,
                 "elapsed_s": perf_counter() - start,
+                "lin": cached_lin,
             }
 
         base_vec = solver.pack_state()
         r_l2 = float(np.linalg.norm(r_vec))
-        inv_dtau = 0.0 if res_norm < 5e-2 else 1.0 / (ptc_cfl * dt_est)
+        inv_dtau = (1.0 / (ptc_cfl * dt_est)) if use_ptc else 0.0
 
         accepted = False
         best_trial: np.ndarray | None = None
@@ -251,14 +289,15 @@ def fr_steady_solve(
                 need_refresh
                 or cached_lin is None
                 or abs(inv_dtau - cached_inv_dtau) > 1e-12
-                or reuse_count >= 4
+                or reuse_count >= 6
             ):
                 try:
                     cached_lin = FRLinearization(
                         solver, linear_solver=linear_solver, ptc_inv_dtau=inv_dtau
                     )
                 except Exception:
-                    inv_dtau = 1.0 / max(dt_est, 1e-12)
+                    use_ptc = True
+                    inv_dtau = 1.0 / max(ptc_cfl * dt_est, 1e-12)
                     cached_lin = FRLinearization(
                         solver, linear_solver=linear_solver, ptc_inv_dtau=inv_dtau
                     )
@@ -275,7 +314,8 @@ def fr_steady_solve(
             except Exception:
                 cached_lin = None
                 need_refresh = True
-                inv_dtau = 1.0 / max(dt_est, 1e-12)
+                use_ptc = True
+                inv_dtau = 1.0 / max(ptc_cfl * dt_est, 1e-12)
                 if attempt == 0:
                     continue
                 break
@@ -294,9 +334,12 @@ def fr_steady_solve(
                         solver.state = trial_st
                     else:
                         solver.states = trial_st
-                    ptc_cfl = min(ptc_cfl * 2.5, 1e8)
-                    if tr_l2 > 0.35 * r_l2:
+                    if use_ptc and tr_l2 < 0.2 * r_l2:
+                        use_ptc = False
                         need_refresh = True
+                    elif tr_l2 > 0.5 * r_l2:
+                        need_refresh = True
+                    ptc_cfl = min(ptc_cfl * 2.5, 1e8)
                     break
 
             if accepted or used_fresh:
@@ -308,6 +351,7 @@ def fr_steady_solve(
         if not accepted:
             need_refresh = True
             cached_lin = None
+            use_ptc = True
             if best_trial is not None and best_l2 < r_l2 * 1.1:
                 best_st = solver.unpack_state(best_trial)
                 if solver.mode == "curved_hex":
@@ -335,6 +379,7 @@ def fr_steady_solve(
             "residual": res_norm,
             "forces": forces,
             "elapsed_s": perf_counter() - start,
+            "lin": cached_lin,
         }
     raise RuntimeError(f"FR steady solve failed to converge (residual={res_norm:.3e})")
 

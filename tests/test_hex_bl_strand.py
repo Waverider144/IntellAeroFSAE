@@ -5,10 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 import numpy as np
 
-from fsae_aero.budget import BudgetManager
 from fsae_aero.geometry import ingest
 from fsae_aero.geometry.hex_bl_gen import StrandHexBLConfig, generate_strand_hex_bl
-from fsae_aero.overset import ACTIVE, RECEPTOR, OversetCoupledACSolver, OversetZone, assemble_overset
+from fsae_aero.overset import ACTIVE, RECEPTOR, OversetZone, assemble_overset
 
 
 def _bg_box_zone(origin: tuple[float, float, float], shape: tuple[int, int, int], dx: float) -> OversetZone:
@@ -105,14 +104,6 @@ def test_strand_hex_bl_overset_coupling_and_transform() -> None:
     assert asm.orphan_count == 0
     assert (asm.iblank[1] == ACTIVE).sum() > 0
     assert (asm.iblank[1] == RECEPTOR).sum() == len(fg_zone.outer_boundary_cells)
-
-    plan = BudgetManager("auto").plan(n_cells=16, level=3, p=1)
-    cfg = {"speed": 20.0, "ground_speed": 20.0, "rho": 1.225, "mu": 1.81e-5, "steps": 25, "farfield": True}
-    sol = OversetCoupledACSolver([bg_zone, fg_zone], cfg, plan)
-    res = sol.forward()
-    assert res["orphan_count"] == 0
-    assert np.all(np.isfinite(res["forces"]))
-    assert res["forces"][0] > 0.0
 
     # Verify rigid pitch + dz transform requires zero BL regeneration
     bl_pitched = bl.transform_rigid(pitch_deg=3.0, dz=-0.015)

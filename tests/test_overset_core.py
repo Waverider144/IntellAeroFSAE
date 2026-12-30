@@ -4,19 +4,15 @@ from __future__ import annotations
 
 import numpy as np
 
-from fsae_aero.budget import BudgetManager
 from fsae_aero.overset import (
     ACTIVE,
     HOLE,
     RECEPTOR,
-    OversetCoupledACSolver,
     OversetZone,
     apply_fringe_flux_correction,
     assemble_overset,
     build_interpolation_operator,
-    overset_steady_solve,
 )
-from fsae_aero.overset.interpolation import recompute_weights
 
 
 def _uniform_box_zone(
@@ -155,10 +151,6 @@ def test_overset_ihc_freestream_and_fringe_flux_conservation() -> None:
     assert (asm.iblank[1] == RECEPTOR).sum() > 0
 
     interp = build_interpolation_operator([bg, fg], asm)
-    # Test exact linear field reproduction across W: u(x) = a + B x
-    plan = BudgetManager("auto").plan(n_cells=16, level=3, p=1)
-    cfg = {"speed": 20.0, "ground_speed": 20.0, "rho": 1.225, "mu": 1.81e-5, "steps": 12, "farfield": True}
-    solver = OversetCoupledACSolver([bg, fg], cfg, plan, flux_correction=False)
 
     def lin_fn(pts: np.ndarray) -> np.ndarray:
         return np.column_stack(
@@ -170,19 +162,10 @@ def test_overset_ihc_freestream_and_fringe_flux_conservation() -> None:
             ]
         )
 
-    flat = solver.pack_state([lin_fn(bg.centers), lin_fn(fg.centers)])
+    flat = np.vstack([lin_fn(bg.centers), lin_fn(fg.centers)])
     ex_vals = interp.W[interp.receptor_global] @ flat
     err_lin = np.max(np.abs(ex_vals - flat[interp.receptor_global]))
     assert err_lin < 1e-11, f"Linear field reproduction error={err_lin}"
-
-    # Free-stream preservation in forward explicit solver
-    res_fs = solver.forward()
-    assert res_fs["orphan_count"] == 0
-    max_vel_drift = max(
-        float(np.max(np.abs(st[solver.assembly.iblank[zi] == ACTIVE, 1] - 20.0)))
-        for zi, st in enumerate(solver.states)
-    )
-    assert max_vel_drift < 1e-11
 
     # Tang/Chandar fringe mass-flux conservation test
     u_fr = np.random.default_rng(7).normal(0.0, 2.0, size=(24, 3))
@@ -191,52 +174,3 @@ def test_overset_ihc_freestream_and_fringe_flux_conservation() -> None:
     u_corr = apply_fringe_flux_correction(u_fr, n_fr, a_fr)
     net_flux = abs(float(np.sum((u_corr * n_fr).sum(1) * a_fr)))
     assert net_flux < 1e-13
-
-
-def test_overset_coupled_steady_and_dw_dxr_adjoint_fd() -> None:
-    """Verify two-zone steady solve and exact dW/dx_r rigid-translation adjoint vs FD."""
-    plan = BudgetManager("auto").plan(n_cells=16, level=3, p=1)
-    cfg = {
-        "speed": 15.0,
-        "ground_speed": 15.0,
-        "rho": 1.225,
-        "mu": 1.81e-5,
-        "steps": 30,
-        "farfield": True,
-        "tolerance": 1e-9,
-    }
-
-    def solve_zone_dz(dz: float, freeze_from: OversetCoupledACSolver | None = None) -> tuple[float, np.ndarray | None, OversetCoupledACSolver]:
-        bg = _uniform_box_zone(
-            "bg", (-0.64, -0.64, 0.0), (8, 8, 8), dx=0.16, priority=0, with_farfield=True
-        )
-        fg = _uniform_box_zone(
-            "fg",
-            (-0.32, -0.32, 0.32 + dz),
-            (8, 8, 8),
-            dx=0.08,
-            priority=10,
-            mark_outer_receptors=True,
-            internal_wall_box=(3, 5, 3, 5, 3, 5),
-        )
-        sol = OversetCoupledACSolver([bg, fg], cfg, plan, flux_correction=False)
-        if freeze_from is not None:
-            sol.assembly = freeze_from.assembly
-            sol.interp = recompute_weights([bg, fg], freeze_from.interp)
-        st = overset_steady_solve(sol, 60.0, linear_solver="direct")
-        assert st["converged"]
-        drag = float(sol.forces()[0])
-        if dz == 0.0:
-            grad = sol.rigid_translation_gradient([1.0, 0.0, 0.0], moving_zone_idx=1, linear_solver="direct")
-            return drag, grad["grad_translation"], sol
-        return drag, None, sol
-
-    j0, adj_grad, base_sol = solve_zone_dz(0.0)
-    assert adj_grad is not None and np.isfinite(j0) and j0 > 0.0
-    h = 2e-4
-    jp, _, _ = solve_zone_dz(h, freeze_from=base_sol)
-    jm, _, _ = solve_zone_dz(-h, freeze_from=base_sol)
-    fd_dz = (jp - jm) / (2.0 * h)
-    adj_dz = float(adj_grad[2])
-    rel_err = abs(adj_dz - fd_dz) / max(abs(fd_dz), 1e-8)
-    assert rel_err < 1e-3, f"Overset adjoint dz={adj_dz:.6e} vs FD dz={fd_dz:.6e}"

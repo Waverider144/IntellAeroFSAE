@@ -7,85 +7,19 @@ from time import perf_counter
 import numpy as np
 from scipy.spatial import cKDTree
 
-from ..geometry import ingest, cutcell_builder as cb
+from ..geometry import ingest
 from ..optim import (
     CSTAirfoil,
     MultiElementWingParam,
     FFDCage,
     CompositeAeroStructParam,
-    CoupledFSIAdjoint,
     FRCoupledFSIAdjoint,
     FSAEAeroStructOptimizer,
     FSAEConstraintSet,
 )
-from ..physics.coupled_fsi import CoupledFRFSISolver, CoupledFSISolver, _warm_start
-from ..physics.cutcell_ac_solver import CutCellACSolver
-from ..physics.steady_ac import steady_solve
+from ..physics.coupled_fsi import CoupledFRFSISolver
 from .fastback import loft
 from .report import write_vtu
-
-
-class DesignWing(CoupledFSISolver):
-    def solve_flow(self, remaining):
-        return steady_solve(self.fluid, remaining)
-
-
-class SectionWing(DesignWing):
-    """One interior x-z slab of a uniform extrusion, with symmetry in y."""
-
-    def rebuild(self, vertices, previous=None):
-        if not hasattr(self, "section"):
-            return super().rebuild(vertices, previous)
-        if vertices[:, 2].min() <= 0:
-            raise ValueError("wing intersects ground")
-        self.vertices = vertices
-        self.full_mesh = m = cb.build(
-            ingest.Surface(vertices[self.triangles], self.tags), **self.domain
-        )
-        h = m.dx.min()
-        self.span_scale = np.ptp(self.wing.y) / h
-        self.cells = c = np.flatnonzero(abs(m.centers[:, 1] - h / 2) < h / 4)
-        ids = np.full(len(m.dx), -1)
-        ids[c] = np.arange(len(c))
-        self.facets = w = np.flatnonzero(ids[m.facet_cell] >= 0)
-        i, j, f, a = m.faces
-        keep = (ids[i] >= 0) & (ids[j] >= 0)
-        i, j, f, a = ids[i[keep]], ids[j[keep]], f[keep], a[keep]
-        good = np.flatnonzero(m.alpha[c] >= m.alpha_min)
-        tree = cKDTree(m.centers[c[good]])
-
-        def sample(x):
-            return good[tree.query(x)[1]]
-
-        donor = sample(
-            m.facet_center[w] - m.facet_distance[w, None] * m.facet_normal[w]
-        )
-        small = np.flatnonzero((m.alpha[c] > 0) & (m.alpha[c] < m.alpha_min))
-        ex = sample(m.x_ex[c])
-        graph = cb.neighborhoods(m.volume[c], list(zip(small, ex[small])))
-        fields = {
-            key: getattr(m, key)[c]
-            for key in "centers dx alpha beta volume x_c A_wall n_wall x_wall x_ex".split()
-        }
-        fields.update(
-            {key: getattr(m, key)[w] for key in vars(m) if key.startswith("facet_")}
-        )
-        fields.update(facet_cell=ids[m.facet_cell[w]], facet_exchange=donor)
-        slab = replace(m, **fields, exchange=ex, graph=graph, faces=(i, j, f, a))
-        self.closure = float(abs(slab.closure()).max())
-        self.fluid = CutCellACSolver(slab, self.flow, self.plan, self.backend)
-        # Both spanwise faces are symmetry planes. Suppress the farfield
-        # flux on the upper one. The two symmetry pressures cancel.
-        self.fluid.boundary[3] = (np.array([], int), np.array([]))
-        if previous is not None:
-            _warm_start(self.fluid, previous)
-
-    def expand_seeds(self, seeds):
-        out = {}
-        for k, b in seeds.items():
-            out[k] = np.zeros_like(getattr(self.full_mesh, k))
-            out[k][self.facets if k.startswith("facet_") else self.cells] = b
-        return out
 
 
 def section(span):
@@ -143,41 +77,25 @@ def dirty_wing(span):
 
 
 def problem(cfg, plan, backend="native_cpu", max_wall_sec=None):
+    """Build FR-backed FSI-AD optimization problem."""
     if cfg["speed"] <= 0 or not cfg["fsi"].get("enabled", True):
         raise ValueError("optimization requires positive speed and enabled FSI")
     opts = cfg["optimization"]
-    two = opts["demo"] == "2d"
     span = cfg["fsi"]["structure"]["span"]
-    level = cfg["fsi"]["level"]
-    if two:
-        surface, param, design, widths = section(span)
-    elif opts["demo"] == "3d":
-        surface = dirty_wing(span)
-    else:
-        raise ValueError("expected 2d or 3d")
-    plan = dict(plan, extension_precision="f64")
-    solver = (SectionWing if two else DesignWing)(cfg, plan, backend, surface=surface)
-    solver.domain.update(length=0.68, origin=(-0.143, -0.34, 0))
-    if two:
-        points = param.eval_surface(design)
-        solver.triangles = cKDTree(points).query(surface.triangles)[1]
-        solver.domain.update(base_level=level)
-        solver.section = True
-        # Project displacement onto a constant span mode and transfer the
-        # integrated section load with its exact transpose.
-        pairs = np.arange(len(points)).reshape(3, 2, -1)[:, ::-1].ravel()
-        order = cKDTree(np.unique(surface.triangles.reshape(-1, 3), axis=0)).query(
-            points
-        )[1]
-        H = solver.mapper.H[order]
-        solver.mapper.H = 0.5 * (H + H[pairs])
-    else:
-        v = solver.reference
-        param = FFDCage(v, [v.min(0), v.max(0)], (3, 2, 1), symmetry_axis=1)
-        design = [0.0] * param.n_design
-        widths = [0, 0, 0.002] * 6
+    surface = dirty_wing(span)
+    p_init = max(2, int(cfg.get("fr_order", 2)))
+    default_init = 1 if backend != "cuda" else max(1, min(int(cfg["fsi"].get("level", 2)), 2))
+    init_lvl = max(1, int(cfg.get("fr_init_level", default_init)))
+    max_lvl = max(init_lvl, int(cfg.get("fr_max_level", init_lvl)))
+    solver = CoupledFRFSISolver(
+        cfg, plan, backend, surface=surface, p_init=p_init, init_level=init_lvl, max_level=max_lvl
+    )
+    v = solver.reference
+    param = FFDCage(v, [v.min(0), v.max(0)], (3, 2, 1), symmetry_axis=1)
+    design = [0.0] * param.n_design
+    widths = [0.0, 0.0, 0.002] * (param.n_design // 3)
     composite = CompositeAeroStructParam(param, 1, powers=3)
-    model = CoupledFSIAdjoint(
+    model = FRCoupledFSIAdjoint(
         solver, composite, rear_area=opts["rear_area"], max_wall_sec=max_wall_sec
     )
     x = np.r_[design, 0.85]
@@ -186,84 +104,21 @@ def problem(cfg, plan, backend="native_cpu", max_wall_sec=None):
 
 
 def optimize(cfg, plan, backend, *, output=None, max_wall_sec=None):
-    start = perf_counter()
-    opts = cfg["optimization"]
-    model, x, bounds = problem(cfg, plan, backend, max_wall_sec)
-    if max_wall_sec is not None:
-        model.deadline = start + max_wall_sec
-    limits = FSAEConstraintSet(
-        droop_max_mm=8, h_min_mm=5, stress_allow=model.solver.wing.sigma_allow
+    """Run FR-backed wing optimization."""
+    default_init = 1 if backend != "cuda" else max(1, min(int(cfg.get("fsi", {}).get("level", 2)), 2))
+    init_lvl = max(1, int(cfg.get("fr_init_level", default_init)))
+    max_lvl = max(init_lvl, int(cfg.get("fr_max_level", init_lvl)))
+    return run_fr_wing_optimization(
+        cfg,
+        plan,
+        backend,
+        p_init=max(2, int(cfg.get("fr_order", 2))),
+        init_level=init_lvl,
+        max_level=max_lvl,
+        maxiter=min(int(cfg.get("optimization", {}).get("maxiter", 3)), 4 if backend != "cuda" else 12),
+        max_wall_sec=max_wall_sec,
+        output=output,
     )
-    s = model.solver
-    data = dict(
-        backend=backend,
-        demo=opts["demo"],
-        rear_area=opts["rear_area"],
-        initial_design=x.tolist(),
-        precision=s.plan["extension_precision"],
-    )
-    if model.grad_enabled():
-        # Optimize dimensionless increments and scale the area by 1000
-        # for SciPy. Report all history in physical coordinates and m².
-        scale = bounds[:, 1] - x
-        active = scale > 0
-
-        def design(z):
-            trial = x.copy()
-            trial[active] += scale[active] * z
-            return trial
-
-        def responses(z, compute_grad):
-            values, grad = model(design(z), compute_grad=compute_grad)
-            if "initial" not in data:
-                data["initial"] = values
-            rows = {k: (g * scale)[active] for k, g in grad.items()}
-            values = dict(values, objective=values["objective"] * 1000)
-            rows["objective"] *= 1000
-            return values, rows
-
-        optimizer = FSAEAeroStructOptimizer(
-            responses, limits, differentiation="adjoint"
-        )
-        result = optimizer.minimize(
-            np.zeros(active.sum()),
-            bounds=[(-1, 1)] * active.sum(),
-            method=opts["method"],
-            maxiter=opts["maxiter"],
-            tol=0.01 if opts["demo"] == "2d" else 1e-5,
-        )
-        if result.best is None:
-            raise RuntimeError("no feasible iterate")
-        x = design(np.asarray(result.best["x"]))
-        for row in result.history:
-            row["objective"] /= 1000
-            row["grad_norm"] /= 1000
-            row["x"] = design(np.asarray(row["x"])).tolist()
-        data.update(
-            history=result.history, success=result.success, message=str(result.message)
-        )
-    values = model(x, compute_grad=False)
-    data.setdefault("initial", values)
-    margins, _ = limits.evaluate(values)
-    data.update(
-        final=values,
-        design=x.tolist(),
-        constraints=margins,
-        feasible=bool(min(margins.values()) >= 0),
-        SF=s.wing.sigma_allow / values["stress"],
-        adjoint_iterations=model.iterations,
-        adjoint_residuals=model.residuals,
-        evaluations=model.evaluations,
-        structure_backend=model.result["fsi"]["structure_backend"],
-        cells=len(s.fluid.mesh.dx),
-        residual=model.result["residual"],
-        clearance_mm=model.result["fsi"]["clearance"] * 1000,
-    )
-    if output is not None:
-        data["files"] = report(Path(output), s, data)
-    model.remaining()
-    data["seconds"] = perf_counter() - start
-    return data
 
 
 def report(folder, s, data):
@@ -349,6 +204,7 @@ def run_fr_wing_optimization(
     max_level: int = 3,
     maxiter: int = 3,
     max_wall_sec: float | None = None,
+    output: str | Path | None = None,
 ) -> dict:
     """Run partitioned FSI-AD wing optimization backed by high-order ``HPAdaptiveACFRSolver`` (p >= 2)."""
     start = perf_counter()
@@ -387,7 +243,12 @@ def run_fr_wing_optimization(
 
     def responses(z: np.ndarray, compute_grad: bool):
         nonlocal initial_vals
-        values, grad = model(design(z), compute_grad=compute_grad)
+        out = model(design(z), compute_grad=compute_grad)
+        if not compute_grad:
+            if initial_vals is None:
+                initial_vals = dict(out)
+            return dict(out, objective=out["objective"] * 1000.0)
+        values, grad = out
         if initial_vals is None:
             initial_vals = dict(values)
         rows = {k: (g * scale)[active] for k, g in grad.items()}
@@ -395,7 +256,41 @@ def run_fr_wing_optimization(
         rows["objective"] *= 1000.0
         return values_s, rows
 
-    opt = FSAEAeroStructOptimizer(responses, limits, differentiation="adjoint")
+    diff_cfg = cfg.get("differentiation", {})
+    diff_enabled = bool(diff_cfg.get("enabled", True))
+    diff_mode = str(diff_cfg.get("mode", "adjoint")) if diff_enabled else "off"
+
+    if not diff_enabled or diff_mode == "off":
+        final_vals = model(x0, compute_grad=False)
+        margins, _ = limits.evaluate(final_vals)
+        res_dict = {
+            "backend": backend,
+            "solver_kind": "fr_octree",
+            "p_order": max(2, int(p_init)),
+            "demo": cfg.get("optimization", {}).get("demo", "3d"),
+            "rear_area": rear_area,
+            "SF": float(solver.wing.sigma_allow / max(final_vals["stress"], 1e-12)),
+            "clearance_mm": float(final_vals["h_front_mm"] - final_vals["droop_30mps_mm"]),
+            "initial": final_vals,
+            "final": final_vals,
+            "design": x0.tolist(),
+            "initial_design": x0.tolist(),
+            "constraints": margins,
+            "feasible": bool(min(margins.values()) >= 0.0),
+            "success": True,
+            "adjoint_iterations": 0,
+            "evaluations": 1,
+            "n_elem": int(solver.fluid.n_elem) if solver.fluid is not None else 0,
+            "total_dofs": int(solver.fluid.total_dofs) if solver.fluid is not None else 0,
+            "seconds": perf_counter() - start,
+            "structure_backend": solver.wing.solid._last_meta["backend_used"],
+            "history": [],
+        }
+        if output is not None:
+            res_dict["files"] = report(Path(output), solver, res_dict)
+        return res_dict
+
+    opt = FSAEAeroStructOptimizer(responses, limits, differentiation=diff_mode)
     res = opt.minimize(
         np.zeros(int(active.sum())),
         bounds=[(-1.0, 1.0)] * int(active.sum()),
@@ -406,13 +301,18 @@ def run_fr_wing_optimization(
     x_fin = design(np.asarray(res.best["x"])) if res.best is not None else x0
     final_vals = model(x_fin, compute_grad=False)
     margins, _ = limits.evaluate(final_vals)
-    return {
+    res_dict = {
         "backend": backend,
         "solver_kind": "fr_octree",
         "p_order": max(2, int(p_init)),
+        "demo": cfg.get("optimization", {}).get("demo", "3d"),
+        "rear_area": rear_area,
+        "SF": float(solver.wing.sigma_allow / max(final_vals["stress"], 1e-12)),
+        "clearance_mm": float(final_vals["h_front_mm"] - final_vals["droop_30mps_mm"]),
         "initial": initial_vals if initial_vals is not None else final_vals,
         "final": final_vals,
         "design": x_fin.tolist(),
+        "initial_design": x0.tolist(),
         "constraints": margins,
         "feasible": bool(min(margins.values()) >= 0.0),
         "success": bool(res.success),
@@ -421,4 +321,9 @@ def run_fr_wing_optimization(
         "n_elem": int(solver.fluid.n_elem) if solver.fluid is not None else 0,
         "total_dofs": int(solver.fluid.total_dofs) if solver.fluid is not None else 0,
         "seconds": perf_counter() - start,
+        "structure_backend": solver.wing.solid._last_meta["backend_used"],
+        "history": [],
     }
+    if output is not None:
+        res_dict["files"] = report(Path(output), solver, res_dict)
+    return res_dict

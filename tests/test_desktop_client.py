@@ -34,7 +34,7 @@ def test_desktop_backend_detection_order(monkeypatch):
 
 def test_desktop_backend_detection_unmocked():
     chosen = desktop.detect_desktop_backend("auto")
-    assert chosen in ("webview", "qt", "app", "tk")
+    assert chosen in ("webview", "qt", "qt_gl", "app", "tk")
 
 
 def test_desktop_app_mode_launches_standalone_window_and_cleans_up(monkeypatch):
@@ -93,7 +93,7 @@ def test_tk_math_helpers_and_optional_window_smoke():
             root, StudioAppState(preset_path="presets/fsae_pipeline.yaml")
         )
         root.update_idletasks()
-        assert len(app.catalog) == 6
+        assert len(app.catalog) == 7
         assert len(app.pipeline_snap["stages"]) == 7
         assert len(app.step_buttons) == 7
     finally:

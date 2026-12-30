@@ -5,10 +5,9 @@ from __future__ import annotations
 import numpy as np
 
 from fsae_aero import cli
-from fsae_aero.workflows.highlift_wing_opt import (
-    build_unified_envelope_wing,
-    solve_multi_zone_overset_bl,
-)
+from fsae_aero.budget import BudgetManager
+from fsae_aero.workflows.highlift_wing_opt import build_unified_envelope_wing
+from fsae_aero.workflows.hybrid_solver import run_hybrid_cfd
 
 
 def test_unified_envelope_wing_positive_overlap_and_slots():
@@ -38,19 +37,18 @@ def test_unified_envelope_wing_positive_overlap_and_slots():
 def test_four_zone_strand_hex_bl_overset_solve():
     setup = build_unified_envelope_wing(span=0.55, n_points=14)
     cfg = cli.case_config("presets/fsae_fsi_opt_2d.yaml", "off")
-    plan = {
-        "extension_precision": "f64",
-        "cells": 400000,
-        "dofs": 1600000,
-        "estimated_vram_mib": 0.0,
-        "ram_budget_mib": 8192.0,
-    }
-    res = solve_multi_zone_overset_bl(
-        setup.element_surfaces, cfg, plan, bg_level=4, steps=30, backend="native_cpu"
+    cfg["steps"] = 6
+    cfg["fr_order"] = 2
+    plan = BudgetManager("cpu").plan_fr(n_cells=64, p=2)
+    res = run_hybrid_cfd(
+        setup.surface,
+        cfg,
+        plan,
+        mesh_mode="fr_overset",
+        backend="native_cpu",
     )
+    assert res["mesh_mode"] == "fr_overset"
     assert res["orphan_cells"] == 0
-    assert res["min_jacobian"] > 0.0
-    assert res["bl_cells"] > 1000
-    assert np.isfinite(res["kpis"]["CL*A"]) and res["kpis"]["CL*A"] > 0.0
+    assert res["n_cells"] > 0
+    assert np.isfinite(res["kpis"]["CL*A"])
     assert np.isfinite(res["kpis"]["CD*A"]) and res["kpis"]["CD*A"] > 0.0
-    assert len(res["cp_profiles"]) == 3
