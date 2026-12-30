@@ -10,7 +10,7 @@ import numpy as np
 
 from ..geometry.components import MaskedComponentParam, select_component_box, write_stl
 from ..geometry.ingest import Surface
-from ..optim import FFDCage, FSAEAeroStructOptimizer, RigidAeroAdjoint
+from ..optim import FFDCage, FRRigidAeroAdjoint, FSAEAeroStructOptimizer, RigidAeroAdjoint
 from .report import write_vtu
 
 
@@ -27,12 +27,16 @@ def optimize_cad_component(
     symmetry_axis: int | None = 1,
     maxiter: int = 5,
     linear_solver: str = "auto",
+    solver_backend: str = "cutcell",
+    p_init: int = 2,
     output_dir: Path | str | None = None,
     max_wall_sec: float | None = None,
 ) -> dict[str, Any]:
     """Run pure-fluid discrete adjoint optimization on a selected region of an external CAD surface."""
     if mode not in ("ffd", "rigid_rig"):
         raise ValueError(f"Unsupported CAD optimization mode '{mode}'; expected 'ffd' or 'rigid_rig'")
+    if solver_backend not in ("cutcell", "fr"):
+        raise ValueError(f"Unsupported solver_backend '{solver_backend}'; expected 'cutcell' or 'fr'")
     nodes, ids = np.unique(surface.triangles.reshape(-1, 3), axis=0, return_inverse=True)
     triangles = ids.reshape(-1, 3)
 
@@ -86,18 +90,35 @@ def optimize_cad_component(
                 ]
             )
 
-    model = RigidAeroAdjoint(
-        nodes,
-        triangles,
-        surface.tags,
-        param,
-        cfg,
-        plan,
-        backend,
-        domain=domain,
-        linear_solver=linear_solver,
-        max_wall_sec=max_wall_sec,
-    )
+    if solver_backend == "fr":
+        model: Any = FRRigidAeroAdjoint(
+            nodes,
+            triangles,
+            surface.tags,
+            param,
+            cfg,
+            plan,
+            backend,
+            domain=domain,
+            p_init=max(2, int(p_init)),
+            init_level=level,
+            max_level=level,
+            linear_solver=linear_solver,
+            max_wall_sec=max_wall_sec,
+        )
+    else:
+        model = RigidAeroAdjoint(
+            nodes,
+            triangles,
+            surface.tags,
+            param,
+            cfg,
+            plan,
+            backend,
+            domain=domain,
+            linear_solver=linear_solver,
+            max_wall_sec=max_wall_sec,
+        )
     opt = FSAEAeroStructOptimizer(
         model,
         constraints=None,
@@ -115,10 +136,13 @@ def optimize_cad_component(
     final_metrics = model.forward(res.x)
     ac = model.fluid
     assert ac is not None
-    cp_facet = 2.0 * ac.state[ac.mesh.facet_cell, 0] / (ac.speed**2)
-    area_tri = np.bincount(ac.mesh.facet_source, ac.mesh.facet_area, minlength=len(triangles))
-    tot_tri = np.bincount(ac.mesh.facet_source, ac.mesh.facet_area * cp_facet, minlength=len(triangles))
-    cp_tri = np.divide(tot_tri, area_tri, out=np.zeros(len(triangles)), where=area_tri > 0)
+    if solver_backend == "fr":
+        cp_tri = ac.sample_surface_cp(Surface(opt_verts[triangles], surface.tags))
+    else:
+        cp_facet = 2.0 * ac.state[ac.mesh.facet_cell, 0] / (ac.speed**2)
+        area_tri = np.bincount(ac.mesh.facet_source, ac.mesh.facet_area, minlength=len(triangles))
+        tot_tri = np.bincount(ac.mesh.facet_source, ac.mesh.facet_area * cp_facet, minlength=len(triangles))
+        cp_tri = np.divide(tot_tri, area_tri, out=np.zeros(len(triangles)), where=area_tri > 0)
 
     init_h = res.history[0]
     init_cla = float(init_h["objective"])
@@ -142,6 +166,8 @@ def optimize_cad_component(
 
     summary = {
         "cad_component_opt": True,
+        "solver_backend": solver_backend,
+        "p_order": max(2, int(p_init)) if solver_backend == "fr" else 1,
         "region": region,
         "mode": mode,
         "linear_solver": linear_solver,

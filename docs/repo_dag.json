@@ -2,10 +2,10 @@
   "schema_version": "intellaero-fsae.repo-dag/1",
   "meta": {
     "project": "IntellAero-FSAE",
-    "python_module_count": 90,
-    "internal_edge_count": 274,
+    "python_module_count": 91,
+    "internal_edge_count": 283,
     "cycle_count": 2,
-    "test_file_count": 46,
+    "test_file_count": 47,
     "hard_invariants": [
       "Approach 2A boundary: ONLY src/fsae_aero/compat.py may import intellfoam (enforced by tests/test_repo_hygiene_2a.py).",
       "Zero-overhead AD switch: --diff off bypasses adjoint allocations and solves completely.",
@@ -95,6 +95,7 @@
       "fsae_aero.physics.coupled_fsi",
       "fsae_aero.physics.cutcell_ac_solver",
       "fsae_aero.physics.dynamic_vehicle",
+      "fsae_aero.physics.fr_adjoint",
       "fsae_aero.physics.hp_ac_fr_solver",
       "fsae_aero.physics.ibm_ac_solver",
       "fsae_aero.physics.ibm_adjoint",
@@ -545,6 +546,10 @@
     },
     {
       "from": "fsae_aero.optim.fsi_adjoint",
+      "to": "fsae_aero.geometry.sdf_field"
+    },
+    {
+      "from": "fsae_aero.optim.fsi_adjoint",
       "to": "fsae_aero.geometry.sensitivity"
     },
     {
@@ -554,6 +559,14 @@
     {
       "from": "fsae_aero.optim.fsi_adjoint",
       "to": "fsae_aero.physics.cutcell_ac_solver"
+    },
+    {
+      "from": "fsae_aero.optim.fsi_adjoint",
+      "to": "fsae_aero.physics.fr_adjoint"
+    },
+    {
+      "from": "fsae_aero.optim.fsi_adjoint",
+      "to": "fsae_aero.physics.hp_ac_fr_solver"
     },
     {
       "from": "fsae_aero.optim.fsi_adjoint",
@@ -733,6 +746,10 @@
     },
     {
       "from": "fsae_aero.physics",
+      "to": "fsae_aero.physics.fr_adjoint"
+    },
+    {
+      "from": "fsae_aero.physics",
       "to": "fsae_aero.physics.hp_ac_fr_solver"
     },
     {
@@ -765,7 +782,19 @@
     },
     {
       "from": "fsae_aero.physics.coupled_fsi",
+      "to": "fsae_aero.geometry.sdf_field"
+    },
+    {
+      "from": "fsae_aero.physics.coupled_fsi",
       "to": "fsae_aero.physics.cutcell_ac_solver"
+    },
+    {
+      "from": "fsae_aero.physics.coupled_fsi",
+      "to": "fsae_aero.physics.fr_adjoint"
+    },
+    {
+      "from": "fsae_aero.physics.coupled_fsi",
+      "to": "fsae_aero.physics.hp_ac_fr_solver"
     },
     {
       "from": "fsae_aero.physics.coupled_fsi",
@@ -798,6 +827,14 @@
     {
       "from": "fsae_aero.physics.cutcell_ac_solver",
       "to": "fsae_aero.physics.turbulence"
+    },
+    {
+      "from": "fsae_aero.physics.fr_adjoint",
+      "to": "fsae_aero.budget"
+    },
+    {
+      "from": "fsae_aero.physics.fr_adjoint",
+      "to": "fsae_aero.physics.hp_ac_fr_solver"
     },
     {
       "from": "fsae_aero.physics.hp_ac_fr_solver",
@@ -1296,6 +1333,7 @@
         "fsae_aero.parallel.krylov",
         "fsae_aero.physics.coupled_fsi",
         "fsae_aero.physics.cutcell_ac_solver",
+        "fsae_aero.physics.fr_adjoint",
         "fsae_aero.physics.ibm_ac_solver",
         "fsae_aero.physics.ibm_adjoint",
         "fsae_aero.physics.steady_ac",
@@ -1307,6 +1345,7 @@
         "tests/test_blind_scheduler.py",
         "tests/test_cad_component_adjoint.py",
         "tests/test_dynamic_fsae.py",
+        "tests/test_fr_adjoint.py",
         "tests/test_gate0_foundation.py",
         "tests/test_gate1_cutcell_srd.py",
         "tests/test_gate2_fsi_aeromap.py",
@@ -1542,6 +1581,7 @@
         "tests/test_catpart_e2e.py",
         "tests/test_drivaer_highres_geometry.py",
         "tests/test_dynamic_fsae.py",
+        "tests/test_fr_adjoint.py",
         "tests/test_fsae_front_wing_geometry.py",
         "tests/test_gate1_cutcell_srd.py",
         "tests/test_gate3_fsi_adjoint_opt.py",
@@ -1790,6 +1830,7 @@
         "tests/test_cad_component_adjoint.py",
         "tests/test_catpart_e2e.py",
         "tests/test_dynamic_fsae.py",
+        "tests/test_fr_adjoint.py",
         "tests/test_gate1_cutcell_srd.py",
         "tests/test_gate3_fsi_adjoint_opt.py",
         "tests/test_hex_bl_strand.py",
@@ -1818,9 +1859,11 @@
       ],
       "imported_by": [
         "fsae_aero.cli",
+        "fsae_aero.optim.fsi_adjoint",
         "fsae_aero.overset.assembly",
         "fsae_aero.overset.coupled_solver",
         "fsae_aero.parallel.distributed_solver",
+        "fsae_aero.physics.coupled_fsi",
         "fsae_aero.physics.ibm_ac_solver",
         "fsae_aero.workflows.highlift_wing_opt",
         "fsae_aero.workflows.hybrid_solver",
@@ -1829,6 +1872,7 @@
       "related_tests": [
         "tests/test_3d_mstrand_overset.py",
         "tests/test_blind_scheduler.py",
+        "tests/test_fr_adjoint.py",
         "tests/test_fsae_front_wing_geometry.py",
         "tests/test_hp_ac_fr_solver.py",
         "tests/test_ibm_wm_adjoint.py",
@@ -2177,7 +2221,7 @@
       "id": "fsae_aero.optim",
       "path": "src/fsae_aero/optim/__init__.py",
       "layer": "L4_optim_post_validation",
-      "lines": 23,
+      "lines": 30,
       "docstring": "Independent shape maps and constrained aerostructural optimization.",
       "classes": [],
       "public_functions": [],
@@ -2194,6 +2238,7 @@
       "related_tests": [
         "tests/test_cad_component_adjoint.py",
         "tests/test_camber_thickness_cst.py",
+        "tests/test_fr_adjoint.py",
         "tests/test_gate3_optim_units.py",
         "tests/test_tolerance_sensitivity.py"
       ]
@@ -2221,12 +2266,14 @@
       "id": "fsae_aero.optim.fsi_adjoint",
       "path": "src/fsae_aero/optim/fsi_adjoint.py",
       "layer": "L4_optim_post_validation",
-      "lines": 412,
+      "lines": 867,
       "docstring": "Partitioned discrete adjoint on a fixed material interface.",
       "classes": [
         "LoadTransfer",
         "CoupledFSIAdjoint",
-        "RigidAeroAdjoint"
+        "RigidAeroAdjoint",
+        "FRRigidAeroAdjoint",
+        "FRCoupledFSIAdjoint"
       ],
       "public_functions": [
         "stress_partials"
@@ -2237,9 +2284,12 @@
         "fsae_aero.geometry",
         "fsae_aero.geometry.cutcell_builder",
         "fsae_aero.geometry.ingest",
+        "fsae_aero.geometry.sdf_field",
         "fsae_aero.geometry.sensitivity",
         "fsae_aero.physics.coupled_fsi",
         "fsae_aero.physics.cutcell_ac_solver",
+        "fsae_aero.physics.fr_adjoint",
+        "fsae_aero.physics.hp_ac_fr_solver",
         "fsae_aero.physics.steady_ac"
       ],
       "imported_by": [
@@ -2589,11 +2639,12 @@
       "id": "fsae_aero.physics",
       "path": "src/fsae_aero/physics/__init__.py",
       "layer": "L2_physics",
-      "lines": 5,
-      "docstring": "IntellAero FSAE physics solvers (high-order AC-FR, h/p-AMR, cut-cell, IBM, FSI).",
+      "lines": 13,
+      "docstring": "IntellAero FSAE physics solvers (high-order AC-FR, h/p-AMR, smooth SDF adjoint).",
       "classes": [],
       "public_functions": [],
       "imports_internal": [
+        "fsae_aero.physics.fr_adjoint",
         "fsae_aero.physics.hp_ac_fr_solver"
       ],
       "imported_by": [
@@ -2605,6 +2656,7 @@
       ],
       "related_tests": [
         "tests/test_audit_hardening.py",
+        "tests/test_fr_adjoint.py",
         "tests/test_gate1_cutcell_srd.py",
         "tests/test_gate3_fsi_adjoint_opt.py",
         "tests/test_tble_wall_model.py"
@@ -2632,10 +2684,11 @@
       "id": "fsae_aero.physics.coupled_fsi",
       "path": "src/fsae_aero/physics/coupled_fsi.py",
       "layer": "L2_physics",
-      "lines": 247,
+      "lines": 593,
       "docstring": "Steady partitioned front wing. SI units, +x downstream and +z up.",
       "classes": [
-        "CoupledFSISolver"
+        "CoupledFSISolver",
+        "CoupledFRFSISolver"
       ],
       "public_functions": [],
       "imports_internal": [
@@ -2645,7 +2698,10 @@
         "fsae_aero.geometry.cutcell_builder",
         "fsae_aero.geometry.fsi_mapper",
         "fsae_aero.geometry.ingest",
+        "fsae_aero.geometry.sdf_field",
         "fsae_aero.physics.cutcell_ac_solver",
+        "fsae_aero.physics.fr_adjoint",
+        "fsae_aero.physics.hp_ac_fr_solver",
         "fsae_aero.physics.struct_wing_fem",
         "fsae_aero.workflows.fastback"
       ],
@@ -2656,6 +2712,7 @@
         "fsae_aero.workflows.wing"
       ],
       "related_tests": [
+        "tests/test_fr_adjoint.py",
         "tests/test_gate2_fsi_aeromap.py"
       ]
     },
@@ -2726,10 +2783,34 @@
       ]
     },
     {
+      "id": "fsae_aero.physics.fr_adjoint",
+      "path": "src/fsae_aero/physics/fr_adjoint.py",
+      "layer": "L2_physics",
+      "lines": 454,
+      "docstring": "Steady JFNK/Newton solver and smooth SDF discrete adjoint for HPAdaptiveACFRSolver.",
+      "classes": [
+        "FRLinearization",
+        "FRDiscreteAdjoint"
+      ],
+      "public_functions": [
+        "fr_steady_solve"
+      ],
+      "imports_internal": [
+        "fsae_aero.budget",
+        "fsae_aero.physics.hp_ac_fr_solver"
+      ],
+      "imported_by": [
+        "fsae_aero.optim.fsi_adjoint",
+        "fsae_aero.physics",
+        "fsae_aero.physics.coupled_fsi"
+      ],
+      "related_tests": []
+    },
+    {
       "id": "fsae_aero.physics.hp_ac_fr_solver",
       "path": "src/fsae_aero/physics/hp_ac_fr_solver.py",
       "layer": "L2_physics",
-      "lines": 1768,
+      "lines": 1964,
       "docstring": "High-order VCJH/ESFR Artificial Compressibility solver with genuine h/p-AMR.",
       "classes": [
         "HPACFRConfig",
@@ -2743,7 +2824,10 @@
         "fsae_aero.compat"
       ],
       "imported_by": [
-        "fsae_aero.physics"
+        "fsae_aero.optim.fsi_adjoint",
+        "fsae_aero.physics",
+        "fsae_aero.physics.coupled_fsi",
+        "fsae_aero.physics.fr_adjoint"
       ],
       "related_tests": [
         "tests/test_hp_ac_fr_solver.py"
@@ -3315,7 +3399,7 @@
       "id": "fsae_aero.workflows.cad_optimize",
       "path": "src/fsae_aero/workflows/cad_optimize.py",
       "layer": "L5_workflows",
-      "lines": 173,
+      "lines": 199,
       "docstring": "Local CAD component parametric adjoint optimization (FFDCage & Rigid Rig) + STL/VTU export.",
       "classes": [],
       "public_functions": [
@@ -3332,7 +3416,8 @@
         "fsae_aero.workflows.pipeline"
       ],
       "related_tests": [
-        "tests/test_cad_component_adjoint.py"
+        "tests/test_cad_component_adjoint.py",
+        "tests/test_fr_adjoint.py"
       ]
     },
     {
@@ -3383,6 +3468,7 @@
         "tests/test_amr_hp_cutcell.py",
         "tests/test_cad_component_adjoint.py",
         "tests/test_dynamic_fsae.py",
+        "tests/test_fr_adjoint.py",
         "tests/test_gate1_cutcell_srd.py",
         "tests/test_multilevel_cutcell_amr.py",
         "tests/test_tble_wall_model.py"
@@ -3392,7 +3478,7 @@
       "id": "fsae_aero.workflows.highlift_wing_opt",
       "path": "src/fsae_aero/workflows/highlift_wing_opt.py",
       "layer": "L5_workflows",
-      "lines": 346,
+      "lines": 441,
       "docstring": "Unified-envelope Katz Fig. 4-50 multi-element high-lift 2D wing optimization & Strand Hex-BL Overset verification.",
       "classes": [
         "UnifiedWingSetup"
@@ -3400,7 +3486,8 @@
       "public_functions": [
         "build_unified_envelope_wing",
         "solve_multi_zone_overset_bl",
-        "run_highlift_2d_overset_opt"
+        "run_highlift_2d_overset_opt",
+        "run_fr_highlift_optimization"
       ],
       "imports_internal": [
         "fsae_aero.geometry",
@@ -3456,7 +3543,7 @@
       "id": "fsae_aero.workflows.optimization",
       "path": "src/fsae_aero/workflows/optimization.py",
       "layer": "L5_workflows",
-      "lines": 338,
+      "lines": 424,
       "docstring": "Small steady wing design problems for the Gate 3 regression.",
       "classes": [
         "DesignWing",
@@ -3467,7 +3554,8 @@
         "dirty_wing",
         "problem",
         "optimize",
-        "report"
+        "report",
+        "run_fr_wing_optimization"
       ],
       "imports_internal": [
         "fsae_aero.geometry",
@@ -3765,7 +3853,7 @@
   "oversized_files": [
     {
       "path": "src/fsae_aero/physics/hp_ac_fr_solver.py",
-      "lines": 1768
+      "lines": 1964
     },
     {
       "path": "src/fsae_aero/gui/static/app.js",
@@ -3794,6 +3882,10 @@
     {
       "path": "src/fsae_aero/overset/coupled_solver.py",
       "lines": 890
+    },
+    {
+      "path": "src/fsae_aero/optim/fsi_adjoint.py",
+      "lines": 867
     },
     {
       "path": "src/fsae_aero/gui/static/style.css",
@@ -3832,6 +3924,7 @@
     "tests/test_desktop_client.py",
     "tests/test_drivaer_highres_geometry.py",
     "tests/test_dynamic_fsae.py",
+    "tests/test_fr_adjoint.py",
     "tests/test_fsae_front_wing_geometry.py",
     "tests/test_gate0_foundation.py",
     "tests/test_gate1_cutcell_srd.py",

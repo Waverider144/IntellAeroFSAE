@@ -14,10 +14,11 @@ from ..optim import (
     FFDCage,
     CompositeAeroStructParam,
     CoupledFSIAdjoint,
+    FRCoupledFSIAdjoint,
     FSAEAeroStructOptimizer,
     FSAEConstraintSet,
 )
-from ..physics.coupled_fsi import CoupledFSISolver, _warm_start
+from ..physics.coupled_fsi import CoupledFRFSISolver, CoupledFSISolver, _warm_start
 from ..physics.cutcell_ac_solver import CutCellACSolver
 from ..physics.steady_ac import steady_solve
 from .fastback import loft
@@ -336,3 +337,88 @@ def report(folder, s, data):
     )
     md.write_text("\n".join(lines))
     return dict(markdown=str(md), svg=str(svg), vtu=str(vtu))
+
+
+def run_fr_wing_optimization(
+    cfg: dict,
+    plan: dict,
+    backend: str = "native_cpu",
+    *,
+    p_init: int = 2,
+    init_level: int = 2,
+    max_level: int = 3,
+    maxiter: int = 3,
+    max_wall_sec: float | None = None,
+) -> dict:
+    """Run partitioned FSI-AD wing optimization backed by high-order ``HPAdaptiveACFRSolver`` (p >= 2)."""
+    start = perf_counter()
+    span = cfg["fsi"]["structure"]["span"]
+    surface = dirty_wing(span)
+    solver = CoupledFRFSISolver(
+        cfg,
+        plan,
+        backend,
+        surface=surface,
+        p_init=max(2, int(p_init)),
+        init_level=init_level,
+        max_level=max_level,
+    )
+    v = solver.reference
+    param = FFDCage(v, [v.min(0), v.max(0)], (3, 2, 1), symmetry_axis=1)
+    composite = CompositeAeroStructParam(param, 1, powers=3)
+    rear_area = float(cfg.get("optimization", {}).get("rear_area", 0.0))
+    model = FRCoupledFSIAdjoint(
+        solver, composite, rear_area=rear_area, max_wall_sec=max_wall_sec
+    )
+    x0 = np.r_[np.zeros(param.n_design), 0.85]
+    radius = np.r_[np.tile([0.0, 0.0, 0.002], param.n_design // 3), 0.14]
+    bounds = np.column_stack((x0 - radius, x0 + radius))
+    limits = FSAEConstraintSet(
+        droop_max_mm=8.0, h_min_mm=5.0, stress_allow=solver.wing.sigma_allow
+    )
+    scale = bounds[:, 1] - x0
+    active = scale > 0
+    initial_vals = None
+
+    def design(z: np.ndarray) -> np.ndarray:
+        trial = x0.copy()
+        trial[active] += scale[active] * z
+        return trial
+
+    def responses(z: np.ndarray, compute_grad: bool):
+        nonlocal initial_vals
+        values, grad = model(design(z), compute_grad=compute_grad)
+        if initial_vals is None:
+            initial_vals = dict(values)
+        rows = {k: (g * scale)[active] for k, g in grad.items()}
+        values_s = dict(values, objective=values["objective"] * 1000.0)
+        rows["objective"] *= 1000.0
+        return values_s, rows
+
+    opt = FSAEAeroStructOptimizer(responses, limits, differentiation="adjoint")
+    res = opt.minimize(
+        np.zeros(int(active.sum())),
+        bounds=[(-1.0, 1.0)] * int(active.sum()),
+        method="SLSQP",
+        maxiter=max(1, int(maxiter)),
+        tol=1e-5,
+    )
+    x_fin = design(np.asarray(res.best["x"])) if res.best is not None else x0
+    final_vals = model(x_fin, compute_grad=False)
+    margins, _ = limits.evaluate(final_vals)
+    return {
+        "backend": backend,
+        "solver_kind": "fr_octree",
+        "p_order": max(2, int(p_init)),
+        "initial": initial_vals if initial_vals is not None else final_vals,
+        "final": final_vals,
+        "design": x_fin.tolist(),
+        "constraints": margins,
+        "feasible": bool(min(margins.values()) >= 0.0),
+        "success": bool(res.success),
+        "adjoint_iterations": int(model.iterations),
+        "evaluations": int(model.evaluations),
+        "n_elem": int(solver.fluid.n_elem) if solver.fluid is not None else 0,
+        "total_dofs": int(solver.fluid.total_dofs) if solver.fluid is not None else 0,
+        "seconds": perf_counter() - start,
+    }
