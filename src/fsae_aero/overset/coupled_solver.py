@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 from scipy import sparse
+from scipy.spatial import cKDTree
 
 from ..budget import BudgetExceededError
 from ..geometry.sdf_field import SignedDistanceField
@@ -105,7 +106,12 @@ class OversetCoupledACSolver:
                     dt_lat = cfl_num * np.maximum(z.volumes, 1e-30) / np.maximum(
                         1.5 * (self.c + self.speed) * lat_area, 1e-30
                     )
-                    dt_cell = np.minimum(dt_lat, np.minimum(dt_cap, 4.0 * dt_area))
+                    dt_cell = np.minimum(dt_lat, np.minimum(dt_cap, 1.5 * dt_area))
+                elif z.srd_graph is not None:
+                    # Cut-Cell SRD background merges tiny cut cells to V_hat -> scale dt by cell dx
+                    dt_cell = cfl_num * np.asarray(z.dx, dtype=float) / max(
+                        3.0 * (self.c + self.speed), 1e-12
+                    )
                 else:
                     dt_cell = np.minimum(dt_area, dt_cap)
                 self.scales.append(dt_cell / np.maximum(z.volumes, 1e-30))
@@ -163,6 +169,26 @@ class OversetCoupledACSolver:
                     phi = sdf.query(z.centers)["phi"]
                     sig = np.maximum(sig, sdf.indicator(phi, self.eps) / self.eta)
             self.sigmas.append(sig)
+
+        self.cutcell_wheel_vel: list[np.ndarray | float] = []
+        wheels_cfg = cfg.get("wheels", [])
+        for z in zones:
+            cw = z.cutcell_wall
+            if cw is not None and wheels_cfg and "facet_tag" in cw and "facet_center" in cw:
+                wv = np.zeros_like(cw["facet_center"], dtype=float)
+                tire = np.flatnonzero(cw["facet_tag"] == "wheels")
+                if len(tire):
+                    axles = np.array([w["origin"] for w in wheels_cfg], dtype=float)
+                    wid = cKDTree(axles).query(cw["facet_center"][tire])[1]
+                    for k, wspec in enumerate(wheels_cfg):
+                        ids = tire[wid == k]
+                        omega = wspec.get("omega", cfg.get("wheel_omega", 0.0))
+                        if np.isscalar(omega):
+                            omega = (0.0, float(omega), 0.0)
+                        wv[ids] = np.cross(omega, cw["facet_center"][ids] - axles[k])
+                self.cutcell_wheel_vel.append(wv)
+            else:
+                self.cutcell_wheel_vel.append(0.0)
 
         self.states: list[np.ndarray] = []
         self.turb_model = normalize_turb_model(cfg.get("turb_model", "mixing_length"))
@@ -269,6 +295,7 @@ class OversetCoupledACSolver:
                 rhs[ids, 1:] -= (area * un)[:, None] * v
                 rhs[ids, axis + 1] -= sign * area * p
             elif f == 4 and z.origin is not None and abs(float(z.origin[2])) < 1e-12:
+                rhs[ids, axis + 1] -= sign * area * state[ids, 0]
                 ground = kernels.offwall_wall_model(
                     vel[ids],
                     (0, 0, -1),
@@ -276,7 +303,7 @@ class OversetCoupledACSolver:
                     self.rho,
                     self.mu,
                     wall_velocity=(self.cfg.get("ground_speed", 0.0), 0.0, 0.0),
-                    law=self.law,
+                    law="spalding" if self.law == "tble_1d" else self.law,
                     **self.opts,
                 )
                 rhs[ids, 1:] += ground[:, :3] * (area / self.rho)[:, None]
@@ -300,6 +327,37 @@ class OversetCoupledACSolver:
                     vel[wc], wn, wd, self.rho, self.mu, law=self.law, **self.opts
                 )[:, :3]
                 rhs[wc, 1:] += shear * (wa / self.rho)[:, None]
+
+        # Uncovered Cut-Cell wall pressure & shear on hybrid background zones
+        if z.cutcell_wall is not None and len(z.cutcell_wall["facet_cell"]):
+            cw = z.cutcell_wall
+            w = cw["wall_ids"]
+            act_w = w[self.assembly.iblank[zi][w] == ACTIVE]
+            if len(act_w):
+                rhs[act_w, 1:] -= (state[act_w, 0] * cw["A_wall"][act_w])[:, None] * cw["n_wall"][act_w]
+            fc = cw["facet_cell"]
+            act_f = self.assembly.iblank[zi][fc] == ACTIVE
+            if np.any(act_f):
+                fc_a = fc[act_f]
+                samp_a = cw["facet_exchange"][act_f]
+                wv_all = self.cutcell_wheel_vel[zi]
+                wv_a = wv_all[act_f] if isinstance(wv_all, np.ndarray) else 0.0
+                sh = (
+                    kernels.offwall_wall_model(
+                        vel[samp_a],
+                        cw["facet_normal"][act_f],
+                        cw["facet_distance"][act_f],
+                        self.rho,
+                        self.mu,
+                        wall_velocity=wv_a,
+                        law="spalding" if self.law == "tble_1d" else self.law,
+                        **self.opts,
+                    )[:, :3]
+                    * cw["facet_area"][act_f, None]
+                    / self.rho
+                )
+                for k in range(3):
+                    rhs[:, k + 1] += np.bincount(fc_a, sh[:, k], minlength=z.n_cells)
         return rhs
 
     def increment(self, states: list[np.ndarray]) -> list[np.ndarray]:
@@ -309,6 +367,9 @@ class OversetCoupledACSolver:
         for zi, z in enumerate(self.zones):
             cur = ex[zi]
             rhs = self.zone_explicit_rhs(zi, cur) * self.scales[zi][:, None]
+            if z.srd_graph is not None:
+                rhs[self.assembly.iblank[zi] != ACTIVE] = 0.0
+                rhs = kernels.delta_srd_step(rhs, z.srd_graph, **self.opts)
             cand = cur.copy()
             act = self.assembly.iblank[zi] == ACTIVE
             sig = self.sigmas[zi]
@@ -420,27 +481,46 @@ class OversetCoupledACSolver:
         return out
 
     def forces(self, states: list[np.ndarray] | None = None) -> np.ndarray:
-        """Total aerodynamic force vector integrated over ACTIVE near-body wall faces."""
+        """Total aerodynamic force vector integrated over ACTIVE near-body & uncovered Cut-Cell wall faces."""
         st_list = self.states if states is None else states
         total = np.zeros(3, dtype=float)
         for zi, z in enumerate(self.zones):
-            if z.wall_faces is None or not len(z.wall_faces["cell"]):
-                continue
-            wf = z.wall_faces
-            wc = wf["cell"]
-            act = self.assembly.iblank[zi][wc] == ACTIVE
-            if not np.any(act):
-                continue
-            wc = wc[act]
-            wn = wf["normal"][act]
-            wd = wf["distance"][act]
-            wa = wf["area"][act]
-            vel = st_list[zi][wc, 1:]
-            shear = kernels.offwall_wall_model(
-                vel, wn, wd, self.rho, self.mu, law=self.law, **self.opts
-            )[:, :3]
-            p_force = self.rho * st_list[zi][wc, 0][:, None] * wn
-            total += ((p_force - shear) * wa[:, None]).sum(0)
+            if z.wall_faces is not None and len(z.wall_faces["cell"]):
+                wf = z.wall_faces
+                wc = wf["cell"]
+                act = self.assembly.iblank[zi][wc] == ACTIVE
+                if np.any(act):
+                    wc = wc[act]
+                    wn = wf["normal"][act]
+                    wd = wf["distance"][act]
+                    wa = wf["area"][act]
+                    vel = st_list[zi][wc, 1:]
+                    shear = kernels.offwall_wall_model(
+                        vel, wn, wd, self.rho, self.mu, law=self.law, **self.opts
+                    )[:, :3]
+                    p_force = self.rho * st_list[zi][wc, 0][:, None] * wn
+                    total += ((p_force - shear) * wa[:, None]).sum(0)
+            if z.cutcell_wall is not None and len(z.cutcell_wall["facet_cell"]):
+                cw = z.cutcell_wall
+                fc = cw["facet_cell"]
+                act_f = self.assembly.iblank[zi][fc] == ACTIVE
+                if np.any(act_f):
+                    fc_a = fc[act_f]
+                    samp_a = cw["facet_exchange"][act_f]
+                    wv_all = self.cutcell_wheel_vel[zi]
+                    wv_a = wv_all[act_f] if isinstance(wv_all, np.ndarray) else 0.0
+                    sh = kernels.offwall_wall_model(
+                        st_list[zi][samp_a, 1:],
+                        cw["facet_normal"][act_f],
+                        cw["facet_distance"][act_f],
+                        self.rho,
+                        self.mu,
+                        wall_velocity=wv_a,
+                        law="spalding" if self.law == "tble_1d" else self.law,
+                        **self.opts,
+                    )[:, :3]
+                    p_f = self.rho * st_list[zi][fc_a, 0][:, None] * cw["facet_normal"][act_f]
+                    total += ((p_f - sh) * cw["facet_area"][act_f, None]).sum(0)
         return total
 
     def forward(
@@ -620,6 +700,7 @@ class OversetCoupledACSolver:
                     )
                     B[:, 1:, k + 1] += 0.5 * s * (v + c * normal)
                 elif face == 4 and z.origin is not None and abs(float(z.origin[2])) < 1e-12:
+                    B[:, k + 1, 0] = s
                     v_g = U[uids, 1:] - [self.cfg.get("ground_speed", 0.0), 0.0, 0.0]
                     _, dv_g, _ = wall_partials(
                         self, v_g, np.broadcast_to([0.0, 0.0, -1.0], v_g.shape), 0.5 * z.dx[uids]

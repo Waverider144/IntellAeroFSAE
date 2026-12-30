@@ -30,10 +30,13 @@ class OversetZone:
     outer_boundary_cells: np.ndarray | None = None
     wall_distance: np.ndarray | None = None
     solid_mask: np.ndarray | None = None
+    covered_mask: np.ndarray | None = None
     priority: int = 0
     origin: np.ndarray | None = None
     bbox: tuple[np.ndarray, np.ndarray] | None = None
     strand_meta: dict[str, Any] | None = None
+    srd_graph: Any | None = None
+    cutcell_wall: dict[str, np.ndarray] | None = None
 
     @property
     def n_cells(self) -> int:
@@ -79,7 +82,12 @@ def assemble_overset(
     n_zones = len(zones)
     trees = [cKDTree(z.centers) for z in zones]
     bounds = [z.domain_bounds() for z in zones]
-    h_char = [np.cbrt(np.maximum(z.volumes, 1e-30)) for z in zones]
+    h_char = [
+        np.asarray(z.dx, dtype=float)
+        if z.srd_graph is not None
+        else np.cbrt(np.maximum(z.volumes, 1e-30))
+        for z in zones
+    ]
     wdist = [
         np.asarray(z.wall_distance, dtype=float)
         if z.wall_distance is not None
@@ -135,12 +143,37 @@ def assemble_overset(
             cand_cells = np.flatnonzero(in_bb)
             dist_j, nn_j = trees[zj].query(pts[cand_cells])
             valid_j = (~solid_hole[zj][nn_j]) & (~mandatory_receptor[zj][nn_j])
-            within_j = valid_j & (dist_j <= 1.65 * h_char[zj][nn_j])
+            within_radius: Any = 1.65 * h_char[zj][nn_j]
+            if zones[zj].priority > z.priority and z.srd_graph is not None:
+                within_radius = np.maximum(within_radius, 0.65 * h_char[zi][cand_cells])
+            within_j = valid_j & (dist_j <= within_radius)
             take = within_j & (scores[zj][nn_j] < best_score[cand_cells])
             if np.any(take):
                 c_take = cand_cells[take]
                 best_z[c_take] = zj
                 best_score[c_take] = scores[zj][nn_j[take]]
+
+        if z.covered_mask is not None:
+            cov = np.asarray(z.covered_mask, dtype=bool) & (~solid_hole[zi]) & (best_z == zi)
+            if np.any(cov):
+                c_cov = np.flatnonzero(cov)
+                best_cov_d = np.full(len(c_cov), np.inf, dtype=float)
+                for zj in range(n_zones):
+                    if zj == zi or zones[zj].priority <= z.priority:
+                        continue
+                    elig = np.flatnonzero((~solid_hole[zj]) & (~mandatory_receptor[zj]))
+                    if not len(elig):
+                        continue
+                    el_tree = (
+                        trees[zj]
+                        if len(elig) == zones[zj].n_cells
+                        else cKDTree(zones[zj].centers[elig])
+                    )
+                    dist_j, _ = el_tree.query(pts[c_cov])
+                    better = dist_j < best_cov_d
+                    if np.any(better):
+                        best_cov_d[better] = dist_j[better]
+                        best_z[c_cov[better]] = zj
 
         yield_mask = (best_z != zi) & (~solid_hole[zi])
         iblank[zi][yield_mask] = HOLE
@@ -243,12 +276,68 @@ def assemble_overset(
     )
 
 
+def _build_cutcell_wall_dict(
+    mesh: Any, exclude_wall_tags: Any = None
+) -> tuple[dict[str, Any], np.ndarray | None]:
+    """Build cut-cell wall metadata and an optional solid-hole mask for excluded wall cells."""
+    excl = {str(t) for t in exclude_wall_tags} if exclude_wall_tags else set()
+    if not excl:
+        return (
+            {
+                "wall_ids": np.flatnonzero(mesh.A_wall > 0),
+                "A_wall": mesh.A_wall,
+                "n_wall": mesh.n_wall,
+                "facet_cell": mesh.facet_cell,
+                "facet_area": mesh.facet_area,
+                "facet_normal": mesh.facet_normal,
+                "facet_distance": mesh.facet_distance,
+                "facet_exchange": mesh.facet_exchange,
+                "facet_center": mesh.facet_center,
+                "facet_tag": mesh.facet_tag,
+            },
+            None,
+        )
+    keep_f = np.asarray([str(t) not in excl for t in mesh.facet_tag], dtype=bool)
+    facet_cell = mesh.facet_cell[keep_f]
+    excl_mask = np.zeros(len(mesh.dx), dtype=bool)
+    if np.any(~keep_f):
+        excl_mask[mesh.facet_cell[~keep_f]] = True
+    if np.any(keep_f):
+        excl_mask[facet_cell] = False
+        uncovered = set(int(c) for c in facet_cell.tolist())
+        wall_ids = np.asarray(
+            [w for w in np.flatnonzero(mesh.A_wall > 0).tolist() if int(w) in uncovered],
+            dtype=np.int32,
+        )
+    else:
+        wall_ids = np.empty(0, dtype=np.int32)
+    facet_tag = (
+        mesh.facet_tag[keep_f]
+        if isinstance(mesh.facet_tag, np.ndarray)
+        else type(mesh.facet_tag)(t for t, k in zip(mesh.facet_tag, keep_f) if k)
+    )
+    wall_dict = {
+        "wall_ids": wall_ids,
+        "A_wall": mesh.A_wall,
+        "n_wall": mesh.n_wall,
+        "facet_cell": facet_cell,
+        "facet_area": mesh.facet_area[keep_f],
+        "facet_normal": mesh.facet_normal[keep_f],
+        "facet_distance": mesh.facet_distance[keep_f],
+        "facet_exchange": mesh.facet_exchange[keep_f],
+        "facet_center": mesh.facet_center[keep_f],
+        "facet_tag": facet_tag,
+    }
+    return wall_dict, (excl_mask if np.any(excl_mask) else None)
+
+
 def cutcell_mesh_to_overset_zone(
     mesh: Any,
     *,
     name: str = "cutcell_bg",
     priority: int = 0,
     mixing_length_cap: float = 0.018,
+    exclude_wall_tags: Any = None,
 ) -> OversetZone:
     """Wrap a multi-level CutCellMesh as a background OversetZone for hybrid Overset coupling."""
     fi, fj, f_idx, f_area = mesh.faces
@@ -278,6 +367,7 @@ def cutcell_mesh_to_overset_zone(
 
     lo = (mesh.centers - 0.5 * mesh.dx[:, None]).min(0)
     hi = end
+    cutcell_wall, excl_mask = _build_cutcell_wall_dict(mesh, exclude_wall_tags)
     return OversetZone(
         name=name,
         centers=mesh.centers,
@@ -295,7 +385,10 @@ def cutcell_mesh_to_overset_zone(
         outer_boundary_cells=None,
         wall_distance=distance,
         solid_mask=(mesh.alpha <= 0.0),
+        covered_mask=excl_mask,
         priority=int(priority),
         origin=np.asarray(mesh.origin, dtype=float),
         bbox=(lo, hi),
+        srd_graph=mesh.graph,
+        cutcell_wall=cutcell_wall,
     )

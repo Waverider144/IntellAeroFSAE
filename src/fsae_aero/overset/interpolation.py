@@ -29,7 +29,7 @@ class OversetWeights:
 
 
 def _mls_weights_and_grad(
-    x_r: np.ndarray, pts_d: np.ndarray, h_d: float
+    x_r: np.ndarray, pts_d: np.ndarray, h_d: float, *, max_lebesgue: float = 2.6
 ) -> tuple[np.ndarray, np.ndarray]:
     """Scale-invariant linear-exact MLS weights w_d and exact dw_d/dx_r."""
     k = len(pts_d)
@@ -55,7 +55,7 @@ def _mls_weights_and_grad(
     c = Minv[0]
     g = P @ c
     w = phi * g
-    if not np.isfinite(w).all() or float(np.max(np.abs(w))) > 3.0:
+    if not np.isfinite(w).all() or float(np.sum(np.abs(w))) > max_lebesgue:
         s_phi = float(phi.sum())
         w = phi / s_phi
         ds_dxr = dphi_dxr.sum(0)
@@ -119,7 +119,8 @@ def build_interpolation_operator(
             donor_local = pool_ids[nn]
             pts_d = zones[dz].centers[donor_local]
             h_d = float(np.mean(zones[dz].dx[donor_local]))
-            w, dw = _mls_weights_and_grad(z.centers[c], pts_d, h_d)
+            max_leb = 1.15 if zones[dz].strand_meta is not None else 2.6
+            w, dw = _mls_weights_and_grad(z.centers[c], pts_d, h_d, max_lebesgue=max_leb)
 
             pad = k_max - k_use
             d_glob = offsets[dz] + donor_local
@@ -186,8 +187,10 @@ def recompute_weights(
         _, first_occ = np.unique(dg, return_index=True)
         uniq_idx = np.sort(first_occ)
         dg_u = dg[uniq_idx]
+        dz = int(prev.donor_zone[idx])
+        max_leb = 1.15 if zones[dz].strand_meta is not None else 2.6
         w_u, dw_u = _mls_weights_and_grad(
-            all_centers[rg], all_centers[dg_u], float(np.mean(all_dx[dg_u]))
+            all_centers[rg], all_centers[dg_u], float(np.mean(all_dx[dg_u])), max_lebesgue=max_leb
         )
         w_mat[idx, uniq_idx] = w_u
         dw_mat[idx, uniq_idx, :] = dw_u
