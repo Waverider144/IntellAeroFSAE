@@ -5,7 +5,7 @@
     "python_module_count": 88,
     "internal_edge_count": 270,
     "cycle_count": 2,
-    "test_file_count": 42,
+    "test_file_count": 43,
     "hard_invariants": [
       "Approach 2A boundary: ONLY src/fsae_aero/compat.py may import intellfoam (enforced by tests/test_repo_hygiene_2a.py).",
       "Zero-overhead AD switch: --diff off bypasses adjoint allocations and solves completely.",
@@ -1293,6 +1293,7 @@
         "tests/test_hex_bl_strand.py",
         "tests/test_hybrid_e2e.py",
         "tests/test_ibm_wm_adjoint.py",
+        "tests/test_multilevel_cutcell_amr.py",
         "tests/test_overset_core.py",
         "tests/test_r1_rotating_wheel.py",
         "tests/test_r2_porous_cooling.py",
@@ -1521,6 +1522,7 @@
         "tests/test_hex_bl_strand.py",
         "tests/test_hybrid_e2e.py",
         "tests/test_ibm_wm_adjoint.py",
+        "tests/test_multilevel_cutcell_amr.py",
         "tests/test_qt_gl_viewport.py",
         "tests/test_r1_rotating_wheel.py",
         "tests/test_r2_porous_cooling.py",
@@ -1531,10 +1533,11 @@
       "id": "fsae_aero.geometry.amr_adapter",
       "path": "src/fsae_aero/geometry/amr_adapter.py",
       "layer": "L1_geometry",
-      "lines": 325,
+      "lines": 442,
       "docstring": "Adaptive 2:1 balanced h-AMR, adjoint goal-oriented marking, and hp order buckets.",
       "classes": [],
       "public_functions": [
+        "compute_total_pressure_laplacian_indicator",
         "compute_flow_indicator",
         "compute_adjoint_indicator",
         "conservative_transfer_state",
@@ -1552,7 +1555,8 @@
         "fsae_aero.geometry"
       ],
       "related_tests": [
-        "tests/test_amr_hp_cutcell.py"
+        "tests/test_amr_hp_cutcell.py",
+        "tests/test_multilevel_cutcell_amr.py"
       ]
     },
     {
@@ -1581,7 +1585,7 @@
       "id": "fsae_aero.geometry.cutcell_builder",
       "path": "src/fsae_aero/geometry/cutcell_builder.py",
       "layer": "L1_geometry",
-      "lines": 490,
+      "lines": 745,
       "docstring": "Morton leaves, exact surface moments and conservative cut-face metrics.",
       "classes": [
         "SRDGraph",
@@ -1616,6 +1620,7 @@
         "tests/test_dynamic_fsae.py",
         "tests/test_gate1_cutcell_srd.py",
         "tests/test_gate3_fsi_adjoint_opt.py",
+        "tests/test_multilevel_cutcell_amr.py",
         "tests/test_turbulence_suite.py"
       ]
     },
@@ -1623,10 +1628,11 @@
       "id": "fsae_aero.geometry.drivaer_fastback",
       "path": "src/fsae_aero/geometry/drivaer_fastback.py",
       "layer": "L1_geometry",
-      "lines": 211,
-      "docstring": "High-resolution parametric TUM DrivAer Fastback Smooth-Underbody geometry (~5,500 tris).",
+      "lines": 216,
+      "docstring": "High-resolution parametric TUM DrivAer Fastback Smooth-Underbody (F_S_wM_wW) geometry.",
       "classes": [],
       "public_functions": [
+        "drivaer_fastback_wheels",
         "build_drivaer_fastback"
       ],
       "imports_internal": [
@@ -1635,7 +1641,9 @@
       "imported_by": [
         "fsae_aero.geometry"
       ],
-      "related_tests": []
+      "related_tests": [
+        "tests/test_multilevel_cutcell_amr.py"
+      ]
     },
     {
       "id": "fsae_aero.geometry.fsae_front_wing",
@@ -1750,6 +1758,7 @@
         "tests/test_hex_bl_strand.py",
         "tests/test_hybrid_e2e.py",
         "tests/test_ibm_wm_adjoint.py",
+        "tests/test_multilevel_cutcell_amr.py",
         "tests/test_r1_rotating_wheel.py",
         "tests/test_r2_porous_cooling.py"
       ]
@@ -2607,7 +2616,7 @@
       "id": "fsae_aero.physics.cutcell_ac_solver",
       "path": "src/fsae_aero/physics/cutcell_ac_solver.py",
       "layer": "L2_physics",
-      "lines": 560,
+      "lines": 583,
       "docstring": "Gate 0 body-fitted AC-FR section. All distances are in metres.",
       "classes": [
         "ZeroOverheadADSwitch",
@@ -2640,6 +2649,7 @@
         "tests/test_dynamic_fsae.py",
         "tests/test_gate0_foundation.py",
         "tests/test_gate1_cutcell_srd.py",
+        "tests/test_multilevel_cutcell_amr.py",
         "tests/test_turbulence_suite.py"
       ]
     },
@@ -2894,7 +2904,7 @@
       "id": "fsae_aero.physics.turbulence",
       "path": "src/fsae_aero/physics/turbulence.py",
       "layer": "L2_physics",
-      "lines": 280,
+      "lines": 288,
       "docstring": "Unified 2D/3D FVM turbulence transport wrapper delegating closures to IntellFOAM.",
       "classes": [
         "FVTurbulenceZone"
@@ -3278,7 +3288,8 @@
         "tests/test_amr_hp_cutcell.py",
         "tests/test_cad_component_adjoint.py",
         "tests/test_dynamic_fsae.py",
-        "tests/test_gate1_cutcell_srd.py"
+        "tests/test_gate1_cutcell_srd.py",
+        "tests/test_multilevel_cutcell_amr.py"
       ]
     },
     {
@@ -3685,6 +3696,10 @@
       "lines": 759
     },
     {
+      "path": "src/fsae_aero/geometry/cutcell_builder.py",
+      "lines": 745
+    },
+    {
       "path": "src/fsae_aero/overset/coupled_solver.py",
       "lines": 692
     },
@@ -3724,6 +3739,7 @@
     "tests/test_mpi_m3_distributed_overset.py",
     "tests/test_mpi_m4_krylov_adjoint.py",
     "tests/test_mpi_m5_pvtu_cli.py",
+    "tests/test_multilevel_cutcell_amr.py",
     "tests/test_overset_core.py",
     "tests/test_pipeline_gui_showcase.py",
     "tests/test_postprocessing_suite.py",

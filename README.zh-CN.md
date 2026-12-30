@@ -15,8 +15,9 @@ flowchart LR
 
 ## 核心可视化成果一览
 
-### 1. TUM DrivAer Fastback V&V 对标（`F_S_wM_wW` 去重叠 `5.5k` 面、`L4–L7`、`k-ω SST 2003` 与 `h/p` 自适应加密，RTX 4090）
+### 1. TUM DrivAer Fastback V&V 对标（`F_S_wM_wW` `5.5k` 面、`L4–L7`、多级特征 `h`-AMR 局部 `L8` 后视镜/车轮、`k-ω SST 2003` 与总压拉普拉斯 AMR，RTX 4090）
 ![DrivAer Fastback V&V Benchmark](docs/figures/drivaer_vv_benchmark.svg)
+- **多级特征自适应 `h`-AMR（后视镜与车轮局部 `L8`，`dx_min = 0.05 m`）**：`ML_L6_M8W8`（`20,238` 单元 —— 与均匀 `L7` 相近预算实现 `4.5x+` 压缩比，悬挂面几何闭合误差 `<= 1.11e-16`）测得 `Cd = 0.3102`（移动地面）/ `0.3138`（固定地面）/ `0.3234`（`k-ω SST 2003`）；`ML_L7_M8W8`（`30,598` 单元，`1.63M cell-steps/s`）测得 `Cd = 0.3187` / `0.3208`；3 轮渐进 `|∇²P_T|·dx²` 总压拉普拉斯 AMR 于 `36.6 s` 内将网格从 `7,666` 加密至 `13,707`（守恒相对误差 `<= 1.87e-15`）。
 
 ### 2. 三片式 FSAE 前翼高精度伴随优化（L6 下压力 +325.8%，L/D 从 0.85 升至 2.55，L7 `k-ω SST` 复核）
 ![FSAE Front Wing Adjoint Optimization E2E](docs/figures/front_wing_opt_e2e.svg)

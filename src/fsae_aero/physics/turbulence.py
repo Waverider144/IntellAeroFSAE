@@ -254,12 +254,20 @@ class FVTurbulenceZone:
                     keep = active_mask[wc]
                     wc, wd = wc[keep], wd[keep]
                 if len(wc):
-                    om_w = compat.dg_turbulence.compute_wall_omega(self.nu, wd, mode="menter")
+                    # Menter automatic wall treatment: smooth blend across viscous & log layers
+                    omega_vis = 6.0 * self.nu / (0.075 * wd**2)
+                    omega_log = np.sqrt(np.maximum(self.q[wc, 0], 1e-10)) / (
+                        (0.09**0.25) * 0.41 * wd
+                    )
+                    om_w = np.sqrt(omega_vis**2 + omega_log**2)
                     if self.model == "sst_wf":
-                        om_w = np.sqrt(om_w * np.maximum(self.q[wc, 0], 1e-10) / (0.3 * self.nu))
-                    self.q[wc, 1] = np.clip(np.log(np.maximum(om_w, 1e-6)), -20.0, 22.0)
-                    if self.model != "sst_wf":
-                        self.q[wc, 0] = np.minimum(self.q[wc, 0], 0.25 * self.k_inf)
+                        om_vis_dg = compat.dg_turbulence.compute_wall_omega(self.nu, wd, mode="menter")
+                        om_w = np.maximum(om_w, np.sqrt(om_vis_dg * np.maximum(self.q[wc, 0], 1e-10) / (0.3 * self.nu)))
+                    self.q[wc, 1] = np.clip(np.log(np.maximum(om_w, 1e-4)), -20.0, 22.0)
+                    # Only apply low-Re k -> 0 damping when actually resolved inside viscous sublayer (y+ < ~15)
+                    vis_sub = wd < 15.0 * self.nu / max(0.04 * self.speed, 1e-6)
+                    if np.any(vis_sub):
+                        self.q[wc[vis_sub], 0] = np.minimum(self.q[wc[vis_sub], 0], 0.25 * self.k_inf)
 
         # Refresh nu_t from updated scalars
         nut_new, _, _ = self._eval_closures(vel)

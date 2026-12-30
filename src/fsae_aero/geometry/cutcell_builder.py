@@ -633,6 +633,69 @@ def build(
             for v in (face_sibs if face_sibs else [best_v]):
                 partners.append((u, v))
     graph = neighborhoods(volume, partners)
+    # On multi-level 2:1 adaptive interfaces or concave pockets, multiple small cells can share
+    # a donor or border finer sub-cells, diluting V_hat below alpha_min * dx^3. Expand
+    # neighborhoods iteratively along fluid faces (with tree fallback) until all small cells meet target.
+    if multi_level and len(small):
+        fluid_adj: list[list[int]] = [[] for _ in range(n)]
+        for a, b in zip(i, j):
+            if alpha[a] > 0 and alpha[b] > 0:
+                ai, bi = int(a), int(b)
+                fluid_adj[ai].append(bi)
+                fluid_adj[bi].append(ai)
+        nbrs: dict[int, set[int]] = {int(u): {int(u)} for u in small}
+        partner_set: set[tuple[int, int]] = set()
+        for u, v in partners:
+            ui, vi = int(u), int(v)
+            nbrs.setdefault(ui, {ui}).add(vi)
+            partner_set.add((ui, vi))
+        k_tree = min(32, len(good))
+        for _ in range(6):
+            target = alpha_min * (dx[small] ** 3)
+            deficient = small[graph.V_hat[small] < target]
+            if not len(deficient):
+                break
+            live_count = graph.N.copy()
+            added = False
+            for u in deficient:
+                ui = int(u)
+                cur = nbrs[ui]
+                t_vol = float(alpha_min * (dx[ui] ** 3))
+                est = float(sum(volume[v] / max(int(live_count[v]), 1) for v in cur))
+                while est < t_vol:
+                    cands: set[int] = set()
+                    for v in cur:
+                        for w in fluid_adj[v]:
+                            if w not in cur and alpha[w] > 0:
+                                cands.add(w)
+                    if not cands:
+                        _, idx_t = tree.query(centers[ui], k=k_tree)
+                        for g_idx in np.atleast_1d(idx_t):
+                            gw = int(good[int(g_idx)])
+                            if gw not in cur:
+                                cands.add(gw)
+                        if not cands:
+                            break
+                    best_w = max(
+                        cands,
+                        key=lambda w: (
+                            float(volume[w]) / (float(live_count[w]) + 1.0),
+                            1.0 if dx[w] >= dx[ui] * (1.0 - 1e-9) else 0.0,
+                            -float(np.linalg.norm(centers[w] - centers[ui])),
+                        ),
+                    )
+                    pair = (ui, best_w)
+                    if pair in partner_set:
+                        break
+                    partner_set.add(pair)
+                    partners.append(pair)
+                    cur.add(best_w)
+                    live_count[best_w] += 1
+                    est += float(volume[best_w]) / float(live_count[best_w])
+                    added = True
+            if not added:
+                break
+            graph = neighborhoods(volume, partners)
     # Different sides of a sharp edge (or a thin wing) require distinct
     # fluid samples, even when their area-weighted normal vanishes.
     # A solid cell can own a polygon coincident with the domain boundary.

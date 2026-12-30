@@ -35,6 +35,10 @@ def test_phase_a1_multilevel_cutcell_closure_and_compression():
     mirror_fac = np.asarray(ml.facet_tag) == "mirrors"
     assert np.any(mirror_fac)
     assert float(ml.dx[ml.facet_cell[mirror_fac]].min()) <= float(ml.dx.min()) * (1.0 + 1e-9)
+    # Multi-level SRD must guarantee effective merged volume >= alpha_min * dx^3 for all fluid cells
+    small = np.flatnonzero((ml.alpha > 0) & (ml.alpha < 0.5))
+    assert len(small) > 0
+    assert float((ml.graph.V_hat[small] / (ml.dx[small] ** 3)).min()) >= 0.45
 
 
 def test_phase_a1_multilevel_freestream_preservation():

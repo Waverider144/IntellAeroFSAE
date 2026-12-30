@@ -193,13 +193,21 @@ def conservative_transfer_state(
         if new_mesh.alpha[new_idx] > 0.0:
             unmapped.append(new_idx)
 
-    # Distribute stranded extensive state from newly solid cells to nearby fluid cells
+    # Distribute stranded extensive state from newly solid cells to well-conditioned fluid cells
     valid_new = np.flatnonzero(new_mesh.alpha > 0.0)
-    if stranded_pts and len(valid_new):
-        fluid_tree = cKDTree(new_mesh.centers[valid_new])
+    good_new = np.flatnonzero(new_mesh.alpha >= 0.5)
+    target_new = good_new if len(good_new) else valid_new
+    valid_old = np.flatnonzero(old_mesh.alpha > 0.0)
+    if stranded_pts and len(target_new):
+        fluid_tree = cKDTree(new_mesh.centers[target_new])
+        if len(valid_old):
+            u_min = old_u[valid_old].min(axis=0)
+            u_max = old_u[valid_old].max(axis=0)
         for s_pt, ext_q in stranded_pts:
-            nbr_id = valid_new[int(fluid_tree.query(s_pt)[1])]
+            nbr_id = target_new[int(fluid_tree.query(s_pt)[1])]
             new_u[nbr_id] += ext_q / max(float(new_mesh.volume[nbr_id]), 1e-30)
+            if len(valid_old):
+                new_u[nbr_id] = np.clip(new_u[nbr_id], u_min, u_max)
 
     # Reconstruct freshly uncovered fluid cells from connected fluid neighbors (clamped)
     if unmapped:
@@ -210,7 +218,6 @@ def conservative_transfer_state(
             for u, v in zip(a.tolist(), b.tolist()):
                 if u in unmapped and v in mapped_set:
                     adj.setdefault(u, []).append(v)
-        valid_old = np.flatnonzero(old_mesh.alpha > 0.0)
         old_tree = cKDTree(old_mesh.centers[valid_old]) if len(valid_old) else None
         for uid in unmapped:
             nbrs = adj.get(uid)
@@ -333,13 +340,18 @@ def adapt_cutcell_mesh(
         adapted = compat.amr_balance.balance_2to1_face(adapted)
 
     build_kw = dict(domain_kwargs)
-    build_kw["level"] = max(int(build_kw.get("level", step_level)), step_level)
     if build_kw.get("tag_levels"):
+        build_kw["level"] = int(build_kw.get("level", step_level))
+        tag_cap = max(step_level, max(int(v) for v in build_kw["tag_levels"].values()))
         build_kw["tag_levels"] = {
-            k: min(int(v), step_level) for k, v in build_kw["tag_levels"].items()
+            k: min(int(v), tag_cap) for k, v in build_kw["tag_levels"].items()
         }
-    if build_kw.get("max_level") is not None:
-        build_kw["max_level"] = min(int(build_kw["max_level"]), step_level)
+        if build_kw.get("max_level") is not None:
+            build_kw["max_level"] = int(step_level)
+    else:
+        build_kw["level"] = max(int(build_kw.get("level", step_level)), step_level)
+        if build_kw.get("max_level") is not None:
+            build_kw["max_level"] = min(int(build_kw["max_level"]), step_level)
     build_kw["enforce_2to1"] = enforce_2to1
     build_kw["extra_leaves"] = adapted
     new_mesh = cb.build(surface, **build_kw)

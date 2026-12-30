@@ -15,8 +15,9 @@ flowchart LR
 
 ## Visual Benchmark Highlights
 
-### 1. TUM DrivAer Fastback V&V (`F_S_wM_wW`, Non-Overlapping `5.5k` Tris, `L4–L7`, `k-ω SST 2003` & `h/p` AMR on RTX 4090)
+### 1. TUM DrivAer Fastback V&V (`F_S_wM_wW` `5.5k` Tris, `L4–L7`, Multi-Level Feature `h`-AMR `L8` Mirrors/Wheels, `k-ω SST 2003` & `P_T`-Laplacian AMR on RTX 4090)
 ![DrivAer Fastback V&V Benchmark](docs/figures/drivaer_vv_benchmark.svg)
+- **Multi-Level Feature `h`-AMR (`L8` Mirrors & Wheels, `dx_min = 0.05 m`)**: `ML_L6_M8W8` (`20,238` cells — near uniform `L7` budget, `4.5x+` fewer cells than uniform `L8`, `closure <= 1.11e-16`) yields `Cd = 0.3102` (moving ground) / `0.3138` (fixed ground) / `0.3234` (`k-ω SST 2003`); `ML_L7_M8W8` (`30,598` cells, `1.63M cell-steps/s`) yields `Cd = 0.3187` / `0.3208`; 3-cycle progressive `|∇²P_T|·dx²` AMR refines `7,666 -> 13,707` cells in `36.6 s` (`cons err <= 1.87e-15`).
 
 ### 2. High-Precision FSAE Front Wing Adjoint Optimization (+325.8% L6 Downforce, L/D 0.85 -> 2.55, L7 `k-ω SST` Verification)
 ![FSAE Front Wing Adjoint Optimization E2E](docs/figures/front_wing_opt_e2e.svg)

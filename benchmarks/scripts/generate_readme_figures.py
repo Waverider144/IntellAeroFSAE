@@ -61,17 +61,25 @@ def make_drivaer_figure() -> Path:
     amr = bench["adaptive_h_amr"]
     mg = bench["moving_vs_fixed_ground_L6"]
     mg7 = bench["moving_vs_fixed_ground_L7"]
+    ml = bench["multilevel_feature_amr"]
+    ml6 = ml["ML_L6_M8W8"]
+    ml7 = ml["ML_L7_M8W8"]
+    pt_amr = ml["progressive_pt_amr_3cycle"]
     sst_l6 = mg["sst_2003_moving_ground"]
     sst_l7 = mg7["sst_2003_moving_ground"]
+    sst_ml6 = ml6["sst_2003_moving_ground"]
     exp_cd = float(bench["experimental_cd_ref"])
     gpu_short = _short_gpu_name(str(data.get("gpu", "RTX 4090")))
 
-    levels = [f"L{r['level']}\n({r['cells']:,})" for r in grid]
+    levels = [f"L{r['level']}\n({r['cells']:,})" for r in grid] + [
+        f"ML L6+M8W8\n({ml6['cells']:,})",
+        f"ML L7+M8W8\n({ml7['cells']:,})",
+    ]
     cds = [float(r["cd_mean"]) for r in grid]
     cd_stds = [float(r["cd_std"]) for r in grid]
     tputs = [float(r["cell_steps_per_sec"]) / 1e3 for r in grid]
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.8, 4.4), dpi=140)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.6, 4.7), dpi=140)
     fig.suptitle(
         f"TUM DrivAer Fastback (F_S_wM_wW, Non-Overlapping ~5.5k Tris, {gpu_short})",
         fontsize=12.4,
@@ -80,11 +88,12 @@ def make_drivaer_figure() -> Path:
         y=1.02,
     )
 
-    x = np.arange(len(levels))
+    x_uni = np.arange(len(grid))
+    x_ml = np.array([4, 5])
     ax1.axhspan(exp_cd - 0.012, exp_cd + 0.012, color="#bbf7d0", alpha=0.55, label="TUM Ref Band (0.243 ± 0.012)")
     ax1.axhline(exp_cd, color="#15803d", linestyle="--", linewidth=1.6, label=f"Wind-Tunnel Ref ({exp_cd:.3f})")
     ax1.errorbar(
-        x,
+        x_uni,
         cds,
         yerr=cd_stds,
         fmt="o-",
@@ -92,35 +101,54 @@ def make_drivaer_figure() -> Path:
         linewidth=2.2,
         markersize=7,
         capsize=4,
-        label="Cut-Cell AC-FR (Moving Ground)",
+        label="Uniform AC-FR (Moving Ground)",
+    )
+    ml_cds = [float(ml6["moving_ground"]["cd_mean"]), float(ml7["moving_ground"]["cd_mean"])]
+    ml_stds = [float(ml6["moving_ground"]["cd_std"]), float(ml7["moving_ground"]["cd_std"])]
+    ax1.errorbar(
+        x_ml,
+        ml_cds,
+        yerr=ml_stds,
+        fmt="P--",
+        color="#0d9488",
+        linewidth=1.8,
+        markersize=8.5,
+        capsize=4,
+        zorder=6,
+        label=f"Multi-Level M8W8 (dx=5cm): {ml_cds[0]:.4f} / {ml_cds[1]:.4f}",
     )
     ax1.scatter(
-        [2.0, 3.0],
-        [sst_l6["cd_mean"], sst_l7["cd_mean"]],
+        [2.0, 3.0, 4.0],
+        [sst_l6["cd_mean"], sst_l7["cd_mean"], sst_ml6["cd_mean"]],
         color="#7c3aed",
         marker="D",
-        s=58,
-        zorder=6,
-        label=f"k-ω SST 2003 (L6:{sst_l6['cd_mean']:.4f}, L7:{sst_l7['cd_mean']:.4f})",
+        s=54,
+        zorder=7,
+        label=f"k-ω SST 2003 (L6:{sst_l6['cd_mean']:.4f}, L7:{sst_l7['cd_mean']:.4f}, ML:{sst_ml6['cd_mean']:.4f})",
     )
     ax1.scatter(
-        [2.16, 3.16],
-        [mg["fixed_ground"]["cd_mean"], mg7["fixed_ground"]["cd_mean"]],
+        [2.16, 3.16, 4.16, 5.16],
+        [
+            mg["fixed_ground"]["cd_mean"],
+            mg7["fixed_ground"]["cd_mean"],
+            ml6["fixed_ground"]["cd_mean"],
+            ml7["fixed_ground"]["cd_mean"],
+        ],
         color="#f97316",
         marker="s",
-        s=52,
+        s=46,
         zorder=5,
-        label=f"Fixed Ground (L6:{mg['fixed_ground']['cd_mean']:.4f}, L7:{mg7['fixed_ground']['cd_mean']:.4f})",
+        label=f"Fixed Ground (L7:{mg7['fixed_ground']['cd_mean']:.4f}, ML7:{ml7['fixed_ground']['cd_mean']:.4f})",
     )
     offsets = [(0, -16), (0, -17), (-18, 12), (0, 14)]
-    for xi, cdi, (ox, oy) in zip(x, cds, offsets):
+    for xi, cdi, (ox, oy) in zip(x_uni, cds, offsets):
         ax1.annotate(
             f"{cdi:.4f}",
             (xi, cdi),
             textcoords="offset points",
             xytext=(ox, oy),
             ha="center",
-            fontsize=8.6,
+            fontsize=8.3,
             fontweight="bold",
             color="#1e3a8a",
         )
@@ -128,51 +156,82 @@ def make_drivaer_figure() -> Path:
         f"L7 SST: {sst_l7['cd_mean']:.4f}",
         (3.0, sst_l7["cd_mean"]),
         textcoords="offset points",
-        xytext=(-16, -24),
+        xytext=(-14, -21),
         ha="center",
-        fontsize=8.5,
+        fontsize=8.2,
         fontweight="bold",
         color="#6d28d9",
     )
-    ax1.set_xticks(x)
-    ax1.set_xticklabels(levels)
-    ax1.set_ylim(0.220, 0.368)
+    ax1.annotate(
+        f"{ml_cds[0]:.4f}",
+        (4.0, ml_cds[0]),
+        textcoords="offset points",
+        xytext=(0, -18),
+        ha="center",
+        fontsize=8.3,
+        fontweight="bold",
+        color="#0f766e",
+    )
+    ax1.annotate(
+        f"{ml_cds[1]:.4f}",
+        (5.0, ml_cds[1]),
+        textcoords="offset points",
+        xytext=(0, -18),
+        ha="center",
+        fontsize=8.3,
+        fontweight="bold",
+        color="#0f766e",
+    )
+    ax1.set_xticks(np.arange(len(levels)))
+    ax1.set_xticklabels(levels, fontsize=8.4)
+    ax1.set_ylim(0.220, 0.382)
     ax1.set_ylabel("Drag Coefficient Cd")
-    ax1.set_title("Mesh Independence (L4–L7) & k-ω SST Correlation")
+    ax1.set_title("Mesh Independence (L4–L7) & Multi-Level Feature h-AMR (L8 Mirrors/Wheels)")
     ax1.grid(True, axis="y")
-    ax1.legend(loc="upper left", fontsize=7.5, frameon=True, framealpha=0.92)
+    ax1.legend(loc="upper left", fontsize=7.2, frameon=True, framealpha=0.92)
 
-    # Right: Cell count & AMR compression (L4..L7 vs h/p AMR)
-    bars_x = np.arange(len(levels) + 1)
-    bar_labels = [f"L{r['level']}" for r in grid] + ["h/p AMR\n(2 cycles)"]
-    cell_counts = [r["cells"] for r in grid] + [amr["cycles"][-1]["n_cells"]]
-    colors = ["#bfdbfe", "#93c5fd", "#3b82f6", "#1d4ed8", "#10b981"]
-    b = ax2.bar(bars_x, cell_counts, width=0.52, color=colors, edgecolor="#1e293b", linewidth=0.6)
+    # Right: Cell count & multi-level feature h-AMR compression
+    pt_final = pt_amr["cycles"][-1]
+    bars_x = np.arange(7)
+    bar_labels = [f"L{r['level']}" for r in grid] + [
+        "h/p AMR\n(P_T 3-cyc)",
+        "ML L6+M8W8\n(dx=5cm)",
+        "ML L7+M8W8\n(dx=5cm)",
+    ]
+    cell_counts = [r["cells"] for r in grid] + [
+        pt_final["n_cells"],
+        ml6["cells"],
+        ml7["cells"],
+    ]
+    colors = ["#bfdbfe", "#93c5fd", "#3b82f6", "#1d4ed8", "#10b981", "#14b8a6", "#0f766e"]
+    b = ax2.bar(bars_x, cell_counts, width=0.56, color=colors, edgecolor="#1e293b", linewidth=0.6)
     for rect, val in zip(b, cell_counts):
         ax2.text(
             rect.get_x() + rect.get_width() / 2,
-            val + 380,
+            val + 450,
             f"{val:,}",
             ha="center",
             va="bottom",
-            fontsize=8.8,
+            fontsize=8.4,
             fontweight="bold",
         )
     ax2.annotate(
-        f"AMR: {100*amr['cell_ratio_vs_uniform_L7']:.1f}% of L7 ({100*amr['cell_ratio_vs_uniform_L6']:.1f}% of L6)\n"
-        f"({amr['wall_s']:.2f}s wall, cons err {amr['cycles'][0]['adapt']['conservation_rel_error']:.1e})",
-        xy=(4, cell_counts[-1]),
-        xytext=(0.35, 16500),
+        f"Progressive P_T-Laplacian AMR: {pt_amr['cycles'][0]['n_cells']:,} -> {pt_final['n_cells']:,}\n"
+        f"({pt_amr['wall_s']:.1f}s wall, cons err {pt_amr['cycles'][1]['adapt']['conservation_rel_error']:.1e}, Cd={pt_final['CD']:.4f})\n"
+        f"ML L6+M8W8 (20.2k) reaches L8 (dx=0.05m) on mirrors/wheels\n"
+        f"near L7 cell budget; throughput {ml7['moving_ground']['cell_steps_per_sec']/1e6:.2f}M cell-steps/s",
+        xy=(4, cell_counts[4] + 1750),
+        xytext=(0.05, 25200),
         arrowprops={"arrowstyle": "->", "color": "#047857", "lw": 1.3},
-        fontsize=8.4,
+        fontsize=7.9,
         color="#065f46",
         bbox={"boxstyle": "round,pad=0.35", "fc": "#ecfdf5", "ec": "#34d399"},
     )
     ax2.set_xticks(bars_x)
-    ax2.set_xticklabels(bar_labels)
-    ax2.set_ylim(0, 23200)
+    ax2.set_xticklabels(bar_labels, fontsize=8.0)
+    ax2.set_ylim(0, 36500)
     ax2.set_ylabel("Octree Leaf Cells")
-    ax2.set_title(f"Adaptive h/p AMR Compression (L7: {tputs[-1]/1e3:.2f}M cell-steps/s)")
+    ax2.set_title(f"Multi-Level & Progressive h/p AMR (Uniform L7: {tputs[-1]/1e3:.2f}M cell-steps/s)")
     ax2.grid(True, axis="y")
 
     fig.tight_layout()
