@@ -12,7 +12,9 @@ try:
         balance as amr_balance,
         buckets as amr_buckets,
         indicators as amr_indicators,
+        mortar as amr_mortar,
         octree,
+        solver as amr_solver,
         transfer as amr_transfer,
     )
     from intellfoam.autotune import blind_probe, colab_pack, cost_model, hw_probe, profiles
@@ -26,15 +28,30 @@ try:
     )
     from intellfoam.case.schema import DifferentiationConfig
     from intellfoam.expr import ad as expr_ad
+    from intellfoam.fr import esfr as fr_esfr, vcjh as fr_vcjh
+    from intellfoam.fr.vcjh import (
+        VCJHOperatorSpec,
+        build_line_operators,
+        c_from_eta,
+        c_minus,
+        eta_from_c,
+        make_vcjh_spec,
+        vcjh_correction,
+    )
     from intellfoam.physics.fluid import dg_turbulence, rotation
     from intellfoam.physics.fluid.slip_bc import wall_function
     from intellfoam.physics.fluid.incompressible_ac import (
+        AC_BC_NAME_TO_ID,
+        AC_FLUX_NAME_TO_ID,
         CurvedHexDGMesh,
         IncompressibleACHexFR,
+        ac_inviscid_flux_xyz,
+        ac_riemann_flux,
     )
     from intellfoam.parallel import halo as parallel_halo, partition as parallel_partition
     from intellfoam.solvers import native
     from intellfoam.spaces.mesh_topology import HexMesh
+    from intellfoam.timeint import dual_time_pmg
     from intellfoam.timeint.dual_time_pmg import step_rk324_embedded
 except ImportError as exc:
     raise RuntimeError(

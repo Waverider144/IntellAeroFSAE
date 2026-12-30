@@ -1,0 +1,280 @@
+"""Tests for high-order VCJH/ESFR AC-FR (p>=2) and genuine h/p-adaptive AMR."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from fsae_aero import compat
+from fsae_aero.budget import BudgetManager
+from fsae_aero.cli import case_config
+from fsae_aero.physics.cutcell_ac_solver import SectionSolver
+from fsae_aero.physics.hp_ac_fr_solver import (
+    HPACFRConfig,
+    HPAdaptationReport,
+    HPAdaptiveACFRSolver,
+    build_fr_operator_spec,
+)
+
+
+def _analytic_ac_field(x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.ndarray:
+    """Smooth divergence-free 3D Taylor-Green-like AC state [p, u, v, w]."""
+    two_pi = 2.0 * math.pi
+    p = 0.25 * (np.cos(2.0 * two_pi * x) + np.cos(2.0 * two_pi * y))
+    u = np.sin(two_pi * x) * np.cos(two_pi * y) * np.cos(two_pi * z)
+    v = -np.cos(two_pi * x) * np.sin(two_pi * y) * np.cos(two_pi * z)
+    w = np.zeros_like(x)
+    return np.stack((p, u, v, w), axis=0)
+
+
+def _analytic_ac_rhs(x: np.ndarray, y: np.ndarray, z: np.ndarray, nu: float) -> np.ndarray:
+    """Exact spatial RHS -(div F_inv) + nu * lap(u) for _analytic_ac_field."""
+    k = 2.0 * math.pi
+    sx, cx = np.sin(k * x), np.cos(k * x)
+    sy, cy = np.sin(k * y), np.cos(k * y)
+    cz = np.cos(k * z)
+
+    # div(u) = 0 identically => dp/dtau = -zeta * div(u) = 0
+    rhs_p = np.zeros_like(x)
+
+    # u = sx*cy*cz, v = -cx*sy*cz, w = 0
+    # du/dx = k*cx*cy*cz, du/dy = -k*sx*sy*cz
+    # u*du/dx + v*du/dy = k*sx*cx*cz^2*(cy^2 + sy^2) = 0.5*k*sin(2kx)*cz^2
+    # dp/dx = -0.5*k*sin(2kx)
+    # lap(u) = -3*k^2*u
+    u = sx * cy * cz
+    v = -cx * sy * cz
+    dp_dx = -0.5 * k * np.sin(2.0 * k * x)
+    dp_dy = -0.5 * k * np.sin(2.0 * k * y)
+    conv_u = 0.5 * k * np.sin(2.0 * k * x) * (cz ** 2)
+    conv_v = 0.5 * k * np.sin(2.0 * k * y) * (cz ** 2)
+    rhs_u = -(conv_u + dp_dx) + nu * (-3.0 * k * k * u)
+    rhs_v = -(conv_v + dp_dy) + nu * (-3.0 * k * k * v)
+    rhs_w = np.zeros_like(x)
+    return np.stack((rhs_p, rhs_u, rhs_v, rhs_w), axis=0)
+
+
+def test_p2_vs_p3_high_order_ac_fr_spectral_convergence_vcjh_and_esfr():
+    """Verify p=2 -> p=3 spectral convergence on curved-hex AC-FR with VCJH and ESFR."""
+    xs = np.linspace(0.0, 1.0, 5)
+    nu = 1e-2
+
+    errors_by_order: dict[int, float] = {}
+    tail_by_order: dict[int, float] = {}
+    for p in (2, 3):
+        cfg = HPACFRConfig(
+            p_init=p,
+            p_min=2,
+            p_max=4,
+            vcjh_scheme="huynh_g2",
+            node_type="gauss",
+            flux_type="bassi_exact",
+            nu=nu,
+            rho=1.0,
+            zeta=5.0,
+            bc_types=("periodic",) * 6,
+            backend="native_cpu",
+        )
+        solver = HPAdaptiveACFRSolver(cfg, mode="curved_hex", xs=xs, ys=xs, zs=xs)
+        solver.set_initial_condition(_analytic_ac_field)
+
+        rhs_num = solver.eval_rhs()
+        xyz = solver.dg_mesh.xyz
+        rhs_ex = np.moveaxis(
+            _analytic_ac_rhs(xyz[..., 0], xyz[..., 1], xyz[..., 2], nu=nu), 0, 1
+        )
+        w = solver.dg_mesh.vol_weights.reshape(solver.n_elem, p + 1, p + 1, p + 1)
+        err_l2 = math.sqrt(float(np.einsum("eijk,evijk->", w, (rhs_num - rhs_ex) ** 2)))
+        errors_by_order[p] = err_l2
+
+        ind = solver.compute_indicators(indicator_field="u")
+        tail_by_order[p] = float(np.mean(ind.error_est))
+
+    # p=3 must dramatically outperform p=2 (high-order spectral convergence)
+    assert errors_by_order[3] < 0.25 * errors_by_order[2], errors_by_order
+    assert tail_by_order[3] < 0.25 * tail_by_order[2], tail_by_order
+
+    # Also verify ESFR correction operator at p=3 works end-to-end via compat
+    spec_esfr = build_fr_operator_spec(3, node_type="gauss", vcjh_scheme="esfr", esfr_q=(0.05, 0.0))
+    assert spec_esfr.preset == "esfr" and spec_esfr.order == 3
+    cfg_esfr = HPACFRConfig(
+        p_init=3,
+        p_min=2,
+        p_max=4,
+        vcjh_scheme="esfr",
+        esfr_q=(0.05, 0.0),
+        flux_type="rusanov",
+        nu=nu,
+        rho=1.0,
+        zeta=5.0,
+        bc_types=("periodic",) * 6,
+    )
+    slv_esfr = HPAdaptiveACFRSolver(cfg_esfr, mode="curved_hex", xs=xs, ys=xs, zs=xs)
+    slv_esfr.set_initial_condition(_analytic_ac_field)
+    rhs_esfr = slv_esfr.eval_rhs()
+    assert np.all(np.isfinite(rhs_esfr))
+    res_esfr = slv_esfr.forward(n_steps=2)
+    assert res_esfr["steps"] == 2 and math.isfinite(res_esfr["residual"])
+
+
+def test_genuine_hp_adaptation_mixed_smooth_and_sharp_layer_conservative():
+    """Mixed smooth + sharp shear layer triggers BOTH h-refinement and p-enrichment with <1e-12 conservation."""
+    cfg = HPACFRConfig(
+        p_init=2,
+        p_min=2,
+        p_max=4,
+        vcjh_scheme="dg",
+        node_type="gauss",
+        flux_type="bassi_exact",
+        init_level=2,  # 4x4x4 = 64 elements
+        max_level=3,
+        dorfler_theta=0.85,
+        smoothness_threshold=0.1,
+        use_sobolev=True,
+        coarsen_frac=0.0,
+        nu=0.0,
+        zeta=10.0,
+        bc_types=("periodic",) * 6,
+    )
+    solver = HPAdaptiveACFRSolver(cfg, mode="octree")
+
+    def _mixed_field(x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.ndarray:
+        # Sharp localized shear layer near x = 0.12 (triggers h-refinement)
+        # + smooth analytic exponential profile across domain (theta_hat < 0.1 -> p-enrichment)
+        u_sharp = 0.9 * np.tanh((x - 0.12) / 0.015) * np.exp(-((x - 0.12) / 0.05) ** 2)
+        u_smooth = 2.5 * np.exp(1.5 * x) * (1.0 + 0.1 * y)
+        u = u_sharp + u_smooth
+        p = 0.1 * np.cos(math.pi * x)
+        v = np.zeros_like(x)
+        w = np.zeros_like(x)
+        return np.stack((p, u, v, w), axis=0)
+
+    solver.set_initial_condition(_mixed_field)
+    int_before = solver.total_integral()
+
+    report = solver.adapt_hp(indicator_field="u")
+    assert isinstance(report, HPAdaptationReport)
+    assert report.n_h_refined > 0, f"Expected h-refinement near sharp layer: {report}"
+    assert report.n_p_enriched > 0, f"Expected p-enrichment in smooth region: {report}"
+    assert report.max_level == 3
+    assert 3 in report.order_histogram and report.order_histogram[3] == report.n_p_enriched
+    assert report.balanced_2to1 is True
+    assert compat.amr_balance.is_2to1_face_balanced(solver.octants)
+    assert report.conservation_error < 1e-12, f"Conservation error too large: {report.conservation_error}"
+
+    int_after = solver.total_integral()
+    assert np.allclose(int_after, int_before, rtol=1e-12, atol=1e-12)
+
+    # Verify per-order OrderBucket[p] stats reflect both p=2 and p=3 buckets
+    bstats = solver.bucket_stats()
+    assert 2 in bstats and 3 in bstats
+    assert bstats[2]["n_mortar_faces"] > 0 and bstats[3]["n_mortar_faces"] > 0
+
+
+@pytest.mark.parametrize("flux_type", ["bassi_exact", "rusanov"])
+def test_nonconforming_hp_mortar_freestream_preservation_and_evolution(flux_type: str):
+    """Freestream preservation (<1e-12) and stable evolution across mixed p=2/3 and 2:1 h-hanging faces."""
+    # Construct a 2:1 balanced octree with 1->8 refined corner (level 1 + level 2) and mixed p=2, p=3
+    base = compat.octree.make_uniform_octree(level=1)  # 8 octants
+    refined = compat.octree.refine_octant_iso(base[0]) + base[1:]
+    octs = compat.amr_balance.balance_2to1_face(refined)
+    assert compat.amr_balance.is_2to1_face_balanced(octs)
+
+    orders = np.array([3 if (i % 2 == 0) else 2 for i in range(len(octs))], dtype=np.int32)
+    cfg = HPACFRConfig(
+        p_init=2,
+        p_min=2,
+        p_max=4,
+        vcjh_scheme="dg",
+        node_type="gauss",
+        flux_type=flux_type,
+        nu=1e-2,
+        zeta=8.0,
+        inlet_vel=(1.5, -0.3, 0.2),
+        p_out=0.75,
+        bc_types=("periodic",) * 6,
+    )
+    solver = HPAdaptiveACFRSolver(cfg, mode="octree", octants=octs, orders=orders)
+
+    # 1. Exact freestream preservation < 1e-12
+    rhs_fs = solver.eval_rhs()
+    max_fs_rhs = max(float(np.max(np.abs(r))) for r in rhs_fs)
+    assert max_fs_rhs < 1e-12, f"{flux_type} freestream RHS violation: {max_fs_rhs:.3e}"
+
+    int0 = solver.total_integral()
+    res_fs = solver.forward(n_steps=4)
+    assert res_fs["residual"] < 1e-12
+    assert np.allclose(solver.total_integral(), int0, rtol=1e-12, atol=1e-12)
+
+    # 2. Stable multi-step evolution of a smooth 3D AC perturbation on the mixed h/p mesh
+    def _perturbed(x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.ndarray:
+        bump = 0.05 * np.sin(2.0 * math.pi * x) * np.cos(2.0 * math.pi * y)
+        p = 0.75 + bump
+        u = 1.5 + 0.05 * np.cos(2.0 * math.pi * y)
+        v = -0.3 + 0.05 * np.sin(2.0 * math.pi * x)
+        w = np.full_like(x, 0.2)
+        return np.stack((p, u, v, w), axis=0)
+
+    solver.set_initial_condition(_perturbed)
+    int_pert0 = solver.total_integral()
+    res_ev = solver.forward(n_steps=5)
+    assert res_ev["steps"] == 5
+    assert all(math.isfinite(r) for r in res_ev["residuals"])
+    assert res_ev["order_histogram"] == {2: int(np.sum(orders == 2)), 3: int(np.sum(orders == 3))}
+    # Periodic conservative h/p-Mortar preserves total integral to machine precision
+    assert np.allclose(solver.total_integral(), int_pert0, rtol=1e-11, atol=1e-11)
+
+
+def test_curved_hex_p2_vcjh_pmg_wall_forces_and_section_solver_p2():
+    """Verify curved-hex p=2 VCJH solve, FAS p-MG, modal indicators, wall forces, and SectionSolver p=2."""
+    xs = np.linspace(0.0, 1.0, 4)
+    ys = np.linspace(0.0, 1.0, 4)
+    zs = np.linspace(0.0, 0.5, 3)
+    cfg = HPACFRConfig(
+        p_init=2,
+        p_min=2,
+        p_max=3,
+        vcjh_scheme="huynh_g2",
+        node_type="gauss",
+        flux_type="bassi_exact",
+        nu=1e-2,
+        rho=1.225,
+        zeta=10.0,
+        u_ref=2.0,
+        ref_area=0.5,
+        bc_types=("inlet", "outlet", "wall", "slip", "periodic", "periodic"),
+        inlet_vel=(2.0, 0.0, 0.0),
+        wall_vel=(0.0, 0.0, 0.0),
+        use_pmg=True,
+        use_lapts=True,
+    )
+    solver = HPAdaptiveACFRSolver(cfg, mode="curved_hex", xs=xs, ys=ys, zs=zs)
+    assert solver.ac_solver.p == 2
+    assert solver.pmg_solvers is not None and set(solver.pmg_solvers.keys()) == {1, 2}
+
+    res = solver.forward(n_steps=4)
+    assert res["steps"] >= 1
+    assert math.isfinite(res["residual"])
+    assert math.isfinite(res["CD"]) and math.isfinite(res["CL"])
+    assert math.isfinite(res["div_l2"])
+
+    ind = solver.compute_indicators(indicator_field="speed")
+    assert ind.theta_hat.shape == (solver.n_elem,)
+    assert np.all(np.isfinite(ind.theta_hat))
+
+    # Uniform p-elevation 2 -> 3 via adapt_hp() preserves exact integral
+    rep = solver.adapt_hp(indicator_field="speed", dorfler_theta=0.9, smoothness_threshold=1.0)
+    assert rep.conservation_error < 1e-12
+    assert rep.order_histogram == {3: solver.n_elem}
+
+    # Verify SectionSolver works cleanly at p=2 with VCJH spec (backward compatible with p=1)
+    case_cfg = case_config("presets/fsae_screen.yaml", None)
+    case_cfg["steps"] = 2
+    case_cfg["vcjh"] = "huynh_g2"
+    plan_p2 = BudgetManager("cpu").plan(p=2, level=0, steps=2)
+    sec = SectionSolver(case_cfg, plan_p2, "native_cpu")
+    assert sec.ac.p == 2 and sec.ac.vcjh_spec.preset == "huynh_g2"
+    out_p2 = sec.solve(compute_grad=False)
+    assert out_p2["steps"] == 2 and math.isfinite(out_p2["residual"])

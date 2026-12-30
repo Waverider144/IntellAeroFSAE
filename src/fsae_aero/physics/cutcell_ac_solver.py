@@ -83,12 +83,16 @@ class SectionSolver:
         g, e, f, self.labels = section(plan["p"], plan["level"])
         self.g, self.e, self.f = g, e, f
         u = cfg["speed"]
+        vcjh_opt = plan.get("vcjh", cfg.get("vcjh", None))
+        ac_flux_opt = plan.get("ac_flux", cfg.get("ac_flux", "rusanov"))
         self.ac = compat.IncompressibleACHexFR(
             None,
             dg_mesh=g,
             nu=self.mu / self.rho,
             rho=self.rho,
             zeta=4 * u * u,
+            ac_flux=ac_flux_opt,
+            vcjh=vcjh_opt,
             wall_vel=(cfg["ground_speed"], 0, 0),
             inlet_vel=(u, 0, 0),
             backend=backend,
