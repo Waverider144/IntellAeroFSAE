@@ -31,6 +31,8 @@ class StrandHexBLConfig:
     ground_z: float | None = None
     implicit_coords: bool = False
     ensure_outward: bool = True
+    conformal_sharp_fan: bool = True
+    max_fan_subdivisions: int = 2
 
 
 def estimate_first_layer_height(cfg: StrandHexBLConfig) -> float:
@@ -342,80 +344,250 @@ def generate_strand_hex_bl(
             v_norm[vid] += face_normal[fi] * ang
     v_norm /= np.maximum(np.linalg.norm(v_norm, axis=1, keepdims=True), 1e-30)
 
-    # Detect sharp ridges/corners via dihedral edge threshold + build face neighbors
-    edge_map: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    # Undirected edge map (ordered vertex keys) & dihedral ridge classification
+    edge_map: dict[tuple[int, int], list[tuple[int, int, int, int]]] = {}
     for fi in range(n_faces):
         for le in range(3):
             a = int(tris[fi, le])
             b = int(tris[fi, (le + 1) % 3])
+            c_opp = int(tris[fi, (le + 2) % 3])
             key = (min(a, b), max(a, b))
-            edge_map.setdefault(key, []).append((fi, le))
+            edge_map.setdefault(key, []).append((fi, le, a, c_opp))
 
     cos_sharp = float(np.cos(np.deg2rad(cfg.sharp_angle_deg)))
     sharp_vert = np.zeros(n_verts, dtype=bool)
-    face_neighbors: list[list[tuple[int, int]]] = [[] for _ in range(n_faces)]
     sharp_edges = 0
+    convex_ridges: list[tuple[int, int, int, int, int, int, float]] = []
+    smooth_vert_adj: list[list[tuple[int, int]]] = [list() for _ in range(n_faces)]
+
     for (va, vb), owners in edge_map.items():
         if len(owners) == 2:
-            (f0, e0), (f1, e1_idx) = owners
-            face_neighbors[f0].append((f1, e0))
-            face_neighbors[f1].append((f0, e1_idx))
-            if float(np.dot(face_normal[f0], face_normal[f1])) < cos_sharp:
+            (f0, e0, a0, opp0), (f1, e1, a1, opp1) = owners
+            # Require consistent manifold opposing traversal (f0: a->b, f1: b->a)
+            if a0 == a1:
+                continue
+            dot_n = float(np.clip(np.dot(face_normal[f0], face_normal[f1]), -1.0, 1.0))
+            phi = float(np.arccos(dot_n))
+            is_sharp = dot_n < cos_sharp
+            # Convex ridge iff f1's opposite vertex lies strictly behind f0's outward plane
+            is_convex = float(np.dot(nodes[opp1] - nodes[va], face_normal[f0])) < -1e-9
+            if is_sharp:
                 sharp_vert[va] = True
                 sharp_vert[vb] = True
                 sharp_edges += 1
-
-    # Visibility-cone normal smoothing for smooth vertices
-    for _ in range(2):
-        cand = np.zeros_like(v_norm)
-        for vid in range(n_verts):
-            if sharp_vert[vid] or not v_faces[vid]:
-                cand[vid] = v_norm[vid]
-                continue
-            avg = np.mean(face_normal[v_faces[vid]], axis=0)
-            avg /= max(float(np.linalg.norm(avg)), 1e-30)
-            blended = 0.65 * v_norm[vid] + 0.35 * avg
-            blended /= max(float(np.linalg.norm(blended)), 1e-30)
-            # Enforce visibility cone against all incident faces
-            dots = face_normal[v_faces[vid]] @ blended
-            cand[vid] = blended if float(np.min(dots)) > 0.15 else v_norm[vid]
-        v_norm = cand
-
-    # Corner pointing vectors per (face, corner): Multi-Strand split at sharp vertices
-    corner_normals = np.empty((n_faces, 3, 3), dtype=float)
-    for fi in range(n_faces):
-        fn = face_normal[fi]
-        for k in range(3):
-            vid = int(tris[fi, k])
-            nv = v_norm[vid]
-            if sharp_vert[vid] or float(np.dot(nv, fn)) < 0.35:
-                # Multi-strand fan vector strictly inside face visibility cone
-                vec = 0.8 * fn + 0.2 * nv
-                vec /= max(float(np.linalg.norm(vec)), 1e-30)
-                if float(np.dot(vec, fn)) < 0.45:
-                    vec = fn.copy()
-                corner_normals[fi, k] = vec
+            if cfg.conformal_sharp_fan and is_sharp and is_convex:
+                # Normalize order so the first triangle traverses va -> vb
+                if a0 == va:
+                    convex_ridges.append((va, vb, f0, f1, e0, e1, phi))
+                else:
+                    convex_ridges.append((va, vb, f1, f0, e1, e0, phi))
             else:
-                corner_normals[fi, k] = nv
+                smooth_vert_adj[f0].append((f1, -1))
+                smooth_vert_adj[f1].append((f0, -1))
 
-    # Stretching distribution & KD-Tree narrow-slot collision clipping
+    # Build vertex-local triangle sectors connected across non-convex-ridge edges
+    convex_edge_set = {
+        (min(va, vb), max(va, vb)) for va, vb, *_ in convex_ridges
+    }
+    strand_root_l: list[np.ndarray] = []
+    strand_dir_l: list[np.ndarray] = []
+    strand_vid_l: list[int] = []
+    base_tri_strands = np.empty((n_faces, 3), dtype=np.int32)
+
+    for vid in range(n_verts):
+        inc = v_faces[vid]
+        if not inc:
+            continue
+        inc_set = set(inc)
+        local_adj: dict[int, list[int]] = {f: [] for f in inc}
+        for fi in inc:
+            for le in range(3):
+                u = int(tris[fi, le])
+                v = int(tris[fi, (le + 1) % 3])
+                if u != vid and v != vid:
+                    continue
+                ek = (min(u, v), max(u, v))
+                if ek in convex_edge_set:
+                    continue
+                owners = edge_map.get(ek, [])
+                if len(owners) == 2 and owners[0][2] != owners[1][2]:
+                    other = owners[1][0] if owners[0][0] == fi else owners[0][0]
+                    if other in inc_set and float(np.dot(face_normal[fi], face_normal[other])) >= 0.25:
+                        local_adj[fi].append(other)
+
+        visited: set[int] = set()
+        for f_start in inc:
+            if f_start in visited:
+                continue
+            comp: list[int] = [f_start]
+            stack = [f_start]
+            visited.add(f_start)
+            while stack:
+                cur = stack.pop()
+                for nb in local_adj[cur]:
+                    if nb not in visited:
+                        cand_comp = comp + [nb]
+                        d_cand = np.mean(face_normal[cand_comp], axis=0)
+                        d_n = float(np.linalg.norm(d_cand))
+                        if d_n > 1e-12 and float(np.min(face_normal[cand_comp] @ (d_cand / d_n))) >= 0.15:
+                            visited.add(nb)
+                            comp.append(nb)
+                            stack.append(nb)
+
+            d_sec = np.zeros(3, dtype=float)
+            for fi in comp:
+                k_loc = 0 if tris[fi, 0] == vid else (1 if tris[fi, 1] == vid else 2)
+                p0 = t[fi, k_loc]
+                u1 = t[fi, (k_loc + 1) % 3] - p0
+                u2 = t[fi, (k_loc + 2) % 3] - p0
+                u1 /= max(float(np.linalg.norm(u1)), 1e-30)
+                u2 /= max(float(np.linalg.norm(u2)), 1e-30)
+                ang = float(np.arccos(np.clip(np.dot(u1, u2), -1.0, 1.0)))
+                d_sec += face_normal[fi] * max(ang, 1e-6)
+            norm_d = float(np.linalg.norm(d_sec))
+            d_sec = d_sec / max(norm_d, 1e-30)
+            # Enforce visibility cone against all triangles in this sector
+            if norm_d < 1e-12 or float(np.min(face_normal[comp] @ d_sec)) < 0.15:
+                avg_c = np.mean(face_normal[comp], axis=0)
+                avg_n = float(np.linalg.norm(avg_c))
+                d_sec = avg_c / avg_n if avg_n > 1e-12 else face_normal[comp[0]].copy()
+
+            sid = len(strand_root_l)
+            strand_root_l.append(nodes[vid].copy())
+            strand_dir_l.append(d_sec)
+            strand_vid_l.append(vid)
+            for fi in comp:
+                k_loc = 0 if tris[fi, 0] == vid else (1 if tris[fi, 1] == vid else 2)
+                base_tri_strands[fi, k_loc] = sid
+
+    # Build SLERP fan chains along convex ridges & conformal ridge-fan stacks
+    def _slerp_dir(d0: np.ndarray, d1: np.ndarray, t_val: float) -> np.ndarray:
+        c = float(np.clip(np.dot(d0, d1), -1.0, 1.0))
+        ang = float(np.arccos(c))
+        if ang < 1e-6:
+            v = (1.0 - t_val) * d0 + t_val * d1
+        elif np.pi - ang < 1e-4:
+            # Opposite normal safeguard: bend through midpoint tangent
+            mid = np.cross(d0, np.array([1.0, 0.0, 0.0]) if abs(d0[0]) < 0.8 else np.array([0.0, 1.0, 0.0]))
+            mid /= max(float(np.linalg.norm(mid)), 1e-30)
+            v = _slerp_dir(d0, mid, 2.0 * t_val) if t_val <= 0.5 else _slerp_dir(mid, d1, 2.0 * (t_val - 0.5))
+        else:
+            s = np.sin(ang)
+            v = (np.sin((1.0 - t_val) * ang) * d0 + np.sin(t_val * ang) * d1) / s
+        return v / max(float(np.linalg.norm(v)), 1e-30)
+
+    fan_pair_cache: dict[tuple[int, int, int], tuple[int, ...]] = {}
+    def _get_fan_chain(vid: int, s0: int, s1: int, n_fan_req: int) -> tuple[int, ...]:
+        if s0 == s1:
+            return (s0,)
+        key = (vid, min(s0, s1), max(s0, s1))
+        cached = fan_pair_cache.get(key)
+        if cached is None:
+            d0 = strand_dir_l[key[1]]
+            d1 = strand_dir_l[key[2]]
+            mid_ids = []
+            for m in range(1, n_fan_req):
+                dm = _slerp_dir(d0, d1, float(m) / float(n_fan_req))
+                sid = len(strand_root_l)
+                strand_root_l.append(nodes[vid].copy())
+                strand_dir_l.append(dm)
+                strand_vid_l.append(vid)
+                mid_ids.append(sid)
+            cached = (key[1], *mid_ids, key[2])
+            fan_pair_cache[key] = cached
+        return cached if s0 == cached[0] else tuple(reversed(cached))
+
+    # Pre-assign consistent fan subdivision count per sector pair around each ridge vertex
+    pair_nfan: dict[tuple[int, int, int], int] = {}
+    max_sub = max(1, int(cfg.max_fan_subdivisions))
+    for va, vb, f0, f1, e0, e1, phi in convex_ridges:
+        nf = max(1, min(max_sub, int(np.ceil(phi / (np.pi / 4.0)))))
+        sa0 = int(base_tri_strands[f0, e0])
+        sa1 = int(base_tri_strands[f1, (e1 + 1) % 3])
+        sb0 = int(base_tri_strands[f0, (e0 + 1) % 3])
+        sb1 = int(base_tri_strands[f1, e1])
+        ka = (va, min(sa0, sa1), max(sa0, sa1))
+        kb = (vb, min(sb0, sb1), max(sb0, sb1))
+        pair_nfan[ka] = max(pair_nfan.get(ka, 1), nf)
+        pair_nfan[kb] = max(pair_nfan.get(kb, 1), nf)
+
+    fan_tris: list[tuple[int, int, int]] = []
+    # Track directed lifted edges emitted on each vertex corner boundary by ridge strips
+    corner_edges: dict[int, set[tuple[int, int]]] = {}
+    for va, vb, f0, f1, e0, e1, _ in convex_ridges:
+        sa0 = int(base_tri_strands[f0, e0])
+        sa1 = int(base_tri_strands[f1, (e1 + 1) % 3])
+        sb0 = int(base_tri_strands[f0, (e0 + 1) % 3])
+        sb1 = int(base_tri_strands[f1, e1])
+        na_req = pair_nfan.get((va, min(sa0, sa1), max(sa0, sa1)), 1)
+        nb_req = pair_nfan.get((vb, min(sb0, sb1), max(sb0, sb1)), 1)
+        ca = _get_fan_chain(va, sa0, sa1, na_req)
+        cb = _get_fan_chain(vb, sb0, sb1, nb_req)
+        na, nb = len(ca) - 1, len(cb) - 1
+        ia, ib = 0, 0
+        while ia < na or ib < nb:
+            advance_a = (ib == nb) or (ia < na and (ia + 0.5) / max(na, 1) <= (ib + 0.5) / max(nb, 1))
+            if advance_a:
+                fan_tris.append((cb[ib], ca[ia], ca[ia + 1]))
+                corner_edges.setdefault(va, set()).add((ca[ia], ca[ia + 1]))
+                ia += 1
+            else:
+                fan_tris.append((cb[ib], ca[ia], cb[ib + 1]))
+                corner_edges.setdefault(vb, set()).add((cb[ib + 1], cb[ib]))
+                ib += 1
+
+    # Close convex corner polygon holes (>= 3 convex ridges meeting at a vertex)
+    for vid, dedges in corner_edges.items():
+        # Interior ridge-line vertices have opposing directed fan segments (u->v and v->u); remove pairs
+        open_seg = [(u, v) for (u, v) in dedges if (v, u) not in dedges]
+        if len(open_seg) >= 3:
+            ring_sids = sorted({u for u, _ in open_seg} | {v for _, v in open_seg})
+            d_c = np.mean([strand_dir_l[s] for s in ring_sids], axis=0)
+            d_cn = float(np.linalg.norm(d_c))
+            d_c = d_c / d_cn if d_cn > 1e-12 else strand_dir_l[ring_sids[0]].copy()
+            s_c = len(strand_root_l)
+            strand_root_l.append(nodes[vid].copy())
+            strand_dir_l.append(d_c)
+            strand_vid_l.append(vid)
+            for u, v in open_seg:
+                # Reverse unmatched ridge segment u->v to v->u so corner fan is outward & conformal
+                fan_tris.append((s_c, v, u))
+
+    if fan_tris:
+        lifted_tris = np.vstack([base_tri_strands, np.asarray(fan_tris, dtype=np.int32)])
+    else:
+        lifted_tris = base_tri_strands
+    n_stacks = len(lifted_tris)
+    n_strands = len(strand_root_l)
+    strand_root = np.asarray(strand_root_l, dtype=float)
+    strand_dir = np.asarray(strand_dir_l, dtype=float)
+
+    # Stretching distribution & smooth conformal per-strand height clipping
     s_dist = compute_stretching(cfg)
     n_layers = len(s_dist) - 1
-    k_clip = np.full(n_faces, n_layers, dtype=np.int32)
+    total_h = max(float(s_dist[-1]), 1e-12)
+    h_min = max(0.05, float(s_dist[1]) / total_h)
+    strand_h = np.ones(n_strands, dtype=float)
+    ground_clipped_strands = np.zeros(n_strands, dtype=bool)
+    sdf_clipped_strands = np.zeros(n_strands, dtype=bool)
+    slot_clipped_strands = np.zeros(n_strands, dtype=bool)
 
+    # Narrow-slot KD-Tree clipping across opposing surface triangles
     if n_faces > 4:
         face_tree = cKDTree(face_center)
         k_q = min(n_faces, 16)
         _, cand_ids = face_tree.query(face_center, k=k_q)
         if k_q == 1:
             cand_ids = cand_ids[:, None]
-        incident_sets = [set(v_faces[int(tris[fi, 0])] + v_faces[int(tris[fi, 1])] + v_faces[int(tris[fi, 2])]) for fi in range(n_faces)]
-        max_reach = float(s_dist[-1])
+        incident_sets = [
+            set(v_faces[int(tris[fi, 0])] + v_faces[int(tris[fi, 1])] + v_faces[int(tris[fi, 2])])
+            for fi in range(n_faces)
+        ]
         for fi in range(n_faces):
             fn = face_normal[fi]
             fc = face_center[fi]
             inc = incident_sets[fi]
-            min_opp = max_reach * 2.5
+            min_opp = total_h * 2.5
             for cj in cand_ids[fi].tolist():
                 if cj in inc:
                     continue
@@ -423,70 +595,143 @@ def generate_strand_hex_bl(
                 proj = float(np.dot(diff, fn))
                 if proj > 1e-5:
                     lat = float(np.linalg.norm(diff - proj * fn))
-                    # Opposing wall across a slot/channel
                     if lat <= 1.2 * max(proj, float(np.sqrt(face_area[fi]))) and float(np.dot(face_normal[cj], fn)) < -0.25:
                         if proj < min_opp:
                             min_opp = proj
-            if min_opp < max_reach * 2.1:
-                allowed = max(float(s_dist[1]), 0.5 * min_opp - float(cfg.slot_safety_margin))
-                valid_k = int(np.searchsorted(s_dist, allowed, side="right") - 1)
-                k_clip[fi] = max(1, min(n_layers, valid_k))
+            if min_opp < total_h * 2.1:
+                allowed = max(h_min * total_h, 0.5 * min_opp - float(cfg.slot_safety_margin))
+                ratio = min(1.0, allowed / total_h)
+                for sid in base_tri_strands[fi]:
+                    if ratio < strand_h[sid]:
+                        strand_h[sid] = ratio
+                        slot_clipped_strands[sid] = True
 
-    ground_clipped = 0
     if cfg.ground_z is not None:
         z_floor = float(cfg.ground_z) + float(cfg.slot_safety_margin)
-        for fi in range(n_faces):
-            kc = int(k_clip[fi])
-            while kc > 1:
-                z_top = t[fi, :, 2] + float(s_dist[kc]) * corner_normals[fi, :, 2]
-                if float(np.min(z_top)) >= z_floor:
-                    break
-                kc -= 1
-            if kc < int(k_clip[fi]):
-                ground_clipped += 1
-            k_clip[fi] = kc
+        dz_down = strand_dir[:, 2] < -1e-6
+        if np.any(dz_down):
+            sids_dn = np.flatnonzero(dz_down)
+            max_l = (z_floor - strand_root[sids_dn, 2]) / strand_dir[sids_dn, 2]
+            need = max_l < total_h * strand_h[sids_dn]
+            if np.any(need):
+                sub = sids_dn[need]
+                new_h = np.clip(max_l[need] / total_h, h_min, 1.0)
+                strand_h[sub] = np.minimum(strand_h[sub], new_h)
+                ground_clipped_strands[sub] = True
 
-    sdf_clipped = 0
     if obstacle_sdfs:
         for sdf in obstacle_sdfs:
-            # Batch-query strand midpoints across layers 1..n_layers
             for k in range(n_layers, 0, -1):
-                active_f = np.flatnonzero(k_clip >= k)
-                if not len(active_f):
-                    break
-                pts_k = face_center[active_f] + float(s_dist[k]) * face_normal[active_f]
+                pts_k = strand_root + (float(s_dist[k]) * strand_h)[:, None] * strand_dir
                 phi_k = np.asarray(sdf.query(pts_k)["phi"], dtype=float)
                 hit = phi_k < float(cfg.slot_safety_margin)
                 if np.any(hit):
-                    for fi_h in active_f[hit]:
-                        if k_clip[fi_h] >= k:
-                            k_clip[fi_h] = max(1, k - 1)
-                            sdf_clipped += 1
+                    new_h = np.clip(float(s_dist[max(1, k - 1)]) / total_h, h_min, 1.0)
+                    improved = hit & (new_h < strand_h)
+                    strand_h[improved] = new_h
+                    sdf_clipped_strands[improved] = True
 
-    # Isoparametric macro-layer splitting (Moxey et al. 2015) guaranteeing det J > 0
-    macro_h = s_dist[k_clip].astype(float)
-    for fi in range(n_faces):
-        p0, p1, p2 = t[fi]
-        cn0, cn1, cn2 = corner_normals[fi]
-        h_f = macro_h[fi]
-        for _ in range(8):
-            q0 = p0 + h_f * cn0
-            q1 = p1 + h_f * cn1
-            q2 = p2 + h_f * cn2
-            if _wedge_jacobian(p0, p1, p2, q0, q1, q2) > 0.0 and _wedge_volume(p0, p1, p2, q0, q1, q2) > 0.0:
-                break
-            h_f *= 0.65
-            # Snap corner normals cleanly toward face normal if pinched at tight concave corner
-            cn0 = 0.7 * cn0 + 0.3 * face_normal[fi]
-            cn0 /= max(float(np.linalg.norm(cn0)), 1e-30)
-            cn1 = 0.7 * cn1 + 0.3 * face_normal[fi]
-            cn1 /= max(float(np.linalg.norm(cn1)), 1e-30)
-            cn2 = 0.7 * cn2 + 0.3 * face_normal[fi]
-            cn2 /= max(float(np.linalg.norm(cn2)), 1e-30)
-        corner_normals[fi] = [cn0, cn1, cn2]
-        macro_h[fi] = h_f
+    # Smooth clipped strand heights conservatively across lifted mesh graph (never expands)
+    lifted_edge_map: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    strand_nbrs: list[set[int]] = [set() for _ in range(n_strands)]
+    for ti in range(n_stacks):
+        s0, s1, s2 = int(lifted_tris[ti, 0]), int(lifted_tris[ti, 1]), int(lifted_tris[ti, 2])
+        for le, (a, b) in enumerate(((s0, s1), (s1, s2), (s2, s0))):
+            ek = (min(a, b), max(a, b))
+            lifted_edge_map.setdefault(ek, []).append((ti, le))
+            strand_nbrs[a].add(b)
+            strand_nbrs[b].add(a)
+    for _ in range(6):
+        h_next = strand_h.copy()
+        for sid in range(n_strands):
+            nbs = strand_nbrs[sid]
+            if nbs:
+                min_nb = float(min(strand_h[nb] for nb in nbs))
+                avg_nb = float(np.mean([strand_h[nb] for nb in nbs]))
+                h_next[sid] = min(strand_h[sid], 1.55 * min_nb, 0.5 * (strand_h[sid] + avg_nb))
+        strand_h = np.maximum(h_next, h_min)
 
-    # Emit prism layers via exact linear isoparametric subdivision in [0, 1]
+    # Guarantee strictly positive prism/wedge/tet Jacobian across every stack and layer
+    h_floor_safe = min(h_min, 0.01)
+    for _ in range(24):
+        P_top = strand_root + (total_h * strand_h)[:, None] * strand_dir
+        bad_any = False
+        for ti in range(n_stacks):
+            s0, s1, s2 = lifted_tris[ti]
+            p0, p1, p2 = strand_root[s0], strand_root[s1], strand_root[s2]
+            q0, q1, q2 = P_top[s0], P_top[s1], P_top[s2]
+            vol_ti = _wedge_volume(p0, p1, p2, q0, q1, q2)
+            top_cross = np.cross(q1 - q0, q2 - q0)
+            top_jac = min(
+                float(np.dot(top_cross, q0 - p0)),
+                float(np.dot(top_cross, q1 - p1)),
+                float(np.dot(top_cross, q2 - p2)),
+            )
+            ok = vol_ti > 0.0 and top_jac > 0.0 and (ti >= n_faces or _wedge_jacobian(p0, p1, p2, q0, q1, q2) > 0.0)
+            if not ok:
+                bad_any = True
+                for s in (int(s0), int(s1), int(s2)):
+                    strand_h[s] = max(h_floor_safe, 0.65 * strand_h[s])
+                    if ti < n_faces:
+                        cand_d = 0.75 * strand_dir[s] + 0.25 * face_normal[ti]
+                        cand_n = float(np.linalg.norm(cand_d))
+                        if cand_n > 1e-12:
+                            strand_dir[s] = cand_d / cand_n
+        if not bad_any:
+            break
+
+    ground_clipped = int(np.sum(np.any(ground_clipped_strands[base_tri_strands], axis=1)))
+    sdf_clipped = int(np.sum(np.any(sdf_clipped_strands[base_tri_strands], axis=1)))
+    any_clipped_face = (
+        ground_clipped_strands[base_tri_strands]
+        | sdf_clipped_strands[base_tri_strands]
+        | slot_clipped_strands[base_tri_strands]
+    )
+    clipped_fraction = float(np.mean(np.any(any_clipped_face, axis=1)))
+
+    P_all = (
+        strand_root[:, None, :]
+        + (s_dist[None, :] * strand_h[:, None])[:, :, None] * strand_dir[:, None, :]
+    )  # (n_strands, n_layers + 1, 3)
+
+    # Prune any degenerate or inverted fan stacks across all extrusion layers
+    if n_stacks > n_faces:
+        keep_ti = list(range(n_faces))
+        for ti in range(n_faces, n_stacks):
+            s0, s1, s2 = int(lifted_tris[ti, 0]), int(lifted_tris[ti, 1]), int(lifted_tris[ti, 2])
+            coords_ti = P_all[[s0, s1, s2]]
+            valid_fan = True
+            for k in range(n_layers):
+                v_b = coords_ti[:, k, :]
+                v_t = coords_ti[:, k + 1, :]
+                vol = _wedge_volume(v_b[0], v_b[1], v_b[2], v_t[0], v_t[1], v_t[2])
+                if k == 0:
+                    tc = np.cross(v_t[1] - v_t[0], v_t[2] - v_t[0])
+                    jac = float(min(
+                        np.dot(tc, v_t[0] - v_b[0]),
+                        np.dot(tc, v_t[1] - v_b[1]),
+                        np.dot(tc, v_t[2] - v_b[2]),
+                    ))
+                else:
+                    jac = _wedge_jacobian(v_b[0], v_b[1], v_b[2], v_t[0], v_t[1], v_t[2])
+                if vol <= 0.0 or jac <= 0.0:
+                    valid_fan = False
+                    break
+            if valid_fan:
+                keep_ti.append(ti)
+        if len(keep_ti) < n_stacks:
+            lifted_tris = lifted_tris[keep_ti]
+            n_stacks = len(lifted_tris)
+            lifted_edge_map = {}
+            for ti in range(n_stacks):
+                s0, s1, s2 = int(lifted_tris[ti, 0]), int(lifted_tris[ti, 1]), int(lifted_tris[ti, 2])
+                for le, (a, b) in enumerate(((s0, s1), (s1, s2), (s2, s0))):
+                    lifted_edge_map.setdefault((min(a, b), max(a, b)), []).append((ti, le))
+
+    # Uniform layer count across all remaining stacks -> 0 step-down hanging faces!
+    k_clip = np.full(n_stacks, n_layers, dtype=np.int32)
+
+    # Emit conformal cell arrays (P_all shared vertices -> machine-precision flux closure)
     pts_list: list[np.ndarray] = []
     hex_list: list[np.ndarray] = []
     ctr_list: list[np.ndarray] = []
@@ -497,7 +742,6 @@ def generate_strand_hex_bl(
     loc_list: list[int] = []
     min_jac = np.inf
     orth_vals: list[float] = []
-    cell_lookup: dict[tuple[int, int], int] = {}
 
     wall_c: list[int] = []
     wall_n: list[np.ndarray] = []
@@ -506,65 +750,74 @@ def generate_strand_hex_bl(
     outer_cells: list[int] = []
 
     pt_offset = 0
-    for fi in range(n_faces):
-        kc = int(k_clip[fi])
-        h_f = float(macro_h[fi])
-        p_bot = t[fi]
-        cn = corner_normals[fi]
-        p_top_macro = p_bot + h_f * cn
-        t_nodes = np.linspace(0.0, 1.0, kc + 1) if h_f <= 0.0 else s_dist[: kc + 1] / max(float(s_dist[kc]), 1e-30)
-
-        # Stack (kc + 1) triangle rings for this strand column
+    for ti in range(n_stacks):
+        s0, s1, s2 = int(lifted_tris[ti, 0]), int(lifted_tris[ti, 1]), int(lifted_tris[ti, 2])
+        coords_ti = P_all[[s0, s1, s2]]  # (3, n_layers + 1, 3)
         ring_base = pt_offset
-        for k in range(kc + 1):
-            tk = float(t_nodes[k])
-            pts_list.append((1.0 - tk) * p_bot + tk * p_top_macro)
-        pt_offset += 3 * (kc + 1)
+        if not cfg.implicit_coords:
+            for k in range(n_layers + 1):
+                pts_list.append(coords_ti[:, k, :])
+            pt_offset += 3 * (n_layers + 1)
 
-        fn = face_normal[fi]
-        orth = float(np.mean(cn @ fn))
-        orth_vals.append(orth)
+        if ti < n_faces:
+            fn = face_normal[ti]
+            orth_vals.append(float(np.mean(strand_dir[[s0, s1, s2]] @ fn)))
+        else:
+            d_mean = strand_dir[[s0, s1, s2]].mean(0)
+            d_mean /= max(float(np.linalg.norm(d_mean)), 1e-30)
+            orth_vals.append(float(np.mean(strand_dir[[s0, s1, s2]] @ d_mean)))
 
-        for k in range(kc):
+        for k in range(n_layers):
             b_idx = ring_base + 3 * k
             t_idx = ring_base + 3 * (k + 1)
-            v_b = pts_list[b_idx // 3] if False else (1.0 - float(t_nodes[k])) * p_bot + float(t_nodes[k]) * p_top_macro
-            v_t = (1.0 - float(t_nodes[k + 1])) * p_bot + float(t_nodes[k + 1]) * p_top_macro
-            jac = _wedge_jacobian(v_b[0], v_b[1], v_b[2], v_t[0], v_t[1], v_t[2])
+            v_b = coords_ti[:, k, :]
+            v_t = coords_ti[:, k + 1, :]
             vol = _wedge_volume(v_b[0], v_b[1], v_b[2], v_t[0], v_t[1], v_t[2])
+            if ti < n_faces or k > 0:
+                jac = _wedge_jacobian(v_b[0], v_b[1], v_b[2], v_t[0], v_t[1], v_t[2])
+            else:
+                # Base Layer-0 of convex fan is a 5-node wedge or 4-node corner tet; check non-collapsed top determinants
+                top_cross = np.cross(v_t[1] - v_t[0], v_t[2] - v_t[0])
+                jac = float(min(
+                    np.dot(top_cross, v_t[0] - v_b[0]),
+                    np.dot(top_cross, v_t[1] - v_b[1]),
+                    np.dot(top_cross, v_t[2] - v_b[2]),
+                ))
             if jac < min_jac:
                 min_jac = jac
 
-            cid = len(vol_list)
-            cell_lookup[(fi, k)] = cid
-            hex_list.append(
-                [b_idx, b_idx + 1, b_idx + 2, b_idx + 2, t_idx, t_idx + 1, t_idx + 2, t_idx + 2]
-            )
+            cid = ti * n_layers + k
+            if not cfg.implicit_coords:
+                hex_list.append(
+                    [b_idx, b_idx + 1, b_idx + 2, b_idx + 2, t_idx, t_idx + 1, t_idx + 2, t_idx + 2]
+                )
             ctr_list.append((v_b.mean(0) + v_t.mean(0)) * 0.5)
             vol_list.append(max(vol, 1e-18))
-            thick_k = max(float(t_nodes[k + 1] - t_nodes[k]) * h_f, 1e-9)
+            thick_k = max(float(np.linalg.norm(v_t.mean(0) - v_b.mean(0))), 1e-9)
             dx_list.append(float(np.cbrt(max(vol, 1e-18))))
-            wd_k = float(0.5 * (t_nodes[k] + t_nodes[k + 1]) * h_f)
+            wd_k = float(
+                0.5 * (s_dist[k] + s_dist[k + 1]) * float(np.mean(strand_h[[s0, s1, s2]]))
+            )
             wdist_list.append(wd_k)
-            foc_list.append(fi)
+            foc_list.append(ti)
             loc_list.append(k)
 
-            if k == 0:
+            if k == 0 and ti < n_faces:
                 wall_c.append(cid)
-                wall_n.append(-fn)  # fluid -> solid inward normal matching Offwall wall model
+                wall_n.append(-face_normal[ti])
                 wall_d.append(0.5 * thick_k)
-                wall_a.append(float(face_area[fi]))
-            if k == kc - 1:
+                wall_a.append(float(face_area[ti]))
+            if k == n_layers - 1:
                 outer_cells.append(cid)
 
-    points_arr = np.vstack(pts_list)
+    points_arr = np.vstack(pts_list) if pts_list else np.empty((0, 3), dtype=float)
     centers_arr = np.vstack(ctr_list)
     vols_arr = np.asarray(vol_list, dtype=float)
     dx_arr = np.asarray(dx_list, dtype=float)
     wdist_arr = np.asarray(wdist_list, dtype=float)
-    hexes_arr = np.asarray(hex_list, dtype=np.int64)
+    hexes_arr = np.asarray(hex_list, dtype=np.int64) if hex_list else np.empty((0, 8), dtype=np.int64)
 
-    # Build flux-consistent interior AC faces (wall-normal stack + lateral strand neighbors)
+    # Emit exact Stokes/Newell flux-consistent interior AC faces
     f_i: list[int] = []
     f_j: list[int] = []
     f_dir: list[int] = []
@@ -573,76 +826,107 @@ def generate_strand_hex_bl(
     f_lm: list[float] = []
 
     def _emit_vec_face(ci: int, cj: int, vec: np.ndarray, d_dist: float, lm_val: float) -> None:
-        for k in range(3):
-            if abs(float(vec[k])) > 1e-14:
+        for k_ax in range(3):
+            if abs(float(vec[k_ax])) > 1e-14:
                 f_i.append(ci)
                 f_j.append(cj)
-                f_dir.append((k + 1) * (1 if vec[k] > 0 else -1))
-                f_area.append(abs(float(vec[k])))
+                f_dir.append((k_ax + 1) * (1 if vec[k_ax] > 0 else -1))
+                f_area.append(abs(float(vec[k_ax])))
                 f_d.append(max(d_dist, 1e-9))
                 f_lm.append(lm_val)
 
-    # Radial faces (k <-> k+1 along each strand)
-    for fi in range(n_faces):
-        kc = int(k_clip[fi])
-        for k in range(kc - 1):
-            c0 = cell_lookup[(fi, k)]
-            c1 = cell_lookup[(fi, k + 1)]
-            ring_top = points_arr[hexes_arr[c0, 4:7]]
-            vec = 0.5 * np.cross(ring_top[1] - ring_top[0], ring_top[2] - ring_top[0])
-            if np.dot(vec, centers_arr[c1] - centers_arr[c0]) < 0:
-                vec = -vec
+    # Radial faces (k <-> k+1 along each stack; consistent CCW orientation -> zero flip!)
+    for ti in range(n_stacks):
+        s0, s1, s2 = lifted_tris[ti]
+        for k in range(n_layers - 1):
+            c0 = ti * n_layers + k
+            c1 = c0 + 1
+            q0, q1, q2 = P_all[s0, k + 1], P_all[s1, k + 1], P_all[s2, k + 1]
+            vec = 0.5 * np.cross(q1 - q0, q2 - q0)
             dist_ij = float(np.linalg.norm(centers_arr[c1] - centers_arr[c0]))
             lm_ij = min(0.41 * 0.5 * (wdist_arr[c0] + wdist_arr[c1]), 0.01)
             _emit_vec_face(c0, c1, vec, dist_ij, lm_ij)
 
-    # Lateral faces between face neighbors sharing an edge (owner fi < fj)
-    for fi in range(n_faces):
-        for fj, le in face_neighbors[fi]:
-            if fi >= fj:
+    # Conformal lateral faces across shared lifted edges; mark open seams as outer_boundary_cells
+    open_outer_set = set(outer_cells)
+    for ek, owners in lifted_edge_map.items():
+        if len(owners) == 2:
+            (ti, le_i), (tj, le_j) = owners
+            sa = int(lifted_tris[ti, le_i])
+            sb = int(lifted_tris[ti, (le_i + 1) % 3])
+            sa_j = int(lifted_tris[tj, le_j])
+            if sa != sa_j:
+                for k in range(n_layers):
+                    c0 = ti * n_layers + k
+                    c1 = tj * n_layers + k
+                    p0, p1 = P_all[sa, k], P_all[sb, k]
+                    p2, p3 = P_all[sb, k + 1], P_all[sa, k + 1]
+                    # Exact Stokes cross-diagonal quad vector (invariant on warped quads)
+                    vec = 0.5 * np.cross(p2 - p0, p3 - p1)
+                    dist_ij = float(np.linalg.norm(centers_arr[c1] - centers_arr[c0]))
+                    lm_ij = min(0.41 * 0.5 * (wdist_arr[c0] + wdist_arr[c1]), 0.01)
+                    _emit_vec_face(c0, c1, vec, dist_ij, lm_ij)
                 continue
-            k_max_shared = min(int(k_clip[fi]), int(k_clip[fj]))
-            for k in range(k_max_shared):
-                c0 = cell_lookup[(fi, k)]
-                c1 = cell_lookup[(fj, k)]
-                a_b = hexes_arr[c0, le]
-                b_b = hexes_arr[c0, (le + 1) % 3]
-                b_t = hexes_arr[c0, 4 + ((le + 1) % 3)]
-                a_t = hexes_arr[c0, 4 + le]
-                p0, p1, p2, p3 = points_arr[[a_b, b_b, b_t, a_t]]
-                vec = 0.5 * np.cross(p2 - p0, p3 - p1)
-                if np.dot(vec, centers_arr[c1] - centers_arr[c0]) < 0:
-                    vec = -vec
-                dist_ij = float(np.linalg.norm(centers_arr[c1] - centers_arr[c0]))
-                lm_ij = min(0.41 * 0.5 * (wdist_arr[c0] + wdist_arr[c1]), 0.01)
-                _emit_vec_face(c0, c1, vec, dist_ij, lm_ij)
+        for ti, _ in owners:
+            for k in range(n_layers):
+                open_outer_set.add(ti * n_layers + k)
+    outer_cells_arr = np.asarray(sorted(open_outer_set), dtype=np.int32)
 
     fa_arr = np.asarray(f_area, dtype=float)
-    faces_tup = (
-        np.asarray(f_i, dtype=np.int32),
-        np.asarray(f_j, dtype=np.int32),
-        np.asarray(f_dir, dtype=np.int32),
-        fa_arr,
-    )
+    fi_arr = np.asarray(f_i, dtype=np.int32)
+    fj_arr = np.asarray(f_j, dtype=np.int32)
+    fdir_arr = np.asarray(f_dir, dtype=np.int32)
+    faces_tup = (fi_arr, fj_arr, fdir_arr, fa_arr)
     metrics_arr = np.column_stack(
         [fa_arr, np.asarray(f_d, dtype=float), np.asarray(f_lm, dtype=float)]
     )
-    # GPU-friendly SoA strand root & normal buffers
-    root_xyz = face_center
-    normal_xyz = corner_normals.mean(1)
+
+    # Exact discrete geometric closure QA on all non-outer active cells
+    net_gcl = np.zeros((len(vols_arr), 3), dtype=float)
+    if len(fi_arr):
+        ax_k = np.abs(fdir_arr) - 1
+        sgn_k = np.where(fdir_arr > 0, 1.0, -1.0)
+        for idx_f in range(len(fi_arr)):
+            k_a = int(ax_k[idx_f])
+            fv = float(sgn_k[idx_f] * fa_arr[idx_f])
+            net_gcl[fi_arr[idx_f], k_a] += fv
+            net_gcl[fj_arr[idx_f], k_a] -= fv
+    wc_arr = np.asarray(wall_c, dtype=np.int32)
+    wn_arr = np.vstack(wall_n) if wall_n else np.empty((0, 3), dtype=float)
+    wa_arr = np.asarray(wall_a, dtype=float)
+    for k_a in range(3):
+        np.add.at(net_gcl[:, k_a], wc_arr, wa_arr * wn_arr[:, k_a])
+    asum = (
+        np.bincount(fi_arr, weights=fa_arr, minlength=len(vols_arr))
+        + np.bincount(fj_arr, weights=fa_arr, minlength=len(vols_arr))
+    )
+    np.add.at(asum, wc_arr, wa_arr)
+    inner_mask = np.ones(len(vols_arr), dtype=bool)
+    inner_mask[outer_cells_arr] = False
+    max_rel_closure = (
+        float(np.max(np.linalg.norm(net_gcl[inner_mask], axis=1) / np.maximum(asum[inner_mask], 1e-30)))
+        if np.any(inner_mask)
+        else 0.0
+    )
+
+    root_xyz = strand_root[lifted_tris].mean(axis=1)
+    normal_xyz = strand_dir[lifted_tris].mean(axis=1)
     normal_xyz /= np.maximum(np.linalg.norm(normal_xyz, axis=1, keepdims=True), 1e-30)
 
     qa = {
-        "n_strands": n_faces,
+        "n_strands": n_stacks,
+        "n_body_strands": n_faces,
+        "n_fan_stacks": int(n_stacks - n_faces),
         "n_cells": int(len(vols_arr)),
         "first_layer_m": round(float(s_dist[1]), 6),
         "total_thickness_m": round(float(s_dist[-1]), 6),
         "min_jacobian": float(min_jac),
         "mean_orthogonality": round(float(np.mean(orth_vals)), 4),
-        "clipped_fraction": round(float(np.mean(k_clip < n_layers)), 4),
+        "clipped_fraction": round(clipped_fraction, 4),
         "sharp_edges": int(sharp_edges),
         "ground_clipped_faces": int(ground_clipped),
         "sdf_clipped_faces": int(sdf_clipped),
+        "max_rel_closure": max_rel_closure,
         "implicit_coords": bool(cfg.implicit_coords),
     }
 
@@ -665,16 +949,18 @@ def generate_strand_hex_bl(
         faces=faces_tup,
         metrics=metrics_arr,
         wall_faces={
-            "cell": np.asarray(wall_c, dtype=np.int32),
-            "normal": np.vstack(wall_n),
+            "cell": wc_arr,
+            "normal": wn_arr,
             "distance": np.asarray(wall_d, dtype=float),
-            "area": np.asarray(wall_a, dtype=float),
+            "area": wa_arr,
         },
-        outer_boundary_cells=np.asarray(outer_cells, dtype=np.int32),
+        outer_boundary_cells=outer_cells_arr,
         qa=qa,
-        _tri_bot=t if cfg.implicit_coords else None,
-        _corner_normals=corner_normals if cfg.implicit_coords else None,
-        _macro_h=macro_h if cfg.implicit_coords else None,
+        _tri_bot=strand_root[lifted_tris] if cfg.implicit_coords else None,
+        _corner_normals=(strand_h[lifted_tris][:, :, None] * strand_dir[lifted_tris])
+        if cfg.implicit_coords
+        else None,
+        _macro_h=np.full(n_stacks, float(s_dist[-1]), dtype=float) if cfg.implicit_coords else None,
     )
     out_mesh.qa["memory_bytes"] = out_mesh.memory_bytes()
     return out_mesh

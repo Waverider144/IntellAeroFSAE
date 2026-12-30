@@ -122,3 +122,29 @@ def test_cutcell_mstrand_hybrid_overset_and_line_implicit_ar():
     assert out["orphan_count"] == 0
     assert np.isfinite(out["residual"]) and out["residual"] < 0.5
     assert np.isfinite(out["forces"]).all()
+
+
+def test_drivaer_conformal_sharp_fan_mstrand_closure():
+    car = drivaer_fastback.build_drivaer_fastback(underbody="smooth")
+    wheels_mask = np.asarray([str(tag) == "wheels" for tag in car.tags], dtype=bool)
+    wheels_surf = type(car)(triangles=car.triangles[wheels_mask], tags=car.tags[wheels_mask])
+    wheels_sdf = SignedDistanceField(wheels_surf)
+    bl = generate_strand_hex_bl(
+        car,
+        StrandHexBLConfig(
+            n_layers=10,
+            first_layer_height=0.003,
+            growth_ratio=1.35,
+            max_thickness=0.16,
+            include_tags=("body", "underbody", "mirrors"),
+            ground_z=0.0,
+            slot_safety_margin=0.002,
+            implicit_coords=True,
+        ),
+        obstacle_sdfs=[wheels_sdf],
+    )
+    assert bl.qa["n_fan_stacks"] > 0
+    assert bl.qa["max_rel_closure"] < 1e-12
+    assert bl.qa["min_jacobian"] > 0.0
+    pts, hexs = bl.materialize_vtk()
+    assert len(pts) > 0 and len(hexs) == bl.qa["n_cells"]
