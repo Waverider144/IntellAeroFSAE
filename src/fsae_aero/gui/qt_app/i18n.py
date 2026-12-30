@@ -105,6 +105,7 @@ PROP_LABELS_ZH: dict[str, str] = {
     "clearance": "前翼离地间隙",
     "level": "八叉树加密层级",
     "mesh_mode": "离散求解模式",
+    "fr_order": "FR 多项式阶数",
     "speed": "来流与移动地面速度",
     "turb_model": "湍流模型",
     "E0": "等效碳纤维弹性模量",
@@ -127,7 +128,7 @@ PROP_LABELS_ZH: dict[str, str] = {
 NODE_PROP_KEYS: dict[str, list[str] | None] = {
     "geometry": ["clearance"],
     "parts": ["clearance"],
-    "ops": ["mesh_mode", "level"],
+    "ops": ["mesh_mode", "fr_order", "level"],
     "phys_fluid": ["speed", "turb_model"],
     "phys_solid": ["E0"],
     "phys_wheel": ["wheel_model", "wheel_radius", "wheel_width"],

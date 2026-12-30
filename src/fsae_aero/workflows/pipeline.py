@@ -128,6 +128,7 @@ class EngineeringPipeline:
         self._mesh: cb.CutCellMesh | None = None
         self._model: Any = None
         self._cutcell_solver: CutCellACSolver | None = None
+        self._fr_solver: Any = None
         self._x0: np.ndarray | None = None
         self._solve_result: dict[str, Any] | None = None
         self._tol_result: dict[str, Any] | None = None
@@ -230,9 +231,16 @@ class EngineeringPipeline:
                 raise ValueError("level must be in 2..7")
             self.cfg.setdefault("fsi", {})["level"] = lvl
         elif key == "mesh_mode":
-            if value not in ("cutcell", "ibm", "overset_hybrid"):
-                raise ValueError("mesh_mode must be cutcell, ibm, or overset_hybrid")
+            if value not in ("fr_hp", "fr_overset", "cutcell", "ibm", "overset_hybrid"):
+                raise ValueError(
+                    "mesh_mode must be fr_hp, fr_overset, cutcell, ibm, or overset_hybrid"
+                )
             self.cfg["mesh_mode"] = str(value)
+        elif key == "fr_order":
+            p_ord = int(value)
+            if not 2 <= p_ord <= 4:
+                raise ValueError("fr_order must be in 2..4 (high-order FR requires p >= 2)")
+            self.cfg["fr_order"] = p_ord
         elif key == "E0":
             e0 = float(value)
             if e0 <= 0:
@@ -409,6 +417,47 @@ class EngineeringPipeline:
                 else:
                     length = 0.68
                     origin = (-0.143, -0.34, 0.0)
+                if mesh_mode in ("fr_hp", "fr_overset"):
+                    from ..geometry.sdf_field import SignedDistanceField
+                    from ..physics import HPACFRConfig, HPAdaptiveACFRSolver
+
+                    p_ord = max(2, int(self.cfg.get("fr_order", 2)))
+                    init_lvl = max(1, min(level - 1, 2))
+                    max_lvl = max(init_lvl, min(level, 4))
+                    sdf = SignedDistanceField(self._surface)
+                    fr_cfg = HPACFRConfig(
+                        p_init=p_ord,
+                        p_min=2,
+                        p_max=max(p_ord, 4),
+                        init_level=init_lvl,
+                        max_level=max_lvl,
+                        domain_origin=origin,
+                        domain_size=(length, length, length),
+                    )
+                    fr_preview = HPAdaptiveACFRSolver(fr_cfg, mode="octree")
+                    if mesh_mode == "fr_hp" and max_lvl > init_lvl:
+                        fr_preview.refine_near_surface(sdf, max_lvl, attach=True)
+                    else:
+                        fr_preview.attach_sdf(sdf)
+                    self._mesh = None
+                    st.summary = {
+                        "mesh_mode": mesh_mode,
+                        "cells": int(fr_preview.n_elem),
+                        "p_order": p_ord,
+                        "total_dofs": int(fr_preview.total_dofs),
+                        "order_histogram": fr_preview.order_histogram,
+                        "balanced_2to1": True,
+                        "watertight": sdf.is_watertight,
+                        "domain_length_m": round(length, 4),
+                    }
+                    self._log(
+                        "info",
+                        f"[cutcell_mesh:{mesh_mode}] Built {st.summary['cells']} p={p_ord} FR elements ({st.summary['total_dofs']} DOFs, 2:1 balanced).",
+                        log_cb,
+                    )
+                    st.wall_s = perf_counter() - t0
+                    st.status = "converged"
+                    return
                 if mesh_mode != "cutcell":
                     from ..geometry.hex_bl_gen import StrandHexBLConfig, generate_strand_hex_bl
                     from ..geometry.sdf_field import SignedDistanceField
@@ -562,9 +611,16 @@ class EngineeringPipeline:
                         backend=self.backend,
                         output_dir=self.output_dir / "hybrid",
                     )
+                    self._fr_solver = h_res.pop("solver", None)
                     self._solve_result = h_res
+                    cp_surf = None
+                    if self._fr_solver is not None and self._fr_solver.mode == "octree":
+                        try:
+                            cp_surf = self._fr_solver.sample_surface_cp(self._surface)
+                        except Exception:
+                            cp_surf = None
                     self.mesh_payload = _surface_to_mesh_payload(
-                        self._surface_nodes, self._surface_tri_ids
+                        self._surface_nodes, self._surface_tri_ids, cp=cp_surf
                     )
                     self.residual_history = [
                         {
@@ -1087,7 +1143,8 @@ class EngineeringPipeline:
                 {"key": "clearance", "label": "Front Ride Height", "unit": "m", "type": "number", "step": 0.002, "value": self.cfg["fsi"]["clearance"]},
             ],
             "cutcell_mesh": [
-                {"key": "mesh_mode", "label": "Discretization Mode", "unit": "mode", "type": "select", "options": ["cutcell", "ibm", "overset_hybrid"], "value": self.cfg.get("mesh_mode", "cutcell")},
+                {"key": "mesh_mode", "label": "Discretization Mode", "unit": "mode", "type": "select", "options": ["fr_hp", "fr_overset", "cutcell", "ibm", "overset_hybrid"], "value": self.cfg.get("mesh_mode", "cutcell")},
+                {"key": "fr_order", "label": "FR Polynomial Order", "unit": "p", "type": "int", "min": 2, "max": 4, "value": int(self.cfg.get("fr_order", 2))},
                 {"key": "level", "label": "Octree Refinement Level", "unit": "lvl", "type": "int", "min": 2, "max": 6, "value": self.cfg["fsi"]["level"]},
             ],
             "physics_fsi": [
@@ -1205,14 +1262,19 @@ class EngineeringPipeline:
         if self._solve_result is None:
             self._run_stage("solve", log_cb)
         ac = (
-            self._cutcell_solver
-            if self._cutcell_solver is not None
-            else (self._model.solver.fluid if self._model is not None else None)
+            self._fr_solver
+            if self._fr_solver is not None
+            else (
+                self._cutcell_solver
+                if self._cutcell_solver is not None
+                else (self._model.solver.fluid if self._model is not None else None)
+            )
         )
         if ac is None:
-            raise RuntimeError("No solved Cut-Cell flow field available for post-processing")
+            raise RuntimeError("No solved flow field available for post-processing")
         summary = post.run_postprocessing_suite(
             ac,
+            surface=self._surface,
             kpis=self._solve_result.get("kpis"),
             output_dir=self.output_dir / "postprocessing",
             post_mode=post_mode,

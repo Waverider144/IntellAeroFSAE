@@ -29,6 +29,69 @@ def compute_velocity_gradient(mesh: Any, state: np.ndarray) -> np.ndarray:
     return grad
 
 
+def compute_fr_velocity_gradient(fr_solver: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Compute element-averaged velocity gradient directly from FR differentiation operators.
+
+    Returns ``(centers, grad_u, volumes, states_mean)`` where ``grad_u`` has shape
+    ``(n_elem, 3, 3)`` with indexing ``[elem, vel_comp, dir_comp]``.
+    """
+    ne = int(fr_solver.n_elem)
+    nv = int(fr_solver.cfg.n_var)
+    centers = np.zeros((ne, 3), dtype=np.float64)
+    grad_u = np.zeros((ne, 3, 3), dtype=np.float64)
+    volumes = np.zeros(ne, dtype=np.float64)
+    states_mean = np.zeros((ne, nv), dtype=np.float64)
+    if ne == 0:
+        return centers, grad_u, volumes, states_mean
+
+    if fr_solver.mode == "curved_hex":
+        g = fr_solver.dg_mesh
+        D = g.D_1d
+        u = np.asarray(fr_solver.state, dtype=np.float64)
+        vel = u[:, 1:4]
+        d0 = np.einsum("ai,evijk->evajk", D, vel)
+        d1 = np.einsum("bj,evijk->evibk", D, vel)
+        d2 = np.einsum("qk,evijk->evijq", D, vel)
+        inv_J = 1.0 / np.maximum(g.J, 1e-30)
+        w = g.vol_weights.reshape(ne, *u.shape[2:])
+        volumes = np.maximum(np.asarray(g.vol_elem, dtype=np.float64), 1e-30)
+        inv_v = 1.0 / volumes
+        centers = np.einsum("eijk,eijkd->ed", w, g.xyz) * inv_v[:, None]
+        states_mean = np.einsum("eijk,evijk->ev", w, u) * inv_v[:, None]
+        for d in range(3):
+            du_d = (
+                g.Ja[:, 0, d][:, None] * d0
+                + g.Ja[:, 1, d][:, None] * d1
+                + g.Ja[:, 2, d][:, None] * d2
+            ) * inv_J[:, None]
+            grad_u[:, :, d] = np.einsum("eijk,evijk->ev", w, du_d) * inv_v[:, None]
+        return centers, grad_u, volumes, states_mean
+
+    # Octree mode with arbitrary mixed element orders p_e
+    for e, o in enumerate(fr_solver.octants):
+        lo, hi = o.bounds(origin=fr_solver.cfg.domain_origin, size=fr_solver.cfg.domain_size)
+        dx, dy, dz = float(hi[0] - lo[0]), float(hi[1] - lo[1]), float(hi[2] - lo[2])
+        centers[e] = 0.5 * (lo + hi)
+        volumes[e] = max(dx * dy * dz, 1e-30)
+
+        p = int(fr_solver.orders[e])
+        line, _, _, _ = fr_solver._ops(p)
+        D = line.D
+        w3 = line.weights[:, None, None] * line.weights[None, :, None] * line.weights[None, None, :]
+        w3_norm = w3 / 8.0  # sum(w3) == 8 on [-1, 1]^3
+        u_e = fr_solver.states[e]
+        states_mean[e] = np.einsum("ijk,vijk->v", w3_norm, u_e)
+
+        vel = u_e[1:4]
+        ux = (2.0 / dx) * np.einsum("ia,vajk->vijk", D, vel)
+        uy = (2.0 / dy) * np.einsum("ja,viak->vijk", D, vel)
+        uz = (2.0 / dz) * np.einsum("ka,vija->vijk", D, vel)
+        grad_u[e, :, 0] = np.einsum("ijk,vijk->v", w3_norm, ux)
+        grad_u[e, :, 1] = np.einsum("ijk,vijk->v", w3_norm, uy)
+        grad_u[e, :, 2] = np.einsum("ijk,vijk->v", w3_norm, uz)
+    return centers, grad_u, volumes, states_mean
+
+
 def identify_vortices(grad_u: np.ndarray) -> dict[str, np.ndarray]:
     """Evaluate Q, lambda2, Omega, exact Liutex vector/magnitude, and modified Omega_R."""
     g = np.asarray(grad_u, dtype=float)

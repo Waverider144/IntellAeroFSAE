@@ -91,7 +91,7 @@
   };
 
   const PROP_LABELS_ZH = {
-    clearance: "前翼离地间隙", level: "八叉树加密层级", mesh_mode: "离散求解模式", speed: "来流与移动地面速度",
+    clearance: "前翼离地间隙", level: "八叉树加密层级", mesh_mode: "离散求解模式", fr_order: "FR 多项式阶数", speed: "来流与移动地面速度",
     E0: "等效碳纤维弹性模量", diff_mode: "自动微分开关", maxiter: "最大优化迭代次数",
     cad_region: "CAD 目标区域", cad_opt_mode: "CAD 参数化模式", linear_solver: "伴随线性求解器",
     wheel_model: "旋转车轮模型", wheel_radius: "车轮外半径", wheel_width: "轮胎断面宽度",
@@ -102,7 +102,7 @@
   const NODE_PROP_KEYS = {
     geometry: ["clearance"],
     parts: ["clearance"],
-    ops: ["mesh_mode", "level"],
+    ops: ["mesh_mode", "fr_order", "level"],
     phys_fluid: ["speed"],
     phys_solid: ["E0"],
     phys_wheel: ["wheel_model", "wheel_radius", "wheel_width"],
@@ -1285,7 +1285,8 @@
   const PROP_DOCS = {
     clearance: ["前翼离地间隙 / Front Ride Height", "前翼最低点至移动地面的 Z 向最小间隙 (m)。修改将自动标记切割体网格及下游阶段过期。"],
     level: ["八叉树加密层级 / Octree Level", "贴体加密的 Morton 2:1 平衡八叉树深度 (最小网格尺寸 h = L / 2^level)。"],
-    mesh_mode: ["离散求解模式 / Discretization Mode", "cutcell 为 2:1 切割体 + Delta-SRD，ibm 为无小单元刚性力源项 WM-IBM，overset_hybrid 为贴体 Strand 六面体边界层 + Overset 重叠网格混合求解。"],
+    mesh_mode: ["离散求解模式 / Discretization Mode", "fr_hp 为高阶 VCJH/ESFR (p >= 2) + 2:1 h/p-AMR 八叉树，fr_overset 为高阶节点重叠 FR，cutcell/ibm/overset_hybrid 为兼容旧模式。"],
+    fr_order: ["FR 多项式阶数 / FR Polynomial Order", "Flux Reconstruction 多项式阶数 p (2..4，严格禁止 p=1 退化为低阶线性元)。"],
     speed: ["来流与移动地面速度 / Speed", "风洞入口来流速度与移动地面带速度 (+X 方向, m/s)。"],
     E0: ["等效碳纤维模量 / CFRP Modulus", "SolidSIMPAdjoint 结构有限元使用的碳纤维层合板等效弹性模量 (Pa)。"],
     diff_mode: ["自动微分开关 / AD Switch", "零开销契约：off 完全跳过伴随求解，adjoint 开启耦合流固敏感性/伴随优化。"],

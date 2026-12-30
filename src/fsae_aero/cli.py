@@ -53,6 +53,7 @@ def case_config(path, diff):
             "porous_cores",
             "fan_disks",
             "mesh_mode",
+            "fr_order",
             "turb_model",
             "residual_interval",
         ),
@@ -62,11 +63,17 @@ def case_config(path, diff):
 
         cfg["turb_model"] = normalize_turb_model(cfg["turb_model"])
     if "mesh_mode" in cfg and cfg["mesh_mode"] not in (
+        "fr_hp",
+        "fr_overset",
         "cutcell",
         "ibm",
         "overset_hybrid",
     ):
-        raise ValueError("mesh_mode must be cutcell, ibm, or overset_hybrid")
+        raise ValueError("mesh_mode must be fr_hp, fr_overset, cutcell, ibm, or overset_hybrid")
+    if "fr_order" in cfg:
+        p_ord = positive(cfg["fr_order"], "fr_order", True)
+        if not 2 <= p_ord <= 4:
+            raise ValueError("fr_order must be in 2..4")
     if "residual_interval" in cfg:
         ri = cfg["residual_interval"]
         if ri != "auto":
@@ -498,6 +505,7 @@ def execute(args):
         from .workflows.pipeline import EngineeringPipeline
 
         cfg["mesh_mode"] = args.mesh_mode
+        cfg["fr_order"] = max(2, int(args.fr_order))
         cfg.setdefault("cad_opt", {}).update(
             {
                 "region": args.region,
@@ -548,6 +556,10 @@ def execute(args):
                 max_triangles=20000,
             )
             maxiter = int(cfg.get("optimization", {}).get("maxiter", 4))
+            use_fr = (
+                getattr(args, "solver_backend", "auto") == "fr"
+                or getattr(args, "mesh_mode", "cutcell") in ("fr_hp", "fr_overset")
+            )
             res = optimize_cad_component(
                 surf,
                 cfg,
@@ -557,6 +569,8 @@ def execute(args):
                 mode=args.opt_mode,
                 maxiter=min(maxiter, 8),
                 linear_solver=args.linear_solver,
+                solver_backend="fr" if use_fr else "cutcell",
+                p_init=max(2, int(getattr(args, "fr_order", 2))),
                 output_dir=args.output or "build/cad_opt",
                 max_wall_sec=args.max_wall_sec,
             )
@@ -611,6 +625,58 @@ def execute(args):
             )
         length, origin = _domain_from_surface(surf)
         level = max(4, min(6, int(cfg.get("fsi", {}).get("level", 4))))
+        if args.mesh_mode == "fr_hp":
+            from .parallel import DistributedHPACFRSolver
+            from .physics import HPACFRConfig
+
+            p_init = max(2, int(getattr(args, "fr_order", 2)))
+            init_lvl = max(1, min(level - 2, 2))
+            max_lvl = max(init_lvl, min(level, 3))
+            rho = float(cfg.get("rho", 1.225))
+            speed = max(float(cfg.get("speed", 25.0)), 1e-6)
+            nu = float(cfg.get("nu", float(cfg.get("mu", 1.8e-5)) / rho))
+            h_min = length / float(1 << max_lvl)
+            sdf = SignedDistanceField(surf)
+            fr_cfg = HPACFRConfig(
+                p_init=p_init,
+                p_min=2,
+                p_max=max(p_init, 4),
+                init_level=init_lvl,
+                max_level=max_lvl,
+                nu=max(nu, 0.01 * speed * h_min),
+                rho=rho,
+                zeta=max(4.0, 0.1 * speed * speed),
+                u_ref=speed,
+                ref_area=1.0,
+                bc_types=("inlet", "outlet", "slip", "slip", "slip", "slip"),
+                inlet_vel=(speed, 0.0, 0.0),
+                domain_origin=origin,
+                domain_size=(length, length, length),
+                ibm_eta=0.02 * h_min / speed,
+                ibm_eps=0.65 * h_min,
+            )
+            dist_fr = DistributedHPACFRSolver(fr_cfg, comm=comm, sdf=sdf, backend=args.backend)
+            n_steps = max(2, min(int(cfg.get("steps", 8)), 20))
+            fr_res = dist_fr.forward(n_steps=n_steps)
+            result.update(
+                {
+                    "mpi_size": int(comm.Get_size()),
+                    "mesh_mode": "fr_hp",
+                    "p_order": p_init,
+                    "forces": [
+                        float(fr_res["forces"]["Fx"]),
+                        float(fr_res["forces"]["Fy"]),
+                        float(fr_res["forces"]["Fz"]),
+                    ],
+                    "CD": float(fr_res["CD"]),
+                    "CL": float(fr_res["CL"]),
+                    "residual": float(fr_res["residual"]),
+                    "steps": int(fr_res["steps"]),
+                    "n_global": int(fr_res["n_global"]),
+                    "total_dofs": int(fr_res["total_dofs"]),
+                }
+            )
+            return result
         if args.mesh_mode == "ibm":
             sdf = SignedDistanceField(surf)
             mesh = build_background_octree(
@@ -623,7 +689,7 @@ def execute(args):
             )
             solver = DistributedCutCellACSolver(mesh, cfg, plan, comm, backend=args.backend)
         else:
-            raise NotImplementedError("MPI --mpi solve supports --mesh-mode ibm or cutcell")
+            raise NotImplementedError("MPI --mpi solve supports --mesh-mode fr_hp, ibm, or cutcell")
 
         sol_res = solver.forward(max_wall_sec=args.max_wall_sec)
         n_own = solver.sub.n_owned
@@ -675,7 +741,8 @@ def execute(args):
                 ride_height=float(cfg.get("fsi", {}).get("clearance", 0.027)),
                 orient=False,
             )
-        result.update(
+        cfg["fr_order"] = max(2, int(args.fr_order))
+        h_res = dict(
             run_hybrid_cfd(
                 surf,
                 cfg,
@@ -685,6 +752,8 @@ def execute(args):
                 output_dir=args.output,
             )
         )
+        h_res.pop("solver", None)
+        result.update(h_res)
         return result
     if embedded:
         from .workflows.wing import run_wing
@@ -769,8 +838,21 @@ def main(argv=None):
     )
     parser.add_argument(
         "--mesh-mode",
-        choices=("cutcell", "ibm", "overset_hybrid"),
+        choices=("fr_hp", "fr_overset", "cutcell", "ibm", "overset_hybrid"),
         default="cutcell",
+    )
+    parser.add_argument(
+        "--fr-order",
+        type=int,
+        choices=(2, 3, 4),
+        default=2,
+        help="FR polynomial order p >= 2 for fr_hp / fr_overset / --solver-backend fr",
+    )
+    parser.add_argument(
+        "--solver-backend",
+        choices=("auto", "fr", "cutcell"),
+        default="auto",
+        help="Discretization backend for CAD adjoint optimization",
     )
     parser.add_argument(
         "--turb-model",

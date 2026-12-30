@@ -211,3 +211,29 @@ class BudgetManager:
                 p -= 1
             else:
                 level -= 1
+
+    def plan_fr(
+        self,
+        n_cells=64,
+        p=2,
+        level=0,
+        steps=12,
+        *,
+        dofs=None,
+        max_wall_sec=None,
+        auto_downgrade=False,
+        dimension=3,
+    ):
+        """High-order FR resource plan enforcing ``p >= 2``."""
+        if type(p) is not int or p < 2 or p > 4:
+            raise ValueError(f"FR plan requires integer polynomial order p in 2..4, got {p!r}")
+        return self.plan(
+            n_cells=n_cells,
+            p=p,
+            level=level,
+            steps=steps,
+            dofs=dofs,
+            max_wall_sec=max_wall_sec,
+            auto_downgrade=auto_downgrade,
+            dimension=dimension,
+        )
