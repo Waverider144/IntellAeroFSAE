@@ -2,23 +2,23 @@
 
 **Language**: **English** | [简体中文](README.zh-CN.md)
 
-**Differentiable Cut-Cell / WM-IBM / Overset FSAE & Automotive CFD, FSI-AD Optimization, and OEM Post-Processing Workstation.**
+**Differentiable High-Order Flux Reconstruction (`p >= 2`, VCJH/ESFR) + 2:1 `h/p`-AMR / Overset FSAE & Automotive CFD, FSI-AD Optimization, and OEM Post-Processing Workstation.**
 
 ```mermaid
 flowchart LR
-  CAD["CAD / Dirty STL<br/>(.CATPart / .cgr / .stl / .obj)"] --> Mesh["2:1 Octree + Cut-Cell / WM-IBM<br/>+ Strand Hex-BL / Overset"]
-  Mesh --> Physics["Physics & R1-R2<br/>(Rotating Wheel / MRF · Radiator / AGS / Fan)"]
-  Physics --> Solver["Blind-Test CUDA / MPI Solver<br/>(65.6x Fused .cu Kernels)"]
+  CAD["CAD / Dirty STL<br/>(.CATPart / .cgr / .stl / .obj)"] --> Mesh["2:1 Octree + FR (p>=2)<br/>+ h/p-AMR / Overset"]
+  Mesh --> Physics["Physics & R1-R2<br/>(WALE LES · Rotating Wheel / MRF · Radiator / AGS)"]
+  Physics --> Solver["Blind-Test CUDA / MPI Solver<br/>(Multi-Rank Halo & GPU Kernels)"]
   Solver --> Opt["FSI-AD & Sobolev H1<br/>Shape + Tolerance Opt"]
   Solver --> Post["Studio GUI & R3-R4<br/>(Liutex / Onorato / Coastdown / WLTC-FSAE)"]
 ```
 
 ## Visual Benchmark Highlights
 
-### 1. TUM DrivAer Fastback V&V: Strict Free-Air BC (`51.2 m`, `BR=0.08%`, `Re=4.89×10⁶`) — Smooth (`F_S_wM_wW`) vs Detailed (`F_D_wM_wW`) on RTX 4090
-![DrivAer Fastback V&V Benchmark](docs/figures/drivaer_vv_benchmark.svg)
-- **Strict AutoCFD1/TUM Free-Air BC (`51.2 m` domain, `3.47L` upstream / `6.63L` downstream, `BR=0.08%`, `farfield=True`, `U=16 m/s`)**: `F_S_wM_wW` (`L8_M10W10`, `20,686` cells, `dx_min=0.05 m`, `closure <= 1.11e-16`) achieves `Cd = 0.2820` (`mixing_length`) and `0.3043` (`k-ω SST 2003` with harmonic face eddy-viscosity interpolation); `F_D_wM_wW` (`L8_M10W10U10`, `31,095` cells) runs at `0.2974` / `0.3107`.
-- **Smooth (`F_S_wM_wW`) vs Detailed Underbody (`F_D_wM_wW`) Penalty**: At `L9` body + `L10` features (`dx_min = 0.05 m`, `31k–39.9k` cells, `1.54M cell-steps/s`), the detailed chassis (engine sump, central tunnel/exhaust, saddle fuel tank, rear differential/arms, rear muffler & apron cavity) predicts **`ΔCd = +0.0341` (+34.1 counts, moving ground)** / **`+0.0355` (+35.5 counts, fixed ground)** vs Heft et al. (2012) TUM wind tunnel **`+0.032`** / **`+0.030`**.
+### 1. TUM DrivAer Fastback V&V: High-Order FR (`p >= 2`, VCJH/WALE LES) on 96 MPI Ranks (`51.2 m`, `BR=0.082%`, `Re=4.90×10⁶`)
+![DrivAer Fastback FR WALE V&V](docs/figures/drivaer_fr_hp_vv.png)
+- **Strict AutoCFD1/TUM Free-Air BC (`51.2 m` box, `BR=0.0824%`, `U=16 m/s`, WALE LES, 96 MPI ranks on `g49`)**: Converges monotonically across octree levels from `L6` (`0.8014`) $\to$ `L7` (`0.4032`) $\to$ `L8` (`h_min = 0.20 m`, `5,636` elem, `608,688` DOFs, **`CD = 0.2708 ± 0.0048`** at `cfl=0.20`, within **+11.45%** of TUM `0.243`; detailed chassis `F_D_L8_p2_MGRW` **`CD = 0.3283 ± 0.0125`**, capturing positive underbody drag penalty **`ΔCD = +0.0114`** vs `L8` `cfl=0.25` and **`ΔCL = -0.2455`** moving-ground lift relief). See [DrivAer FR V&V Report](benchmarks/reports/drivaer_fr_hp_vv.md) & [Scorecard JSON](benchmarks/scorecards/drivaer_fr_hp_vv.json).
+- **Previous Cut-Cell Reference (`51.2 m` domain, `dx_min=0.05 m`)**: ![DrivAer Cut-Cell Benchmark](docs/figures/drivaer_vv_benchmark.svg) ([T4 Report](benchmarks/reports/drivaer_t4_benchmark.md)).
 
 ### 2. High-Precision FSAE Front Wing Adjoint Optimization (+325.8% L6 Downforce, L/D 0.85 -> 2.55, L7 `k-ω SST` Verification)
 ![FSAE Front Wing Adjoint Optimization E2E](docs/figures/front_wing_opt_e2e.svg)
@@ -77,7 +77,7 @@ fsae-aero solve presets/fsae_screen.yaml --diff off --json
 ```
 
 - **Zero-Overhead AD Switch**: `--diff off` (or `torch.no_grad()`) bypasses adjoint allocations and reverse solves completely; `--diff adjoint` enables coupled FSI-AD sensitivities.
-- **Discretization & Parallelism**: supports `--mesh-mode {cutcell,ibm,overset_hybrid}`, `--mpi` multi-GPU/CPU domain decomposition, and `--residual-interval auto` (selecting residual check cadence within a `<=5%` `MPI_Allreduce` overhead budget).
+- **Discretization & Parallelism**: supports `--mesh-mode {fr_hp,fr_overset}`, `--mpi` multi-GPU/CPU domain decomposition, and `--residual-interval auto` (selecting residual check cadence within a `<=5%` `MPI_Allreduce` overhead budget).
 
 ---
 
@@ -128,7 +128,7 @@ fsae-aero delta-report ab_case.json --output build/delta_report --json
 
 All verification reports, GPU scorecards, scaling studies, and Nsight Systems profiles live under `benchmarks/`:
 
-- **DrivAer Fastback V&V** (mesh independence, h/p AMR, wind-tunnel correlation): [DrivAer T4 Benchmark Report](benchmarks/reports/drivaer_t4_benchmark.md) & [Scorecard JSON](benchmarks/scorecards/drivaer_t4_benchmark.json)
+- **DrivAer Fastback V&V** (High-Order FR + WALE LES + 2:1 AMR): [DrivAer FR V&V Report](benchmarks/reports/drivaer_fr_hp_vv.md), [FR Scorecard JSON](benchmarks/scorecards/drivaer_fr_hp_vv.json), and [T4 Archive](benchmarks/reports/drivaer_t4_benchmark.md)
 - **High-Precision FSAE Front Wing Adjoint Optimization E2E**: [Front Wing T4 Optimization Report](benchmarks/reports/front_wing_t4_opt_e2e.md) & [Scorecard JSON](benchmarks/scorecards/front_wing_t4_opt_e2e.json)
 - **Gate 0–3 FSI-AD Showcase & Scorecards**: [Gate 3 Showcase](benchmarks/reports/gate3_showcase.md), [Showcase Gallery](benchmarks/reports/showcase_gallery.md), and [Gate 0](benchmarks/scorecards/gate0_t4.json) / [Gate 1](benchmarks/scorecards/gate1_t4.json) / [Gate 2](benchmarks/scorecards/gate2_t4.json) / [Gate 3](benchmarks/scorecards/gate3_t4.json)
 - **Overset / WM-IBM / Cut-Cell T4 & 8×RTX 4090 D Fused CUDA Scaling**: [Hybrid Overset-IBM T4 Scaling](benchmarks/reports/hybrid_overset_ibm_t4_scaling.md), [8×RTX 4090 D Fused v3 Validation](benchmarks/reports/mpi_gpu_4090d_v3_fused.md), [Nsight Systems Profiling](benchmarks/reports/nsys_mpi_gpu_profile.md), and [Blind-Test v3 Scorecard](benchmarks/scorecards/mpi_gpu_4090d_v3_fused.json)

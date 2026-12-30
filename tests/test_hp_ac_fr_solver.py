@@ -428,3 +428,55 @@ def test_curved_hex_fr_p2_turbulent_nvar6():
         assert out["steps"] == 3 and math.isfinite(out["residual"])
         assert slv.state.shape[1] == 6
 
+
+def test_octree_fr_wale_les_and_tag_levels():
+    """Verify Nicoud-Ducros WALE in octree mode (zero in pure shear, active in 3D vortices) and tag_levels."""
+    from fsae_aero.geometry import drivaer_fastback
+    from fsae_aero.geometry.sdf_field import SignedDistanceField
+    from fsae_aero.physics.hp_ac_fr_solver import _wale_eddy_viscosity_batch
+
+    # 1. Exact WALE invariants: pure shear u = a*y -> nu_t == 0; 3D vortex -> nu_t > 0
+    zero = np.zeros((1, 3, 3, 3, 3), dtype=np.float64)
+    ux_s, uy_s, uz_s = zero.copy(), zero.copy(), zero.copy()
+    uy_s[:, 0] = 10.0  # du/dy = 10 -> g^2 = 0
+    nu_shear = _wale_eddy_viscosity_batch(ux_s, uy_s, uz_s, np.array([0.2]), nu_mol=1e-5)
+    assert float(np.max(np.abs(nu_shear))) <= 1e-18
+
+    ux_v, uy_v, uz_v = zero.copy(), zero.copy(), zero.copy()
+    ux_v[:, 1] = 5.0
+    uy_v[:, 0] = -3.0
+    uz_v[:, 2] = 2.0
+    ux_v[:, 2] = 1.5
+    nu_vort = _wale_eddy_viscosity_batch(ux_v, uy_v, uz_v, np.array([0.2]), nu_mol=1e-5)
+    assert float(np.min(nu_vort)) > 0.0 and np.all(np.isfinite(nu_vort))
+
+    # 2. Multi-level tag_levels 2:1 balance + WALE evolution on DrivAer surface
+    car = drivaer_fastback.build_drivaer_fastback(underbody="smooth")
+    cfg = HPACFRConfig(
+        p_init=2,
+        p_min=2,
+        p_max=3,
+        init_level=2,
+        max_level=5,
+        turb_model="wale",
+        nu=1.5e-5,
+        rho=1.204,
+        zeta=64.0,
+        u_ref=16.0,
+        inlet_vel=(16.0, 0.0, 0.0),
+        ground_speed=16.0,
+        bc_types=("inlet", "outlet", "slip", "slip", "wall", "slip"),
+        domain_origin=(-16.0, -25.6, 0.0),
+        domain_size=(51.2, 51.2, 51.2),
+        ibm_eta=0.05,
+        local_timestep=True,
+    )
+    sdf = SignedDistanceField(car)
+    slv = HPAdaptiveACFRSolver(cfg, mode="octree")
+    n_ref = slv.refine_near_surface(sdf, target_level=3, tag_levels={"mirrors": 5, "wheels": 5})
+    assert n_ref > 0
+    assert compat.amr_balance.is_2to1_face_balanced(slv.octants)
+    assert max(o.level for o in slv.octants) == 5
+    out = slv.forward(n_steps=4)
+    assert out["steps"] == 4 and math.isfinite(out["residual"])
+

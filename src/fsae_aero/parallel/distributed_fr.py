@@ -261,7 +261,7 @@ class DistributedHPACFRSolver:
                 for o in self.global_octants
             )
         )
-        return 0.75 * float(h_min)
+        return 0.65 * float(h_min) / float(max(int(self.cfg.p_init), 1) + 1)
 
     def attach_sdf(self, sdf: Any, *, eps: float | None = None) -> None:
         """Attach ``SignedDistanceField`` to local solver for Brinkman/WM-IBM."""
@@ -500,6 +500,36 @@ class DistributedHPACFRSolver:
         else:
             force = force_loc
 
+        q_inf = max(0.5 * self.cfg.rho * (self.cfg.u_ref ** 2) * self.cfg.ref_area, 1e-30)
+        return {
+            "Fx": float(force[0]),
+            "Fy": float(force[1]),
+            "Fz": float(force[2]),
+            "CD": float(force[0] / q_inf),
+            "CL": float(force[self.cfg.lift_axis] / q_inf),
+        }
+
+    def compute_brinkman_forces(self) -> dict[str, float]:
+        """Compute globally reduced Brinkman SDF reaction forces on the immersed body."""
+        ls = self.local_solver
+        force_loc = np.zeros(3, dtype=np.float64)
+        if ls._has_brinkman:
+            for e in range(self.n_owned):
+                sig = ls._elem_sigma[e]
+                if sig is None:
+                    continue
+                lo, hi = ls.octants[e].bounds(origin=self.cfg.domain_origin, size=self.cfg.domain_size)
+                J_e = ((hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2])) / 8.0
+                line, _, _, _ = ls._ops(int(ls.orders[e]))
+                w3 = line.weights[:, None, None] * line.weights[None, :, None] * line.weights[None, None, :]
+                diff_u = ls.states[e][1:4] - ls._elem_solid_vel[e]
+                force_loc += self.cfg.rho * J_e * np.einsum("ijk,ijk,vijk->v", w3, sig, diff_u)
+        if self._is_multi_rank:
+            from mpi4py import MPI  # type: ignore
+
+            force = np.asarray(self.comm.allreduce(force_loc, op=MPI.SUM), dtype=np.float64)
+        else:
+            force = force_loc
         q_inf = max(0.5 * self.cfg.rho * (self.cfg.u_ref ** 2) * self.cfg.ref_area, 1e-30)
         return {
             "Fx": float(force[0]),

@@ -2,23 +2,23 @@
 
 **语言 / Language**：[English](README.md) | **简体中文**
 
-**面向 FSAE 赛车与乘用车的可微切割体（Cut-Cell）/ 浸没边界（WM-IBM）/ 重叠网格（Overset）流体求解器、流固伴随优化（FSI-AD）及主机厂级后处理工作站。**
+**面向 FSAE 赛车与乘用车的高阶通量重构（FR, `p >= 2`, VCJH/ESFR）+ 2:1 `h/p`-AMR / Overset 可微流体求解器、流固伴随优化（FSI-AD）及主机厂级后处理工作站。**
 
 ```mermaid
 flowchart LR
-  CAD["CAD / 脏 STL<br/>(.CATPart / .cgr / .stl / .obj)"] --> Mesh["2:1 八叉树 + Cut-Cell / WM-IBM<br/>+ 贴体六面体边界层 / Overset"]
-  Mesh --> Physics["物理模型与 R1-R2<br/>(旋转车轮 / MRF · 散热器 / AGS / 风扇)"]
-  Physics --> Solver["零硬编码盲测 CUDA / MPI 求解器<br/>(65.6x 融合 .cu 核函数)"]
+  CAD["CAD / 脏 STL<br/>(.CATPart / .cgr / .stl / .obj)"] --> Mesh["2:1 八叉树 + FR (p>=2)<br/>+ h/p-AMR / Overset"]
+  Mesh --> Physics["物理模型与 R1-R2<br/>(WALE LES · 旋转车轮 / MRF · 散热器 / AGS)"]
+  Physics --> Solver["零硬编码盲测 CUDA / MPI 求解器<br/>(分布式 Halo 通信与融合核函数)"]
   Solver --> Opt["FSI-AD 与 Sobolev H1<br/>外形 + 刚度 + 加工公差优化"]
   Solver --> Post["Studio 桌面端与 R3-R4<br/>(Liutex / Onorato / 滑行对标 / WLTC-FSAE)"]
 ```
 
 ## 核心可视化成果一览
 
-### 1. TUM DrivAer Fastback V&V 严格自由空气对标（`51.2 m` 域、`BR=0.08%`、`Re=4.89×10⁶`：光滑 `F_S_wM_wW` vs 详细底盘 `F_D_wM_wW`，RTX 4090）
-![DrivAer Fastback V&V Benchmark](docs/figures/drivaer_vv_benchmark.svg)
-- **严格 TUM/AutoCFD1 自由空气 BC（`51.2 m` 域、前 `3.47L`/后 `6.63L`、`BR=0.08%`、`farfield=True`、`U=16 m/s`）**：光滑底盘 `F_S_wM_wW`（`L8_M10W10`，`20,686` 单元，`dx_min=0.05 m`，`closure <= 1.11e-16`）测得 `Cd = 0.2820`（`mixing_length`）及 `0.3043`（调和面涡粘稳定的 `k-ω SST 2003`）；详细底盘 `F_D_wM_wW`（`L8_M10W10U10`，`31,095` 单元）对应 `0.2974` / `0.3107`。
-- **光滑底盘 (`F_S_wM_wW`) vs 详细底盘 (`F_D_wM_wW`) 阻力增量验证**：在 `L9` 车身 + `L10` 关键特征（`dx_min = 0.05 m`，`31k–39.9k` 单元，`1.54M cell-steps/s`）下，详细底盘（机油底壳、中央排气通道与管路、马鞍油箱、后桥差速器/摆臂与后消声器空腔）抓出 **`ΔCd = +0.0341`（移动地面 `+34.1 counts`）** 与 **`+0.0355`（固定地面 `+35.5 counts`）**，与 Heft et al. (2012) TUM 原始风洞增量（`+0.032` / `+0.030`）高度吻合。
+### 1. TUM DrivAer Fastback 高阶 FR（`p >= 2`, VCJH/WALE LES）V&V 严格自由空气对标（`51.2 m` 域、`BR=0.082%`、`Re=4.90×10⁶`，96 核 MPI）
+![DrivAer Fastback FR WALE V&V](docs/figures/drivaer_fr_hp_vv.png)
+- **严格 TUM/AutoCFD1 自由空气 BC（`51.2 m` 域、`BR=0.0824%`、`U=16 m/s`、WALE 亚格子模型、`g49` 96 核 MPI）**：随八叉树加密从 `L6` (`0.8014`) $\to$ `L7` (`0.4032`) $\to$ `L8` (`h_min = 0.20 m`, `5,636` 单元, `608,688` DOFs) 单调收敛至 **`CD = 0.2708 ± 0.0048`**（`cfl=0.20`，距 TUM `0.243` 偏差 **+11.45%**）；详细底盘 `F_D_L8_p2_MGRW` 测得 **`CD = 0.3283 ± 0.0125`**（抓出正的底盘阻力增量 **`ΔCD = +0.0114`** 与移动地面卸载 **`ΔCL = -0.2455`**）。详见 [DrivAer FR V&V 报告](benchmarks/reports/drivaer_fr_hp_vv.md) 与 [Scorecard JSON](benchmarks/scorecards/drivaer_fr_hp_vv.json)。
+- **历史 Cut-Cell 对标参考（`51.2 m` 域、`dx_min=0.05 m`）**：参见 [T4 对标报告](benchmarks/reports/drivaer_t4_benchmark.md) 与 [图件](docs/figures/drivaer_vv_benchmark.svg)。
 
 ### 2. 三片式 FSAE 前翼高精度伴随优化（L6 下压力 +325.8%，L/D 从 0.85 升至 2.55，L7 `k-ω SST` 复核）
 ![FSAE Front Wing Adjoint Optimization E2E](docs/figures/front_wing_opt_e2e.svg)
@@ -81,7 +81,7 @@ fsae-aero solve presets/fsae_screen.yaml --diff off --json
 
 - 默认单位制为国际单位制（SI）：入口来流为 `+X`，汽车断面升力 `L` 沿 `+Y`（或三维工况下压力 `CL*A` 沿 `-Z`），`%Front` 为前后轴载荷分配占比（`x=0` 至 `x=wheelbase`）。
 - `--diff off` 遵守 **零开销开关契约**：在关闭伴随或 `torch.no_grad()` 下完全跳过反向图分配与伴随计算；传入 `--diff adjoint` 开启耦合流固敏感性与伴随优化。
-- 支持 `--mesh-mode {cutcell,ibm,overset_hybrid}`、`--mpi` 多进程并行及 `--residual-interval auto`（按盲测 `MPI_Allreduce` 耗时自动选取通信预算 `<=5%` 的同步步长）。
+- 支持 `--mesh-mode {fr_hp,fr_overset}`、`--mpi` 多进程并行及 `--residual-interval auto`（按盲测 `MPI_Allreduce` 耗时自动选取通信预算 `<=5%` 的同步步长）。
 
 ---
 
@@ -132,7 +132,7 @@ fsae-aero delta-report ab_case.json --output build/delta_report --json
 
 所有公开发表的对标报告、GPU 成绩单与 Nsight Profiling 原始数据均归档于 `benchmarks/` 目录：
 
-- **DrivAer Fastback 整车对标**：[中文/英文评估报告](benchmarks/reports/drivaer_t4_benchmark.md) ｜ [Scorecard JSON](benchmarks/scorecards/drivaer_t4_benchmark.json)
+- **DrivAer Fastback 整车高阶 FR 对标**：[FR V&V 评估报告](benchmarks/reports/drivaer_fr_hp_vv.md) ｜ [FR Scorecard JSON](benchmarks/scorecards/drivaer_fr_hp_vv.json) ｜ [历史 T4 归档](benchmarks/reports/drivaer_t4_benchmark.md)
 - **FSAE 三片式前翼高精度伴随优化 E2E**：[优化报告](benchmarks/reports/front_wing_t4_opt_e2e.md) ｜ [Scorecard JSON](benchmarks/scorecards/front_wing_t4_opt_e2e.json)
 - **Gate 0–3 流固耦合与优化展示**：[Gate 3 展示报告](benchmarks/reports/gate3_showcase.md) ｜ [算例画廊](benchmarks/reports/showcase_gallery.md) ｜ Scorecards（[Gate 0](benchmarks/scorecards/gate0_t4.json) / [Gate 1](benchmarks/scorecards/gate1_t4.json) / [Gate 2](benchmarks/scorecards/gate2_t4.json) / [Gate 3](benchmarks/scorecards/gate3_t4.json)）
 - **Overset / WM-IBM / Cut-Cell 扩展性与 8×RTX 4090 D 融合 CUDA 验证**：

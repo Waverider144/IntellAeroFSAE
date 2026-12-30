@@ -1410,7 +1410,9 @@
       "imported_by": [
         "fsae_aero.geometry"
       ],
-      "related_tests": []
+      "related_tests": [
+        "tests/test_hp_ac_fr_solver.py"
+      ]
     },
     {
       "id": "fsae_aero.geometry.fsae_front_wing",
@@ -2151,7 +2153,7 @@
       "id": "fsae_aero.parallel.distributed_fr",
       "path": "src/fsae_aero/parallel/distributed_fr.py",
       "layer": "L3_parallel_overset",
-      "lines": 583,
+      "lines": 613,
       "docstring": "Distributed MPI 2:1 balanced octree h/p-adaptive AC-FR solver with heterogeneous halo exchange.",
       "classes": [
         "DistributedHPACFRSolver"
@@ -2385,7 +2387,7 @@
       "id": "fsae_aero.physics.hp_ac_fr_solver",
       "path": "src/fsae_aero/physics/hp_ac_fr_solver.py",
       "layer": "L2_physics",
-      "lines": 2531,
+      "lines": 2651,
       "docstring": "High-order VCJH/ESFR Artificial Compressibility solver with genuine h/p-AMR.",
       "classes": [
         "ZeroOverheadADSwitch",
@@ -2978,7 +2980,7 @@
       "id": "fsae_aero.workflows.optimization",
       "path": "src/fsae_aero/workflows/optimization.py",
       "layer": "L5_workflows",
-      "lines": 329,
+      "lines": 327,
       "docstring": "Small steady wing design problems for the Gate 3 regression.",
       "classes": [],
       "public_functions": [
@@ -3276,7 +3278,7 @@
   "oversized_files": [
     {
       "path": "src/fsae_aero/physics/hp_ac_fr_solver.py",
-      "lines": 2531
+      "lines": 2651
     },
     {
       "path": "src/fsae_aero/gui/static/app.js",
@@ -3313,6 +3315,10 @@
     {
       "path": "src/fsae_aero/gui/qt_app/gl_viewport.py",
       "lines": 647
+    },
+    {
+      "path": "src/fsae_aero/parallel/distributed_fr.py",
+      "lines": 613
     }
   ],
   "tests": [
