@@ -166,7 +166,7 @@ def _moments(coords, idx, vec, x, x2):
     return beta.reshape(-1, 6), np.clip(np.median(vol, axis=1), 0, 1), moment
 
 
-def _leaves(coords, level, base, halo, *, enforce_2to1=False, extra_leaves=None):
+def _leaves(coords, level, base, halo, *, enforce_2to1=False, extra_leaves=None, req_level=None, base_surf_level=None, buffer_offsets=None):
     octree = compat.octree
     if extra_leaves is None:
         leaves = octree.make_uniform_octree(base)
@@ -174,11 +174,21 @@ def _leaves(coords, level, base, halo, *, enforce_2to1=False, extra_leaves=None)
     else:
         leaves = octree.sort_octants_morton(list(extra_leaves))
         start_level = min((int(o.level) for o in leaves), default=base)
+    surf_lvl = level if base_surf_level is None else base_surf_level
     for l in range(start_level, level):
+        if req_level is None:
+            pts = np.unique(coords >> (level - l), axis=0)
+            off = halo
+        else:
+            sel = coords[req_level > l]
+            if not len(sel):
+                continue
+            pts = np.unique(sel >> (level - l), axis=0)
+            off = halo if l < surf_lvl else (buffer_offsets if buffer_offsets is not None else halo)
         active = set()
-        for a in np.unique(coords >> (level - l), axis=0):
+        for a in pts:
             if extra_leaves is None:
-                active.update(map(tuple, a + halo))
+                active.update(map(tuple, a + off))
             else:
                 active.add(tuple(a))
         h = octree.octant_len(l)
@@ -325,6 +335,114 @@ class CutCellMesh:
         )
 
 
+def _aggregate_multilevel_moments(
+    anchor, size, origin, h_fine, t, coords_f, vol_f, beta_f, moment_f, extent
+):
+    """Aggregate fine-level cut-cell apertures, volumes, and centroids bottom-up to coarser leaves."""
+    n = len(size)
+    centers = origin + h_fine * (anchor + 0.5 * size[:, None])
+    fine_owner = _locate(coords_f + 0.5, anchor, size)
+
+    alpha = np.ones(n, dtype=float)
+    beta = np.ones((n, 6), dtype=float)
+    xc = centers.copy()
+
+    # Track leaves that contain one or more fine cut cells
+    has_cut = np.zeros(n, dtype=bool)
+    valid_fo = fine_owner >= 0
+    has_cut[fine_owner[valid_fo]] = True
+
+    regular = ~has_cut
+    if np.any(regular):
+        reg_fluid = (~inside(centers[regular], t)).astype(float)
+        alpha[regular] = reg_fluid
+        beta[regular] = reg_fluid[:, None]
+
+    # Fast lookup key for fine cut cells
+    strides = np.array([extent**2, extent, 1], dtype=np.int64)
+    cut_keys = coords_f @ strides
+    key_order = np.argsort(cut_keys)
+    sorted_keys = cut_keys[key_order]
+
+    # 1. Exact size == 1 leaves (at fine_level)
+    f_idx_s1 = np.flatnonzero(valid_fo & (size[np.maximum(fine_owner, 0)] == 1))
+    if len(f_idx_s1):
+        leaf_s1 = fine_owner[f_idx_s1]
+        alpha[leaf_s1] = vol_f[f_idx_s1]
+        beta[leaf_s1] = beta_f[f_idx_s1]
+        xc[leaf_s1] += h_fine * np.clip(
+            moment_f[f_idx_s1] / np.maximum(vol_f[f_idx_s1, None], 1e-16), -0.5, 0.5
+        )
+
+    # 2. Coarser leaves (size > 1) containing fine cut cells: bottom-up aggregation
+    coarse_cut_leaves = np.flatnonzero(has_cut & (size > 1))
+    if len(coarse_cut_leaves):
+        sub_offsets_cache: dict[int, np.ndarray] = {}
+        noncut_pts: list[np.ndarray] = []
+        leaf_sub_records: list[tuple[int, int, np.ndarray, np.ndarray, np.ndarray]] = []
+        for c in coarse_cut_leaves:
+            s = int(size[c])
+            if s not in sub_offsets_cache:
+                grid_s = np.indices((s, s, s)).reshape(3, -1).T
+                sub_offsets_cache[s] = grid_s
+            rel = sub_offsets_cache[s]
+            sub_coords = anchor[c][None, :] + rel
+            targets = sub_coords @ strides
+            pos = np.searchsorted(sorted_keys, targets)
+            matched = (pos < len(sorted_keys)) & (sorted_keys[np.minimum(pos, len(sorted_keys) - 1)] == targets)
+            f_ids = key_order[np.minimum(pos, len(sorted_keys) - 1)]
+            if np.any(~matched):
+                noncut_pts.append(origin + h_fine * (sub_coords[~matched] + 0.5))
+            leaf_sub_records.append((c, s, rel, matched, f_ids))
+
+        if noncut_pts:
+            all_noncut = np.vstack(noncut_pts)
+            all_fluid = (~inside(all_noncut, t)).astype(float)
+        else:
+            all_fluid = np.empty(0, dtype=float)
+
+        cursor = 0
+        for c, s, rel, matched, f_ids in leaf_sub_records:
+            m_tot = len(rel)
+            sub_vol = np.empty(m_tot, dtype=float)
+            sub_beta = np.empty((m_tot, 6), dtype=float)
+            sub_pos = rel.astype(float) + 0.5
+
+            if np.any(matched):
+                fi = f_ids[matched]
+                sub_vol[matched] = vol_f[fi]
+                sub_beta[matched] = beta_f[fi]
+                sub_pos[matched] += np.clip(
+                    moment_f[fi] / np.maximum(vol_f[fi, None], 1e-16), -0.5, 0.5
+                )
+            n_noncut = int(np.sum(~matched))
+            if n_noncut:
+                nc_val = all_fluid[cursor : cursor + n_noncut]
+                cursor += n_noncut
+                sub_vol[~matched] = nc_val
+                sub_beta[~matched] = nc_val[:, None]
+
+            v_sum = float(np.sum(sub_vol))
+            alpha[c] = v_sum / float(s**3)
+            if v_sum > 1e-16:
+                xc[c] = origin + h_fine * (
+                    anchor[c].astype(float) + (sub_vol[:, None] * sub_pos).sum(0) / v_sum
+                )
+            for k in range(3):
+                for side_s in (0, 1):
+                    target_val = 0 if side_s == 0 else (s - 1)
+                    f_mask = rel[:, k] == target_val
+                    beta[c, 2 * k + side_s] = float(sub_beta[f_mask, 2 * k + side_s].sum()) / float(s**2)
+
+    alpha[alpha < 1e-16] = 0.0
+    alpha[alpha > 1.0 - 1e-13] = 1.0
+    beta = np.clip(beta, 0.0, 1.0)
+    beta[beta < 2e-14] = 0.0
+    beta[beta > 1.0 - 2e-14] = 1.0
+    beta[alpha == 0.0] = 0.0
+    return centers, alpha, beta, xc
+
+
 def build(
     surface,
     *,
@@ -336,14 +454,21 @@ def build(
     halo=1,
     enforce_2to1=False,
     extra_leaves=None,
+    tag_levels=None,
+    curvature_angle_deg=None,
+    max_level=None,
+    buffer_layers=2,
 ):
-    """Refine a cubic domain to length/2**level near the embedded surface."""
-    eff_level = level
+    """Refine a cubic domain to length/2**level near the embedded surface (with optional local feature refinement)."""
+    tag_max = max((int(v) for v in tag_levels.values()), default=level) if tag_levels else level
+    req_max = max(int(level), tag_max, int(max_level) if max_level is not None else int(level))
+    eff_level = req_max
     if extra_leaves is not None:
-        eff_level = max(level, max((int(o.level) for o in extra_leaves), default=level))
+        eff_level = max(eff_level, max((int(o.level) for o in extra_leaves), default=eff_level))
     if (
-        not 0 <= base_level <= eff_level <= compat.octree.MAX_LEVEL
+        not 0 <= base_level <= level <= eff_level <= compat.octree.MAX_LEVEL
         or not 0 < alpha_min <= 1
+        or buffer_layers < 0
     ):
         raise ValueError("invalid refinement or SRD threshold")
     if not isinstance(surface, Surface):
@@ -376,30 +501,80 @@ def build(
     idx = idx.ravel()
     aperture, vol, moment = _moments(coords, idx, vec, x, x2)
     offsets = np.indices((2 * halo + 1,) * 3).reshape(3, -1).T - halo
-    anchor, size, leaves = _leaves(
-        coords,
-        eff_level,
-        base_level,
-        offsets,
-        enforce_2to1=enforce_2to1,
-        extra_leaves=extra_leaves,
+
+    multi_level = (
+        eff_level > level
+        or tag_levels is not None
+        or curvature_angle_deg is not None
     )
-    cut = _locate(coords + 0.5, anchor, size)
-    n = len(size)
-    dx = size * h
-    centers = origin + h * (anchor + 0.5 * size[:, None])
-    alpha = np.ones(n)
-    regular = np.ones(n, bool)
-    regular[cut] = False
-    alpha[regular] = ~inside(centers[regular], t)
-    alpha[cut] = vol
-    alpha[alpha < 1e-16] = 0
-    alpha[alpha > 1 - 1e-13] = 1
-    beta = np.repeat(alpha[:, None], 6, axis=1)
-    beta[cut] = aperture
-    beta[alpha == 0] = 0
-    xc = centers.copy()
-    xc[cut] += h * np.clip(moment / np.maximum(vol[:, None], 1e-16), -0.5, 0.5)
+    if multi_level:
+        req_lvl = np.full(len(coords), int(level), dtype=int)
+        if tag_levels:
+            norm_tags = {str(k): min(int(v), eff_level) for k, v in tag_levels.items()}
+            tri_lvl = np.array(
+                [norm_tags.get(str(tag), int(level)) for tag in surface.tags],
+                dtype=int,
+            )
+            np.maximum.at(req_lvl, idx, tri_lvl[source])
+        if curvature_angle_deg is not None:
+            # Measure max normal deviation per fine cut cell
+            cell_n = _sum(idx, vec, len(coords))
+            cell_mag = np.linalg.norm(cell_n, axis=1, keepdims=True)
+            cell_u = np.divide(cell_n, cell_mag, out=np.zeros_like(cell_n), where=cell_mag > 0)
+            fac_u = vec / np.maximum(area[:, None], 1e-30)
+            cos_dev = np.clip((fac_u * cell_u[idx]).sum(1), -1.0, 1.0)
+            min_cos = np.ones(len(coords), dtype=float)
+            np.minimum.at(min_cos, idx, cos_dev)
+            max_ang_deg = np.rad2deg(np.arccos(min_cos))
+            # Two facets symmetric around cell_u deviate by 0.5 * pairwise angle
+            curved = (max_ang_deg > 0.5 * float(curvature_angle_deg)) & (cell_mag[:, 0] > 0)
+            req_lvl[curved] = eff_level
+        buf_off = np.indices((2 * buffer_layers + 1,) * 3).reshape(3, -1).T - buffer_layers
+        anchor, size, leaves = _leaves(
+            coords,
+            eff_level,
+            base_level,
+            offsets,
+            enforce_2to1=enforce_2to1,
+            extra_leaves=extra_leaves,
+            req_level=req_lvl,
+            base_surf_level=int(level),
+            buffer_offsets=buf_off,
+        )
+        n = len(size)
+        dx = size * h
+        centers, alpha, beta, xc = _aggregate_multilevel_moments(
+            anchor, size, origin, h, t, coords, vol, aperture, moment, extent
+        )
+        cut_cells = _locate(coords + 0.5, anchor, size)
+        cell = cut_cells[idx]
+    else:
+        anchor, size, leaves = _leaves(
+            coords,
+            eff_level,
+            base_level,
+            offsets,
+            enforce_2to1=enforce_2to1,
+            extra_leaves=extra_leaves,
+        )
+        cut = _locate(coords + 0.5, anchor, size)
+        n = len(size)
+        dx = size * h
+        centers = origin + h * (anchor + 0.5 * size[:, None])
+        alpha = np.ones(n)
+        regular = np.ones(n, bool)
+        regular[cut] = False
+        alpha[regular] = ~inside(centers[regular], t)
+        alpha[cut] = vol
+        alpha[alpha < 1e-16] = 0
+        alpha[alpha > 1 - 1e-13] = 1
+        beta = np.repeat(alpha[:, None], 6, axis=1)
+        beta[cut] = aperture
+        beta[alpha == 0] = 0
+        xc = centers.copy()
+        xc[cut] += h * np.clip(moment / np.maximum(vol[:, None], 1e-16), -0.5, 0.5)
+        cell = cut[idx]
+
     i, j, f, face = _faces(anchor, size, beta, alpha, extent)
     # Opposite Cartesian normals cancel in pairs up to beta_plus - beta_minus.
     # Thus the remaining wall vector per dx^2 is beta_minus - beta_plus.
@@ -409,12 +584,12 @@ def build(
     normal = np.divide(
         vector, mag[:, None], out=np.zeros_like(vector), where=mag[:, None] > 0
     )
-    cell = cut[idx]
-    xf = centers[cell] + h * x
+    xf = origin + h * (anchors + 0.5 + x)
     wall = centers.copy()
-    wall[cut] = (
-        _sum(idx, area[:, None] * xf, len(cut)) / np.bincount(idx, area)[:, None]
-    )
+    has_fac_area = np.bincount(cell, area, minlength=n)
+    has_fac = has_fac_area > 0
+    if np.any(has_fac):
+        wall[has_fac] = _sum(cell, area[:, None] * xf, n)[has_fac] / has_fac_area[has_fac, None]
     volume = alpha * dx**3
     good = np.flatnonzero(alpha >= alpha_min)
     if not len(good):
@@ -449,17 +624,18 @@ def build(
     wet = alpha[cell] > 0
     cell, vec, area, xf, source = (a[wet] for a in (cell, vec, area, xf, source))
     nf = vec / area[:, None]
-    facet_distance = np.full(len(cell), 1.25 * h)
-    samples = xf - 1.25 * h * nf
+    dx_fac = dx[cell]
+    facet_distance = 1.25 * dx_fac
+    samples = xf - facet_distance[:, None] * nf
     donors = _locate((samples - origin) / h, anchor, size)
     for factor in (1.0, 1.5, 0.75, 0.5):
         bad = np.flatnonzero((donors < 0) | (alpha[donors] < alpha_min))
         if not len(bad):
             break
-        trial = _locate((xf[bad] - factor * h * nf[bad] - origin) / h, anchor, size)
+        trial = _locate((xf[bad] - factor * dx_fac[bad, None] * nf[bad] - origin) / h, anchor, size)
         valid = (trial >= 0) & (alpha[trial] >= alpha_min)
         donors[bad[valid]] = trial[valid]
-        facet_distance[bad[valid]] = factor * h
+        facet_distance[bad[valid]] = factor * dx_fac[bad[valid]]
     bad = (donors < 0) | (alpha[donors] < alpha_min)
     donors[bad] = good[tree.query(samples[bad])[1]]
     return CutCellMesh(
