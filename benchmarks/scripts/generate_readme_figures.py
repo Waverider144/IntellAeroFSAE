@@ -58,8 +58,6 @@ def make_drivaer_figure() -> Path:
     data = json.loads((SCORECARDS / "drivaer_gpu_benchmark.json").read_text(encoding="utf-8"))
     bench = data["benchmark"]
     ml = bench["multilevel_feature_amr"]
-    ml6 = ml["ML_L6_M8W8"]
-    ml7 = ml["ML_L7_M8W8"]
     pt_amr = ml["progressive_pt_amr_3cycle"]
     tum = bench["tum_free_air_vv"]
     t_spec = tum["spec"]
@@ -82,71 +80,65 @@ def make_drivaer_figure() -> Path:
         y=1.02,
     )
 
-    # Panel 1: Short-Tunnel Blockage Relief + F_S vs F_D Absolute Cd
+    # Panel 1: Strict 51.2 m Free-Air F_S vs F_D Absolute Cd
     x_labels = [
-        "12.8m Tunnel\nML_L6\n(F_S, BR=1.3%)",
-        "12.8m Tunnel\nML_L7\n(F_S, BR=1.3%)",
-        "51.2m Free-Air\nF_S_L8_M10W10\n(BR=0.08%)",
-        "51.2m Free-Air\nF_S_L9_M10W10\n(BR=0.08%)",
-        "51.2m Free-Air\nF_D_L8_M10W10\n(Detailed)",
-        "51.2m Free-Air\nF_D_L9_M10W10\n(Detailed)",
+        "F_S L8\nM10W10\n(20.7k)",
+        "F_S L9\nM10W10\n(31.0k)",
+        "F_D L8\nM10W10U10\n(31.1k)",
+        "F_D L9\nM10W10U10\n(39.9k)",
     ]
     mg_vals = [
-        float(ml6["moving_ground"]["cd_mean"]),
-        float(ml7["moving_ground"]["cd_mean"]),
         float(fs8["moving_ground"]["cd_mean"]),
         float(fs9["moving_ground"]["cd_mean"]),
         float(fd8["moving_ground"]["cd_mean"]),
         float(fd9["moving_ground"]["cd_mean"]),
     ]
     mg_stds = [
-        float(ml6["moving_ground"]["cd_std"]),
-        float(ml7["moving_ground"]["cd_std"]),
         float(fs8["moving_ground"]["cd_std"]),
         float(fs9["moving_ground"]["cd_std"]),
         float(fd8["moving_ground"]["cd_std"]),
         float(fd9["moving_ground"]["cd_std"]),
     ]
+    fg_vals = [
+        float(fs8["fixed_ground"]["cd_mean"]),
+        float(fs9["fixed_ground"]["cd_mean"]),
+        float(fd8["fixed_ground"]["cd_mean"]),
+        float(fd9["fixed_ground"]["cd_mean"]),
+    ]
     x = np.arange(len(x_labels))
     ax1.axhline(exp_fs, color="#15803d", linestyle="--", linewidth=1.4, label=f"TUM F_S WT ({exp_fs:.3f})")
     ax1.axhline(exp_fd, color="#b45309", linestyle="-.", linewidth=1.4, label=f"TUM F_D WT ({exp_fd:.3f})")
     ax1.errorbar(
-        x[:2], mg_vals[:2], yerr=mg_stds[:2], fmt="o--", color="#94a3b8",
-        linewidth=1.6, markersize=6.5, capsize=3, label="Old 12.8m Tunnel",
+        x[:2], mg_vals[:2], yerr=mg_stds[:2], fmt="o-", color="#2563eb",
+        linewidth=2.2, markersize=7.2, capsize=4, label="Free-Air F_S (Moving Ground)",
     )
     ax1.errorbar(
-        x[2:4], mg_vals[2:4], yerr=mg_stds[2:4], fmt="o-", color="#2563eb",
-        linewidth=2.2, markersize=7.0, capsize=4, label="51.2m Free-Air F_S",
-    )
-    ax1.errorbar(
-        x[4:], mg_vals[4:], yerr=mg_stds[4:], fmt="D-", color="#d97706",
-        linewidth=2.2, markersize=6.5, capsize=4, label="51.2m Free-Air F_D",
+        x[2:], mg_vals[2:], yerr=mg_stds[2:], fmt="D-", color="#d97706",
+        linewidth=2.2, markersize=6.8, capsize=4, label="Free-Air F_D (Moving Ground)",
     )
     ax1.scatter(
-        [2.0, 4.0],
+        x + 0.14, fg_vals, color="#f97316", marker="s", s=44, zorder=5,
+        label=f"Fixed Ground (F_S:{fg_vals[1]:.4f}, F_D:{fg_vals[3]:.4f})",
+    )
+    ax1.scatter(
+        [0.0, 2.0],
         [float(fs8["sst_2003_moving_ground"]["cd_mean"]), float(fd8["sst_2003_moving_ground"]["cd_mean"])],
-        color="#7c3aed", marker="^", s=55, zorder=7,
+        color="#7c3aed", marker="^", s=58, zorder=7,
         label=f"k-w SST 2003 (F_S:{fs8['sst_2003_moving_ground']['cd_mean']:.4f}, F_D:{fd8['sst_2003_moving_ground']['cd_mean']:.4f})",
     )
-    val_offsets = [(0, 12), (0, 12), (0, -18), (0, -18), (0, -18), (0, 22)]
+    val_offsets = [(0, -18), (-28, 2), (0, -18), (0, 22)]
     for xi, vi, (ox, oy) in zip(x, mg_vals, val_offsets):
         ax1.annotate(
             f"{vi:.4f}", (xi, vi), textcoords="offset points", xytext=(ox, oy),
-            ha="center", fontsize=7.6, fontweight="bold", color="#0f172a",
+            ha="center", fontsize=8.0, fontweight="bold", color="#0f172a",
         )
-    ax1.annotate(
-        "-28 counts\nblockage relief",
-        xy=(2.0, mg_vals[2] + 0.005), xytext=(0.75, 0.258),
-        arrowprops={"arrowstyle": "->", "color": "#2563eb", "lw": 1.2},
-        fontsize=7.6, color="#1e40af", fontweight="bold", ha="center",
-    )
     ax1.set_xticks(x)
-    ax1.set_xticklabels(x_labels, fontsize=7.0)
-    ax1.set_ylim(0.228, 0.368)
+    ax1.set_xticklabels(x_labels, fontsize=7.8)
+    ax1.set_ylim(0.228, 0.376)
     ax1.set_ylabel("Drag Coefficient Cd")
-    ax1.set_title("Blockage Relief & F_S vs F_D Correlation")
+    ax1.set_title("Smooth (F_S) vs Detailed (F_D) Free-Air Cd")
     ax1.grid(True, axis="y")
-    ax1.legend(loc="upper left", fontsize=6.7, frameon=True, framealpha=0.92, ncol=2)
+    ax1.legend(loc="upper left", fontsize=7.0, frameon=True, framealpha=0.92)
 
     # Panel 2: Underbody Drag Penalty Delta_Cd (F_D - F_S) vs Heft et al. (2012)
     d_labels = [
