@@ -15,9 +15,10 @@ flowchart LR
 
 ## Visual Benchmark Highlights
 
-### 1. TUM DrivAer Fastback V&V (`F_S_wM_wW` `5.5k` Tris, `L4–L7`, Multi-Level Feature `h`-AMR `L8` Mirrors/Wheels, `k-ω SST 2003` & `P_T`-Laplacian AMR on RTX 4090)
+### 1. TUM DrivAer Fastback V&V: Strict Free-Air BC (`51.2 m`, `BR=0.08%`, `Re=4.89×10⁶`) — Smooth (`F_S_wM_wW`) vs Detailed (`F_D_wM_wW`) on RTX 4090
 ![DrivAer Fastback V&V Benchmark](docs/figures/drivaer_vv_benchmark.svg)
-- **Multi-Level Feature `h`-AMR (`L8` Mirrors & Wheels, `dx_min = 0.05 m`)**: `ML_L6_M8W8` (`20,238` cells — near uniform `L7` budget, `4.5x+` fewer cells than uniform `L8`, `closure <= 1.11e-16`) yields `Cd = 0.3102` (moving ground) / `0.3138` (fixed ground) / `0.3234` (`k-ω SST 2003`); `ML_L7_M8W8` (`30,598` cells, `1.63M cell-steps/s`) yields `Cd = 0.3187` / `0.3208`; 3-cycle progressive `|∇²P_T|·dx²` AMR refines `7,666 -> 13,707` cells in `36.6 s` (`cons err <= 1.87e-15`).
+- **Blockage Relief & Strict AutoCFD1/TUM Free-Air BC (`51.2 m` domain, `3.47L` upstream / `6.63L` downstream, `farfield=True`, `U=16 m/s`)**: Expanding from the initial `12.8 m` closed tunnel (`BR=1.32%`) to `51.2 m` free-air (`BR=0.08%`) drops `F_S_wM_wW` drag by **`-28 counts`** (`0.3102 -> 0.2820` on `L8_M10W10`, `20,686` cells, `closure <= 1.11e-16`), and `F_S`/`F_D` `k-ω SST 2003` runs stably (`0.3043` / `0.3107`) via harmonic face eddy-viscosity interpolation.
+- **Smooth (`F_S_wM_wW`) vs Detailed Underbody (`F_D_wM_wW`) Penalty**: At `L9` body + `L10` features (`dx_min = 0.05 m`, `31k–39.9k` cells, `1.54M cell-steps/s`), the detailed chassis (engine sump, central tunnel/exhaust, saddle fuel tank, rear differential/arms, rear muffler & apron cavity) predicts **`ΔCd = +0.0341` (+34.1 counts, moving ground)** / **`+0.0355` (+35.5 counts, fixed ground)** vs Heft et al. (2012) TUM wind tunnel **`+0.032`** / **`+0.030`**.
 
 ### 2. High-Precision FSAE Front Wing Adjoint Optimization (+325.8% L6 Downforce, L/D 0.85 -> 2.55, L7 `k-ω SST` Verification)
 ![FSAE Front Wing Adjoint Optimization E2E](docs/figures/front_wing_opt_e2e.svg)

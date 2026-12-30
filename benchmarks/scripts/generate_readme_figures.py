@@ -57,182 +57,169 @@ def _short_gpu_name(raw: str) -> str:
 def make_drivaer_figure() -> Path:
     data = json.loads((SCORECARDS / "drivaer_gpu_benchmark.json").read_text(encoding="utf-8"))
     bench = data["benchmark"]
-    grid = bench["grid_independence"]
-    amr = bench["adaptive_h_amr"]
-    mg = bench["moving_vs_fixed_ground_L6"]
-    mg7 = bench["moving_vs_fixed_ground_L7"]
     ml = bench["multilevel_feature_amr"]
     ml6 = ml["ML_L6_M8W8"]
     ml7 = ml["ML_L7_M8W8"]
     pt_amr = ml["progressive_pt_amr_3cycle"]
-    sst_l6 = mg["sst_2003_moving_ground"]
-    sst_l7 = mg7["sst_2003_moving_ground"]
-    sst_ml6 = ml6["sst_2003_moving_ground"]
-    exp_cd = float(bench["experimental_cd_ref"])
+    tum = bench["tum_free_air_vv"]
+    t_spec = tum["spec"]
+    t_cases = tum["cases"]
+    t_deltas = tum["deltas"]
+    fs8 = t_cases["F_S_L8_M10W10"]
+    fs9 = t_cases["F_S_L9_M10W10"]
+    fd8 = t_cases["F_D_L8_M10W10U10"]
+    fd9 = t_cases["F_D_L9_M10W10U10"]
+    exp_fs = float(t_spec["exp_ref"]["F_S_wM_wW_moving"])
+    exp_fd = float(t_spec["exp_ref"]["F_D_wM_wW_moving"])
     gpu_short = _short_gpu_name(str(data.get("gpu", "RTX 4090")))
 
-    levels = [f"L{r['level']}\n({r['cells']:,})" for r in grid] + [
-        f"ML L6+M8W8\n({ml6['cells']:,})",
-        f"ML L7+M8W8\n({ml7['cells']:,})",
-    ]
-    cds = [float(r["cd_mean"]) for r in grid]
-    cd_stds = [float(r["cd_std"]) for r in grid]
-    tputs = [float(r["cell_steps_per_sec"]) / 1e3 for r in grid]
-
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.6, 4.7), dpi=140)
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(15.4, 4.8), dpi=140)
     fig.suptitle(
-        f"TUM DrivAer Fastback (F_S_wM_wW, Non-Overlapping ~5.5k Tris, {gpu_short})",
-        fontsize=12.4,
+        f"TUM DrivAer Fastback V&V: Strict Free-Air BC (51.2 m, BR=0.08%, Re=4.89e6) — Smooth (F_S) vs Detailed (F_D) on {gpu_short}",
+        fontsize=12.0,
         fontweight="bold",
         color="#0f172a",
         y=1.02,
     )
 
-    x_uni = np.arange(len(grid))
-    x_ml = np.array([4, 5])
-    ax1.axhspan(exp_cd - 0.012, exp_cd + 0.012, color="#bbf7d0", alpha=0.55, label="TUM Ref Band (0.243 ± 0.012)")
-    ax1.axhline(exp_cd, color="#15803d", linestyle="--", linewidth=1.6, label=f"Wind-Tunnel Ref ({exp_cd:.3f})")
+    # Panel 1: Short-Tunnel Blockage Relief + F_S vs F_D Absolute Cd
+    x_labels = [
+        "12.8m Tunnel\nML_L6\n(F_S, BR=1.3%)",
+        "12.8m Tunnel\nML_L7\n(F_S, BR=1.3%)",
+        "51.2m Free-Air\nF_S_L8_M10W10\n(BR=0.08%)",
+        "51.2m Free-Air\nF_S_L9_M10W10\n(BR=0.08%)",
+        "51.2m Free-Air\nF_D_L8_M10W10\n(Detailed)",
+        "51.2m Free-Air\nF_D_L9_M10W10\n(Detailed)",
+    ]
+    mg_vals = [
+        float(ml6["moving_ground"]["cd_mean"]),
+        float(ml7["moving_ground"]["cd_mean"]),
+        float(fs8["moving_ground"]["cd_mean"]),
+        float(fs9["moving_ground"]["cd_mean"]),
+        float(fd8["moving_ground"]["cd_mean"]),
+        float(fd9["moving_ground"]["cd_mean"]),
+    ]
+    mg_stds = [
+        float(ml6["moving_ground"]["cd_std"]),
+        float(ml7["moving_ground"]["cd_std"]),
+        float(fs8["moving_ground"]["cd_std"]),
+        float(fs9["moving_ground"]["cd_std"]),
+        float(fd8["moving_ground"]["cd_std"]),
+        float(fd9["moving_ground"]["cd_std"]),
+    ]
+    x = np.arange(len(x_labels))
+    ax1.axhline(exp_fs, color="#15803d", linestyle="--", linewidth=1.4, label=f"TUM F_S WT ({exp_fs:.3f})")
+    ax1.axhline(exp_fd, color="#b45309", linestyle="-.", linewidth=1.4, label=f"TUM F_D WT ({exp_fd:.3f})")
     ax1.errorbar(
-        x_uni,
-        cds,
-        yerr=cd_stds,
-        fmt="o-",
-        color="#2563eb",
-        linewidth=2.2,
-        markersize=7,
-        capsize=4,
-        label="Uniform AC-FR (Moving Ground)",
+        x[:2], mg_vals[:2], yerr=mg_stds[:2], fmt="o--", color="#94a3b8",
+        linewidth=1.6, markersize=6.5, capsize=3, label="Old 12.8m Tunnel",
     )
-    ml_cds = [float(ml6["moving_ground"]["cd_mean"]), float(ml7["moving_ground"]["cd_mean"])]
-    ml_stds = [float(ml6["moving_ground"]["cd_std"]), float(ml7["moving_ground"]["cd_std"])]
     ax1.errorbar(
-        x_ml,
-        ml_cds,
-        yerr=ml_stds,
-        fmt="P--",
-        color="#0d9488",
-        linewidth=1.8,
-        markersize=8.5,
-        capsize=4,
-        zorder=6,
-        label=f"Multi-Level M8W8 (dx=5cm): {ml_cds[0]:.4f} / {ml_cds[1]:.4f}",
+        x[2:4], mg_vals[2:4], yerr=mg_stds[2:4], fmt="o-", color="#2563eb",
+        linewidth=2.2, markersize=7.0, capsize=4, label="51.2m Free-Air F_S",
+    )
+    ax1.errorbar(
+        x[4:], mg_vals[4:], yerr=mg_stds[4:], fmt="D-", color="#d97706",
+        linewidth=2.2, markersize=6.5, capsize=4, label="51.2m Free-Air F_D",
     )
     ax1.scatter(
-        [2.0, 3.0, 4.0],
-        [sst_l6["cd_mean"], sst_l7["cd_mean"], sst_ml6["cd_mean"]],
-        color="#7c3aed",
-        marker="D",
-        s=54,
-        zorder=7,
-        label=f"k-ω SST 2003 (L6:{sst_l6['cd_mean']:.4f}, L7:{sst_l7['cd_mean']:.4f}, ML:{sst_ml6['cd_mean']:.4f})",
+        [2.0, 4.0],
+        [float(fs8["sst_2003_moving_ground"]["cd_mean"]), float(fd8["sst_2003_moving_ground"]["cd_mean"])],
+        color="#7c3aed", marker="^", s=55, zorder=7,
+        label=f"k-w SST 2003 (F_S:{fs8['sst_2003_moving_ground']['cd_mean']:.4f}, F_D:{fd8['sst_2003_moving_ground']['cd_mean']:.4f})",
     )
-    ax1.scatter(
-        [2.16, 3.16, 4.16, 5.16],
-        [
-            mg["fixed_ground"]["cd_mean"],
-            mg7["fixed_ground"]["cd_mean"],
-            ml6["fixed_ground"]["cd_mean"],
-            ml7["fixed_ground"]["cd_mean"],
-        ],
-        color="#f97316",
-        marker="s",
-        s=46,
-        zorder=5,
-        label=f"Fixed Ground (L7:{mg7['fixed_ground']['cd_mean']:.4f}, ML7:{ml7['fixed_ground']['cd_mean']:.4f})",
-    )
-    offsets = [(0, -16), (0, -17), (-18, 12), (0, 14)]
-    for xi, cdi, (ox, oy) in zip(x_uni, cds, offsets):
+    val_offsets = [(0, 12), (0, 12), (0, -18), (0, -18), (0, -18), (0, 22)]
+    for xi, vi, (ox, oy) in zip(x, mg_vals, val_offsets):
         ax1.annotate(
-            f"{cdi:.4f}",
-            (xi, cdi),
-            textcoords="offset points",
-            xytext=(ox, oy),
-            ha="center",
-            fontsize=8.3,
-            fontweight="bold",
-            color="#1e3a8a",
+            f"{vi:.4f}", (xi, vi), textcoords="offset points", xytext=(ox, oy),
+            ha="center", fontsize=7.6, fontweight="bold", color="#0f172a",
         )
     ax1.annotate(
-        f"L7 SST: {sst_l7['cd_mean']:.4f}",
-        (3.0, sst_l7["cd_mean"]),
-        textcoords="offset points",
-        xytext=(-14, -21),
-        ha="center",
-        fontsize=8.2,
-        fontweight="bold",
-        color="#6d28d9",
+        "-28 counts\nblockage relief",
+        xy=(2.0, mg_vals[2] + 0.005), xytext=(0.75, 0.258),
+        arrowprops={"arrowstyle": "->", "color": "#2563eb", "lw": 1.2},
+        fontsize=7.6, color="#1e40af", fontweight="bold", ha="center",
     )
-    ax1.annotate(
-        f"{ml_cds[0]:.4f}",
-        (4.0, ml_cds[0]),
-        textcoords="offset points",
-        xytext=(0, -18),
-        ha="center",
-        fontsize=8.3,
-        fontweight="bold",
-        color="#0f766e",
-    )
-    ax1.annotate(
-        f"{ml_cds[1]:.4f}",
-        (5.0, ml_cds[1]),
-        textcoords="offset points",
-        xytext=(0, -18),
-        ha="center",
-        fontsize=8.3,
-        fontweight="bold",
-        color="#0f766e",
-    )
-    ax1.set_xticks(np.arange(len(levels)))
-    ax1.set_xticklabels(levels, fontsize=8.4)
-    ax1.set_ylim(0.220, 0.382)
+    ax1.set_xticks(x)
+    ax1.set_xticklabels(x_labels, fontsize=7.0)
+    ax1.set_ylim(0.228, 0.368)
     ax1.set_ylabel("Drag Coefficient Cd")
-    ax1.set_title("Mesh Independence (L4–L7) & Multi-Level Feature h-AMR (L8 Mirrors/Wheels)")
+    ax1.set_title("Blockage Relief & F_S vs F_D Correlation")
     ax1.grid(True, axis="y")
-    ax1.legend(loc="upper left", fontsize=7.2, frameon=True, framealpha=0.92)
+    ax1.legend(loc="upper left", fontsize=6.7, frameon=True, framealpha=0.92, ncol=2)
 
-    # Right: Cell count & multi-level feature h-AMR compression
-    pt_final = pt_amr["cycles"][-1]
-    bars_x = np.arange(7)
-    bar_labels = [f"L{r['level']}" for r in grid] + [
-        "h/p AMR\n(P_T 3-cyc)",
-        "ML L6+M8W8\n(dx=5cm)",
-        "ML L7+M8W8\n(dx=5cm)",
+    # Panel 2: Underbody Drag Penalty Delta_Cd (F_D - F_S) vs Heft et al. (2012)
+    d_labels = [
+        "TUM WT\nHeft (MG)",
+        "TUM WT\nHeft (FG)",
+        "Free-Air L8\nM10W10 (MG)",
+        "Free-Air L9\nM10W10 (MG)",
+        "Free-Air L9\nM10W10 (FG)",
     ]
-    cell_counts = [r["cells"] for r in grid] + [
-        pt_final["n_cells"],
-        ml6["cells"],
-        ml7["cells"],
+    d_vals = [
+        float(t_spec["exp_ref"]["delta_underbody_moving"]) * 1e3,
+        float(t_spec["exp_ref"]["delta_underbody_fixed"]) * 1e3,
+        float(t_deltas["L8_M10W10_moving_delta_cd"]) * 1e3,
+        float(t_deltas["L9_M10W10_moving_delta_cd"]) * 1e3,
+        float(t_deltas["L9_M10W10_fixed_delta_cd"]) * 1e3,
     ]
-    colors = ["#bfdbfe", "#93c5fd", "#3b82f6", "#1d4ed8", "#10b981", "#14b8a6", "#0f766e"]
-    b = ax2.bar(bars_x, cell_counts, width=0.56, color=colors, edgecolor="#1e293b", linewidth=0.6)
-    for rect, val in zip(b, cell_counts):
+    d_cols = ["#16a34a", "#4ade80", "#93c5fd", "#2563eb", "#f97316"]
+    dx_b = np.arange(len(d_labels))
+    bars2 = ax2.bar(dx_b, d_vals, width=0.54, color=d_cols, edgecolor="#1e293b", linewidth=0.6)
+    for rect, val in zip(bars2, d_vals):
         ax2.text(
-            rect.get_x() + rect.get_width() / 2,
-            val + 450,
-            f"{val:,}",
-            ha="center",
-            va="bottom",
-            fontsize=8.4,
-            fontweight="bold",
+            rect.get_x() + rect.get_width() / 2, val + 0.9,
+            f"+{val:.1f}", ha="center", va="bottom", fontsize=8.0, fontweight="bold",
         )
-    ax2.annotate(
-        f"Progressive P_T-Laplacian AMR: {pt_amr['cycles'][0]['n_cells']:,} -> {pt_final['n_cells']:,}\n"
-        f"({pt_amr['wall_s']:.1f}s wall, cons err {pt_amr['cycles'][1]['adapt']['conservation_rel_error']:.1e}, Cd={pt_final['CD']:.4f})\n"
-        f"ML L6+M8W8 (20.2k) reaches L8 (dx=0.05m) on mirrors/wheels\n"
-        f"near L7 cell budget; throughput {ml7['moving_ground']['cell_steps_per_sec']/1e6:.2f}M cell-steps/s",
-        xy=(4, cell_counts[4] + 1750),
-        xytext=(0.05, 25200),
-        arrowprops={"arrowstyle": "->", "color": "#047857", "lw": 1.3},
-        fontsize=7.9,
-        color="#065f46",
+    ax2.axhspan(30.0, 32.0, color="#bbf7d0", alpha=0.45, label="TUM Experimental Range (+30..32 cts)")
+    ax2.set_xticks(dx_b)
+    ax2.set_xticklabels(d_labels, fontsize=7.4)
+    ax2.set_ylim(0, 44)
+    ax2.set_ylabel("Underbody Penalty Delta Cd (drag counts)")
+    ax2.set_title("Detailed Underbody Drag Penalty (F_D - F_S)")
+    ax2.grid(True, axis="y")
+    ax2.legend(loc="upper left", fontsize=7.3, frameon=True, framealpha=0.92)
+
+    # Panel 3: Multi-Level Free-Air Octree Compression & Throughput
+    pt_final = pt_amr["cycles"][-1]
+    c_labels = [
+        "Prog P_T\nAMR\n(3 cyc)",
+        "F_S L8\n51.2m\n(dx=5cm)",
+        "F_S L9\n51.2m\n(dx=5cm)",
+        "F_D L8\n51.2m\n(dx=5cm)",
+        "F_D L9\n51.2m\n(dx=5cm)",
+    ]
+    c_vals = [
+        int(pt_final["n_cells"]),
+        int(fs8["cells"]),
+        int(fs9["cells"]),
+        int(fd8["cells"]),
+        int(fd9["cells"]),
+    ]
+    c_cols = ["#10b981", "#3b82f6", "#1d4ed8", "#f59e0b", "#b45309"]
+    cx_b = np.arange(len(c_labels))
+    bars3 = ax3.bar(cx_b, c_vals, width=0.52, color=c_cols, edgecolor="#1e293b", linewidth=0.6)
+    for rect, val in zip(bars3, c_vals):
+        ax3.text(
+            rect.get_x() + rect.get_width() / 2, val + 650,
+            f"{val:,}", ha="center", va="bottom", fontsize=7.9, fontweight="bold",
+        )
+    ax3.annotate(
+        f"51.2m Free-Air (BR=0.08%, clos<=1.1e-16)\n"
+        f"F_S/F_D dx_min=0.05m in 20.7k-39.9k cells\n"
+        f"GPU throughput: {fd9['moving_ground']['cell_steps_per_sec']/1e6:.2f}M cell-steps/s\n"
+        f"P_T AMR cons err: {pt_amr['cycles'][1]['adapt']['conservation_rel_error']:.1e}",
+        xy=(0, c_vals[0] + 2200), xytext=(0.05, 36500),
+        arrowprops={"arrowstyle": "->", "color": "#047857", "lw": 1.2},
+        fontsize=7.3, color="#065f46",
         bbox={"boxstyle": "round,pad=0.35", "fc": "#ecfdf5", "ec": "#34d399"},
     )
-    ax2.set_xticks(bars_x)
-    ax2.set_xticklabels(bar_labels, fontsize=8.0)
-    ax2.set_ylim(0, 36500)
-    ax2.set_ylabel("Octree Leaf Cells")
-    ax2.set_title(f"Multi-Level & Progressive h/p AMR (Uniform L7: {tputs[-1]/1e3:.2f}M cell-steps/s)")
-    ax2.grid(True, axis="y")
+    ax3.set_xticks(cx_b)
+    ax3.set_xticklabels(c_labels, fontsize=7.4)
+    ax3.set_ylim(0, 48500)
+    ax3.set_ylabel("Octree Leaf Cells")
+    ax3.set_title("Multi-Level 51.2 m Octree Compression")
+    ax3.grid(True, axis="y")
 
     fig.tight_layout()
     out = FIG_DIR / "drivaer_vv_benchmark.svg"

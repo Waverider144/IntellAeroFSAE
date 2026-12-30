@@ -46,6 +46,40 @@ def _box_prism(profile_xz: np.ndarray, y0: float, y1: float) -> np.ndarray:
     return _ensure_outward(_loft_closed_rings([r0, r1], cap_ends=True))
 
 
+def _rect_solid(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float) -> np.ndarray:
+    prof = np.array([[x0, z0], [x1, z0], [x1, z1], [x0, z1]], dtype=float)
+    return _box_prism(prof, y0, y1)
+
+
+def _tube_prism(
+    pts_xyz: list[tuple[float, float, float]],
+    radius: float,
+    *,
+    n_circ: int = 12,
+) -> np.ndarray:
+    """Loft a closed circular exhaust tube along centerline waypoints in (x, y, z)."""
+    ang = np.linspace(0.0, 2.0 * np.pi, n_circ, endpoint=False)
+    cy_off = radius * np.cos(ang)
+    cz_off = radius * np.sin(ang)
+    rings = [
+        np.column_stack(
+            [
+                np.full(n_circ, float(px)),
+                float(py) + cy_off,
+                float(pz) + cz_off,
+            ]
+        )
+        for px, py, pz in pts_xyz
+    ]
+    return _ensure_outward(_loft_closed_rings(rings, cap_ends=True))
+
+
+def _smooth_window(x: float, x0: float, x1: float, edge: float = 0.10) -> float:
+    up = 1.0 if x >= x0 + edge else (0.0 if x <= x0 else 0.5 * (1.0 - float(np.cos(np.pi * (x - x0) / edge))))
+    dn = 1.0 if x <= x1 - edge else (0.0 if x >= x1 else 0.5 * (1.0 - float(np.cos(np.pi * (x1 - x) / edge))))
+    return float(up * dn)
+
+
 def _wheel_mesh(cx: float, cy: float, cz: float, *, radius: float = 0.3185, width: float = 0.226) -> np.ndarray:
     """Build a 36-segment sculpted tire + recessed rim wheel assembly (1:1 TUM spec)."""
     n_theta = 36
@@ -102,8 +136,104 @@ def drivaer_fastback_wheels() -> list[dict[str, tuple[float, float, float]]]:
     ]
 
 
-def build_drivaer_fastback() -> Surface:
-    """Build a ~6k-triangle 1:1 TUM DrivAer Fastback Smooth-Underbody (F_S_wM_wW) geometry."""
+def _detailed_underbody_hardware() -> np.ndarray:
+    """Build watertight TUM F_D_wM_wW underbody hardware solids (engine sump, exhaust, tank, axle, muffler)."""
+    parts = [
+        # Engine oil sump + bellhousing / front gearbox block
+        _rect_solid(0.76, 1.48, -0.155, 0.155, 0.146, 0.236),
+        # Front lower suspension wishbone / subframe links (L/R)
+        _rect_solid(0.83, 0.99, -0.60, -0.32, 0.195, 0.236),
+        _rect_solid(0.83, 0.99, 0.32, 0.60, 0.195, 0.236),
+        # Central exhaust pipe in transmission tunnel
+        _tube_prism(
+            [(1.48, -0.055, 0.205), (2.05, -0.055, 0.205), (2.66, -0.045, 0.205)],
+            radius=0.030,
+        ),
+        # Central silencer / resonator box
+        _rect_solid(2.66, 3.16, -0.125, 0.125, 0.158, 0.258),
+        # Asymmetric saddle fuel tank (-y / passenger side ahead of rear axle)
+        _rect_solid(2.80, 3.30, -0.55, -0.22, 0.172, 0.252),
+        # Rear differential + transverse rear subframe / lower arms
+        _rect_solid(3.52, 3.82, -0.11, 0.11, 0.185, 0.272),
+        _rect_solid(3.60, 3.76, -0.60, -0.18, 0.212, 0.256),
+        _rect_solid(3.60, 3.76, 0.18, 0.60, 0.212, 0.256),
+        # Rear S-pipe -> asymmetric +y rear muffler -> dual tailpipes
+        _tube_prism(
+            [(3.16, 0.04, 0.210), (3.44, 0.18, 0.215), (3.76, 0.36, 0.220), (3.96, 0.44, 0.225)],
+            radius=0.028,
+        ),
+        _rect_solid(3.96, 4.40, 0.32, 0.56, 0.188, 0.292),
+        _tube_prism([(4.40, 0.40, 0.225), (4.58, 0.40, 0.225)], radius=0.026),
+        _tube_prism([(4.40, 0.48, 0.225), (4.58, 0.48, 0.225)], radius=0.026),
+        # Spare-wheel trunk tub cavity projection inside rear apron
+        _rect_solid(3.88, 4.38, -0.38, 0.16, 0.225, 0.298),
+    ]
+    return np.ascontiguousarray(np.vstack(parts), dtype=float)
+
+
+def tum_drivaer_domain_kwargs(
+    *,
+    body_level: int = 8,
+    feature_level: int = 10,
+    detailed_underbody: bool = False,
+) -> dict[str, object]:
+    """Return strict TUM / AutoCFD1 51.2 m free-air domain kwargs (blockage ratio = 0.082%)."""
+    tag_levels = {"mirrors": int(feature_level), "wheels": int(feature_level)}
+    if detailed_underbody:
+        tag_levels["underbody_detailed"] = int(feature_level)
+    return {
+        "level": int(body_level),
+        "base_level": 2,
+        "length": 51.2,
+        "origin": (-16.0, -25.6, 0.0),
+        "enforce_2to1": True,
+        "tag_levels": tag_levels,
+        "buffer_layers": 1,
+    }
+
+
+def tum_drivaer_flow_config(
+    wheels,
+    *,
+    moving_ground: bool = True,
+    turb_model: str = "mixing_length",
+    cfl: float = 0.6,
+    farfield: bool = True,
+    steps: int = 100,
+) -> dict[str, object]:
+    """Return strict AutoCFD1 / TUM Re_L = 4.89e6 free-air flow config (U=16 m/s, 1:1 scale)."""
+    speed = 16.0
+    ground_speed = speed if moving_ground else 0.0
+    wheel_omega = -speed / 0.3185 if moving_ground else 0.0
+    return {
+        "speed": speed,
+        "ground_speed": ground_speed,
+        "wheel_omega": wheel_omega,
+        "rho": 1.204,
+        "mu": 1.813e-5,
+        "reference_area": 2.16,
+        "steps": int(steps),
+        "cfl": float(cfl),
+        "fourth": True,
+        "dissipation": 0.05,
+        "mixing_length": 0.018,
+        "wall_interval": 10,
+        "damping_rate": 10.0,
+        "filter_time": 0.01,
+        "turb_model": turb_model,
+        "turbulence_intensity": 0.001,
+        "viscosity_ratio": 10.0,
+        "local_timestep": "auto",
+        "farfield": bool(farfield),
+        "wheels": wheels,
+    }
+
+
+def build_drivaer_fastback(*, underbody: str = "smooth") -> Surface:
+    """Build a 1:1 TUM DrivAer Fastback geometry ('smooth' F_S_wM_wW or 'detailed' F_D_wM_wW)."""
+    mode = str(underbody).strip().lower()
+    if mode not in ("smooth", "detailed"):
+        raise ValueError(f"underbody must be 'smooth' or 'detailed', got {underbody!r}")
     axles = (0.910, 3.696)  # Wheelbase = 2.786 m
     # TUM DrivAer Fastback longitudinal stations (L=4.613 m, W_body=1.820 m, H=1.418 m, 19.3-deg backlight):
     # [x, half_width, roof_z, belt_z, floor_z, cabin_width_factor]
@@ -138,18 +268,17 @@ def build_drivaer_fastback() -> Surface:
     interp_floor = PchipInterpolator(stations[:, 0], stations[:, 4])
     interp_cwf = PchipInterpolator(stations[:, 0], stations[:, 5])
 
-    xs = np.unique(
-        np.concatenate(
-            [
-                np.linspace(0.0, 0.35, 9),
-                np.linspace(0.35, 1.38, 17),
-                np.linspace(1.38, 2.35, 12),
-                np.linspace(2.35, 3.22, 8),
-                np.linspace(3.22, 4.18, 16),
-                np.linspace(4.18, 4.613, 9),
-            ]
-        ).round(5)
-    )
+    x_parts = [
+        np.linspace(0.0, 0.35, 9),
+        np.linspace(0.35, 1.38, 17),
+        np.linspace(1.38, 2.35, 12),
+        np.linspace(2.35, 3.22, 8),
+        np.linspace(3.22, 4.18, 16),
+        np.linspace(4.18, 4.613, 9),
+    ]
+    if mode == "detailed":
+        x_parts.append(np.array([0.48, 1.08, 1.18, 2.75, 3.30, 3.45, 3.75, 4.46]))
+    xs = np.unique(np.concatenate(x_parts).round(5))
 
     arch_r = 0.395
     rings: list[np.ndarray] = []
@@ -175,9 +304,36 @@ def build_drivaer_fastback() -> Surface:
         mid_gl_w = 0.50 * shoulder_w + 0.50 * glass_w
         z_gl_mid = 0.52 * belt + 0.48 * roof
 
-        half_yz = [
-            (0.0, floor),
-            (min(0.625, y_well - 0.012), floor + 0.003),
+        if mode == "smooth":
+            under_pts = [
+                (0.0, floor),
+                (min(0.625, y_well - 0.012), floor + 0.003),
+            ]
+        else:
+            y_flat = max(0.06, min(0.610, y_well - 0.015))
+            y_tun = min(0.18, 0.36 * y_flat)
+            y_tun_out = min(0.21, 0.44 * y_flat)
+            y_rib0 = min(0.46, 0.72 * y_flat)
+            y_rib1 = min(0.54, 0.86 * y_flat)
+            b_eng = _smooth_window(float(x), 0.48, 1.18, 0.10)
+            b_tun = _smooth_window(float(x), 1.08, 3.35, 0.14)
+            b_rib = _smooth_window(float(x), 1.12, 3.30, 0.12)
+            b_fuel = _smooth_window(float(x), 2.75, 3.45, 0.10)
+            b_rear = _smooth_window(float(x), 3.45, 4.48, 0.10)
+            z_cap = belt - 0.10
+            z_center = min(z_cap, floor + max(0.110 * b_eng, 0.135 * b_tun, 0.120 * b_rear))
+            z_midbay = min(z_cap, floor + max(0.105 * b_eng, 0.018 * b_rib, 0.095 * b_fuel, 0.115 * b_rear))
+            z_rib = min(z_cap, max(0.128, floor - 0.022 * b_rib + 0.042 * b_eng + 0.095 * b_rear))
+            under_pts = [
+                (0.0, z_center),
+                (y_tun, z_center),
+                (y_tun_out, z_midbay),
+                (y_rib0, z_midbay),
+                (y_rib1, z_rib),
+                (y_flat, floor + 0.003),
+            ]
+
+        half_yz = under_pts + [
             (y_well, 0.55 * (floor + z_arch)),
             (y_well + 0.016, z_arch),
             (w - 0.032, max(z_arch + 0.012, floor + 0.032)),
@@ -211,6 +367,11 @@ def build_drivaer_fastback() -> Surface:
 
     mirrors_arr = np.vstack([_side_mirror_mesh(-1.0), _side_mirror_mesh(1.0)])
 
-    all_tris = np.vstack([body_tris, wheels_arr, mirrors_arr])
+    parts = [body_tris, wheels_arr, mirrors_arr]
     tags = body_tags + ["wheels"] * len(wheels_arr) + ["mirrors"] * len(mirrors_arr)
+    if mode == "detailed":
+        hw_arr = _detailed_underbody_hardware()
+        parts.append(hw_arr)
+        tags = tags + ["underbody_detailed"] * len(hw_arr)
+    all_tris = np.vstack(parts)
     return Surface(np.ascontiguousarray(all_tris, dtype=float), np.asarray(tags, dtype=object))

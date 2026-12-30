@@ -314,6 +314,9 @@ class CutCellACSolver:
                 rho=self.rho,
                 mu=self.mu,
                 speed=self.speed,
+                turbulence_intensity=cfg.get("turbulence_intensity", 0.01),
+                viscosity_ratio=cfg.get("viscosity_ratio", 1.0),
+                alpha=m.alpha,
             )
         self.dissipation = cfg.get("dissipation", 1.0)
         self.boundary = []
@@ -488,12 +491,8 @@ class CutCellACSolver:
                     * m.volume[c_ids, None]
                 )
         if self.local_timestep:
-            nu_eff = (self.mu / self.rho) + (
-                self.turb.nu_t if self.turb is not None else 0.0
-            )
-            visc_precond = 1.0 / (
-                1.0 + self.dt_cell * (6.0 * nu_eff) / np.maximum(m.dx**2, 1e-12)
-            )
+            lam_term = self.dt_cell * (6.0 * (self.mu / self.rho)) / np.maximum(m.dx**2, 1e-12)
+            visc_precond = 1.0 / (1.0 + lam_term)
             rhs[:, 1:] *= visc_precond[:, None]
         return rhs * self.scale[:, None]
 

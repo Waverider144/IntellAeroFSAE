@@ -50,6 +50,9 @@ class FVTurbulenceZone:
         mu: float,
         speed: float,
         chord_ref: float = 0.25,
+        turbulence_intensity: float = 0.01,
+        viscosity_ratio: float = 1.0,
+        alpha: np.ndarray | None = None,
     ) -> None:
         self.model = normalize_turb_model(model)
         self.n_cells = int(n_cells)
@@ -64,6 +67,7 @@ class FVTurbulenceZone:
         self.nu = float(mu) / max(float(rho), 1e-12)
         self.speed = max(float(speed), 1e-6)
         self.chord_ref = max(float(chord_ref), 1e-3)
+        self.alpha = None if alpha is None else np.asarray(alpha, dtype=float)
 
         # Precompute weighted directional face-difference denominator per axis (N, 3)
         fi = self.faces_packed[:, 0]
@@ -82,11 +86,13 @@ class FVTurbulenceZone:
                 np.add.at(denom[:, k], fj[mk], ad[mk])
         self._grad_denom = np.maximum(denom, 1e-30)
 
-        # Freestream turbulence scales (TI = 1%, mu_t/mu = 1.0)
-        self.k_inf = 1.5 * (0.01 * self.speed) ** 2
-        self.om_inf = max(self.k_inf / max(self.nu, 1e-12), self.speed / self.chord_ref)
+        # Freestream turbulence scales (defaults: TI = 1%, mu_t/mu = 1.0)
+        ti = max(float(turbulence_intensity), 1e-6)
+        vr = max(float(viscosity_ratio), 1e-6)
+        self.k_inf = 1.5 * (ti * self.speed) ** 2
+        self.nut_inf = vr * self.nu
+        self.om_inf = max(self.k_inf / max(self.nut_inf, 1e-12), self.speed / self.chord_ref)
         self.omt_inf = float(np.log(self.om_inf))
-        self.nut_inf = 1.0 * self.nu
 
         self.nu_t = np.zeros(self.n_cells, dtype=float)
         if self.model == "sa":
@@ -122,7 +128,9 @@ class FVTurbulenceZone:
         rhs = np.zeros((self.n_cells, 3), dtype=float)
         if self.model in ("none", "mixing_length"):
             return rhs
-        nu_f = 0.5 * (self.nu_t[self._fi] + self.nu_t[self._fj])
+        nu_i = self.nu_t[self._fi]
+        nu_j = self.nu_t[self._fj]
+        nu_f = (2.0 * nu_i * nu_j) / np.maximum(nu_i + nu_j, 1e-30)
         flux = (self.face_area * nu_f / self.face_dist)[:, None] * (vel[self._fj] - vel[self._fi])
         np.add.at(rhs, self._fi, flux)
         np.add.at(rhs, self._fj, -flux)
@@ -193,7 +201,9 @@ class FVTurbulenceZone:
                 delta=self.dx,
             )
         )
-        nut = np.clip(mu_t_bar / self.rho, 0.0, 5e4 * self.nu)
+        nut = np.clip(mu_t_bar / self.rho, 0.0, 2500.0 * self.nu)
+        if self.alpha is not None:
+            nut = nut * np.clip(self.alpha / 0.5, 0.0, 1.0)
         diff_q = np.column_stack([self.nu + sig_k * nut, self.nu + sig_w * nut])
         src_q = np.column_stack([src_k / self.rho, src_ot / self.rho])
         return nut, diff_q, src_q
@@ -229,13 +239,21 @@ class FVTurbulenceZone:
         rhs = rhs * scales[:, None]
 
         dt_cell = scales * self.volumes
-        # Split positive and negative sources so destruction is unconditionally implicit
+        # Exact M-matrix face-flux diagonal + implicit negative sources keep scalar
+        # transport unconditionally stable even on tiny cut cells while preserving steady state.
+        diag = np.zeros_like(self.q)
+        d_diff = (self.face_area / self.face_dist)[:, None] * diff_f
+        d_adv_i = (self.face_area * np.maximum(u_face, 0.0))[:, None]
+        d_adv_j = (self.face_area * np.maximum(-u_face, 0.0))[:, None]
+        np.add.at(diag, fi, d_diff + d_adv_i)
+        np.add.at(diag, fj, d_diff + d_adv_j)
+
         src_pos = np.maximum(src_q, 0.0)
         src_neg = np.maximum(-src_q, 0.0)
         q_scale = np.maximum(np.abs(self.q), 1e-8)
-        imp = 1.0 + dt_cell[:, None] * (src_neg / q_scale)
+        imp = 1.0 + scales[:, None] * diag + dt_cell[:, None] * (src_neg / q_scale)
 
-        cand = (self.q + rhs + dt_cell[:, None] * src_pos) / imp
+        cand = (self.q + rhs + scales[:, None] * diag * self.q + dt_cell[:, None] * src_pos) / imp
         if active_mask is None:
             self.q = cand
         else:

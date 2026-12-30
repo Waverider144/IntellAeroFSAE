@@ -1483,7 +1483,7 @@
       "id": "fsae_aero.geometry",
       "path": "src/fsae_aero/geometry/__init__.py",
       "layer": "L1_geometry",
-      "lines": 16,
+      "lines": 24,
       "docstring": "CAD ingest, Cut-Cell 2:1 octree meshing, SDF, Hex-BL, and FSI mapping.",
       "classes": [],
       "public_functions": [],
@@ -1617,6 +1617,7 @@
       "related_tests": [
         "tests/test_amr_hp_cutcell.py",
         "tests/test_cad_component_adjoint.py",
+        "tests/test_drivaer_highres_geometry.py",
         "tests/test_dynamic_fsae.py",
         "tests/test_gate1_cutcell_srd.py",
         "tests/test_gate3_fsi_adjoint_opt.py",
@@ -1628,11 +1629,13 @@
       "id": "fsae_aero.geometry.drivaer_fastback",
       "path": "src/fsae_aero/geometry/drivaer_fastback.py",
       "layer": "L1_geometry",
-      "lines": 216,
+      "lines": 377,
       "docstring": "High-resolution parametric TUM DrivAer Fastback Smooth-Underbody (F_S_wM_wW) geometry.",
       "classes": [],
       "public_functions": [
         "drivaer_fastback_wheels",
+        "tum_drivaer_domain_kwargs",
+        "tum_drivaer_flow_config",
         "build_drivaer_fastback"
       ],
       "imports_internal": [
@@ -2616,7 +2619,7 @@
       "id": "fsae_aero.physics.cutcell_ac_solver",
       "path": "src/fsae_aero/physics/cutcell_ac_solver.py",
       "layer": "L2_physics",
-      "lines": 583,
+      "lines": 582,
       "docstring": "Gate 0 body-fitted AC-FR section. All distances are in metres.",
       "classes": [
         "ZeroOverheadADSwitch",
@@ -2904,7 +2907,7 @@
       "id": "fsae_aero.physics.turbulence",
       "path": "src/fsae_aero/physics/turbulence.py",
       "layer": "L2_physics",
-      "lines": 288,
+      "lines": 306,
       "docstring": "Unified 2D/3D FVM turbulence transport wrapper delegating closures to IntellFOAM.",
       "classes": [
         "FVTurbulenceZone"
