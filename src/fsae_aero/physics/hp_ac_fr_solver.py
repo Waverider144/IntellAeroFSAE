@@ -585,11 +585,51 @@ class HPAdaptiveACFRSolver:
         self._dof_offsets: np.ndarray = np.zeros(1, dtype=np.int64)
         self._owned_count: int | None = owned_count
         self._has_brinkman: bool = False
+        self._cuda_handle: Any | None = None
+        self._cuda_dt_key: Any | None = None
 
         if self.mode == "curved_hex":
             self._init_curved_hex(dg_mesh=dg_mesh, xs=xs, ys=ys, zs=zs)
         else:
+            if str(self.cfg.backend).lower() == "cuda" and (self.cfg.p_init < 3 or self.cfg.p_min < 3):
+                raise ValueError(
+                    "GPU octree FR strictly requires p >= 3 (p < 3 is disabled on GPU)"
+                )
             self._init_octree(octants=octants, orders=orders, balance_octants=balance_octants)
+
+    def _invalidate_cuda(self) -> None:
+        handle = getattr(self, "_cuda_handle", None)
+        if handle is not None:
+            handle.close()
+            self._cuda_handle = None
+            self._cuda_dt_key = None
+
+    def sync_cuda_to_host(self) -> None:
+        """Download resident VRAM state back into ``self.states`` when using CUDA."""
+        if self._cuda_handle is not None:
+            self._cuda_handle.download_states()
+
+    def _ensure_cuda_handle(self, dt: float | None = None) -> Any:
+        from .octree_fr_cuda import OctreeFRCudaHandle
+
+        dt_key = ("fixed", float(dt)) if dt is not None else ("auto", bool(self.cfg.local_timestep), float(self.cfg.cfl))
+        if self._cuda_handle is not None and self._cuda_dt_key == dt_key:
+            return self._cuda_handle
+        self._invalidate_cuda()
+        dt_vec = (
+            self._elem_dt_array()
+            if (dt is None and self.cfg.local_timestep)
+            else np.full(self.n_elem, self.estimate_dt() if dt is None else float(dt), dtype=np.float64)
+        )
+        self._cuda_handle = OctreeFRCudaHandle(self, dt_vec, owned_count=self._owned_count)
+        self._cuda_dt_key = dt_key
+        return self._cuda_handle
+
+    def __del__(self) -> None:
+        try:
+            self._invalidate_cuda()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # Operator & mortar caches
@@ -882,6 +922,7 @@ class HPAdaptiveACFRSolver:
 
     def _rebuild_physics_caches(self) -> None:
         """Cache Gauss-node Brinkman SDF masks, wheel surface velocities, and radiator zones."""
+        self._invalidate_cuda()
         ne = self.n_elem
         self._elem_sigma = [None] * ne
         self._elem_solid_vel = [None] * ne
@@ -1047,12 +1088,14 @@ class HPAdaptiveACFRSolver:
                         f"Element {e} IC shape {val.shape} does not match {self.states[e].shape}"
                     )
                 self.states[e] = val.copy()
+            self._invalidate_cuda()
 
     def total_integral(self) -> np.ndarray:
         """Compute exact domain integral ``integral(U dV)`` of shape ``(n_var,)``."""
         if self.mode == "curved_hex":
             w = self.dg_mesh.vol_weights.reshape(self.n_elem, *self.state.shape[2:])
             return np.einsum("eijk,evijk->v", w, self.state)
+        self.sync_cuda_to_host()
         tot = np.zeros(self.cfg.n_var, dtype=np.float64)
         for e, o in enumerate(self.octants):
             lo, hi = o.bounds(origin=self.cfg.domain_origin, size=self.cfg.domain_size)
@@ -1082,6 +1125,7 @@ class HPAdaptiveACFRSolver:
         """Rebuild 2:1 face neighbor tables, OrderBucket[p], and mortar pairs."""
         if self.mode != "octree":
             return
+        self._invalidate_cuda()
         keys = [o.morton_key for o in self.octants]
         self._oct_keys = keys
         ne = self.n_elem
@@ -1917,6 +1961,8 @@ class HPAdaptiveACFRSolver:
         use_sobolev: bool | None = None,
     ) -> HPAdaptationReport:
         """Execute Houston-Suli h/p-adaptation with 2:1 balance & conservative L2 transfer."""
+        if self.mode == "octree":
+            self.sync_cuda_to_host()
         theta_d = self.cfg.dorfler_theta if dorfler_theta is None else float(dorfler_theta)
         theta_hp = (
             self.cfg.smoothness_threshold
@@ -2164,6 +2210,8 @@ class HPAdaptiveACFRSolver:
             if not math.isfinite(res):
                 raise ValueError("HPAdaptiveACFRSolver diverged in curved_hex mode")
             self.state = new_u
+        elif str(self.cfg.backend).lower() == "cuda":
+            res = self._ensure_cuda_handle(dt).step_n(1, sync_to_host=False)
         else:
             dt_vec = (
                 self._elem_dt_array()
@@ -2209,8 +2257,27 @@ class HPAdaptiveACFRSolver:
         self.last_residual = res
         return res
 
+    def step_n(self, n_steps: int = 1, *, dt: float | None = None) -> float:
+        """Advance ``n_steps`` resident steps (single GPU call on CUDA backend)."""
+        n_s = int(n_steps)
+        if n_s <= 0:
+            return self.last_residual
+        if self.mode == "octree" and str(self.cfg.backend).lower() == "cuda":
+            dt_eff = self.estimate_dt() if dt is None else float(dt)
+            res = self._ensure_cuda_handle(dt).step_n(n_s, sync_to_host=False)
+            self.step_count += n_s
+            self.time_s += n_s * dt_eff
+            self.last_residual = res
+            return res
+        res = self.last_residual
+        for _ in range(n_s):
+            res = self.step(dt=dt)
+        return res
+
     def compute_forces(self) -> dict[str, float]:
         """Integrate wall boundary & Brinkman SDF forces to return ``CD``, ``CL``, ``Fx..Fz``."""
+        if self.mode == "octree":
+            self.sync_cuda_to_host()
         force = np.zeros(3, dtype=np.float64)
         wall_id = compat.AC_BC_NAME_TO_ID["wall"]
         if self.mode == "curved_hex":
@@ -2280,26 +2347,30 @@ class HPAdaptiveACFRSolver:
         """Integrate Brinkman SDF reaction forces on the immersed geometry alone."""
         force = np.zeros(3, dtype=np.float64)
         if self.mode == "octree" and self._has_brinkman:
-            for e, o in enumerate(self.octants):
-                sig = self._elem_sigma[e]
-                if sig is None:
-                    continue
-                lo, hi = o.bounds(origin=self.cfg.domain_origin, size=self.cfg.domain_size)
-                J_e = ((hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2])) / 8.0
-                p_ord = int(self.orders[e])
-                line, _, _, _ = self._ops(p_ord)
-                w3 = (
-                    line.weights[:, None, None]
-                    * line.weights[None, :, None]
-                    * line.weights[None, None, :]
-                )
-                sv = self._elem_solid_vel[e]
-                diff_u = self.states[e][1:4] - sv
-                force += (
-                    self.cfg.rho
-                    * J_e
-                    * np.einsum("ijk,ijk,vijk->v", w3, sig, diff_u)
-                )
+            if str(self.cfg.backend).lower() == "cuda" and self._cuda_handle is not None:
+                fx, fy, fz = self._cuda_handle.compute_brinkman_forces()
+                force[:] = (fx, fy, fz)
+            else:
+                for e, o in enumerate(self.octants):
+                    sig = self._elem_sigma[e]
+                    if sig is None:
+                        continue
+                    lo, hi = o.bounds(origin=self.cfg.domain_origin, size=self.cfg.domain_size)
+                    J_e = ((hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2])) / 8.0
+                    p_ord = int(self.orders[e])
+                    line, _, _, _ = self._ops(p_ord)
+                    w3 = (
+                        line.weights[:, None, None]
+                        * line.weights[None, :, None]
+                        * line.weights[None, None, :]
+                    )
+                    sv = self._elem_solid_vel[e]
+                    diff_u = self.states[e][1:4] - sv
+                    force += (
+                        self.cfg.rho
+                        * J_e
+                        * np.einsum("ijk,ijk,vijk->v", w3, sig, diff_u)
+                    )
         q_inf = max(0.5 * self.cfg.rho * (self.cfg.u_ref ** 2) * self.cfg.ref_area, 1e-30)
         return {
             "Fx": float(force[0]),
@@ -2313,6 +2384,7 @@ class HPAdaptiveACFRSolver:
         """Sample surface pressure coefficient ``Cp`` at offset exterior points via FR basis."""
         if self.mode != "octree":
             raise ValueError("sample_surface_cp requires mode='octree'")
+        self.sync_cuda_to_host()
         tris = np.asarray(surface.triangles, dtype=np.float64)
         e1 = tris[:, 1] - tris[:, 0]
         e2 = tris[:, 2] - tris[:, 0]
@@ -2402,15 +2474,22 @@ class HPAdaptiveACFRSolver:
             self.last_residual = res_pmg.final_res
             converged = res_pmg.converged
         else:
-            r0: float | None = None
-            for _ in range(int(n_steps)):
-                r = self.step(dt=dt)
-                residuals.append(r)
-                if r0 is None:
-                    r0 = max(r, 1e-30)
-                if rtol is not None and r / r0 <= float(rtol):
-                    converged = True
-                    break
+            if str(self.cfg.backend).lower() == "cuda" and rtol is None:
+                dt_eff = self.estimate_dt() if dt is None else float(dt)
+                res_f = self.step_n(int(n_steps), dt=dt)
+                residuals.append(res_f)
+                self.sync_cuda_to_host()
+            else:
+                r0: float | None = None
+                for _ in range(int(n_steps)):
+                    r = self.step(dt=dt)
+                    residuals.append(r)
+                    if r0 is None:
+                        r0 = max(r, 1e-30)
+                    if rtol is not None and r / r0 <= float(rtol):
+                        converged = True
+                        break
+                self.sync_cuda_to_host()
 
         forces = self.compute_forces()
         div_l2 = (

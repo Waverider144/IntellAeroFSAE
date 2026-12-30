@@ -2,8 +2,8 @@
   "schema_version": "intellaero-fsae.repo-dag/1",
   "meta": {
     "project": "IntellAero-FSAE",
-    "python_module_count": 85,
-    "internal_edge_count": 222,
+    "python_module_count": 86,
+    "internal_edge_count": 224,
     "cycle_count": 2,
     "test_file_count": 38,
     "hard_invariants": [
@@ -96,6 +96,7 @@
       "fsae_aero.physics.fr_adjoint",
       "fsae_aero.physics.hp_ac_fr_solver",
       "fsae_aero.physics.kernels",
+      "fsae_aero.physics.octree_fr_cuda",
       "fsae_aero.physics.porous_cooling",
       "fsae_aero.physics.rotating_wheel",
       "fsae_aero.physics.struct_wing_fem",
@@ -723,12 +724,20 @@
       "to": "fsae_aero.physics.kernels"
     },
     {
+      "from": "fsae_aero.physics.hp_ac_fr_solver",
+      "to": "fsae_aero.physics.octree_fr_cuda"
+    },
+    {
       "from": "fsae_aero.physics.kernels",
       "to": "fsae_aero.compat"
     },
     {
       "from": "fsae_aero.physics.kernels",
       "to": "fsae_aero.geometry.sensitivity"
+    },
+    {
+      "from": "fsae_aero.physics.octree_fr_cuda",
+      "to": "fsae_aero.compat"
     },
     {
       "from": "fsae_aero.physics.rotating_wheel",
@@ -1251,6 +1260,7 @@
         "fsae_aero.physics.coupled_fsi",
         "fsae_aero.physics.hp_ac_fr_solver",
         "fsae_aero.physics.kernels",
+        "fsae_aero.physics.octree_fr_cuda",
         "fsae_aero.physics.struct_wing_fem",
         "fsae_aero.post.suite",
         "fsae_aero.workflows.pipeline"
@@ -1363,7 +1373,7 @@
       "id": "fsae_aero.geometry.cutcell_builder",
       "path": "src/fsae_aero/geometry/cutcell_builder.py",
       "layer": "L1_geometry",
-      "lines": 752,
+      "lines": 872,
       "docstring": "Morton leaves, exact surface moments and conservative cut-face metrics.",
       "classes": [
         "SRDGraph",
@@ -1388,6 +1398,7 @@
       "related_tests": [
         "tests/test_drivaer_highres_geometry.py",
         "tests/test_gate3_fsi_adjoint_opt.py",
+        "tests/test_hp_ac_fr_solver.py",
         "tests/test_r1_rotating_wheel.py"
       ]
     },
@@ -1528,7 +1539,7 @@
       "id": "fsae_aero.geometry.sdf_field",
       "path": "src/fsae_aero/geometry/sdf_field.py",
       "layer": "L1_geometry",
-      "lines": 267,
+      "lines": 270,
       "docstring": "Signed-distance field (SDF), C1 Brinkman indicator, and surface VJP pullback.",
       "classes": [
         "SignedDistanceField"
@@ -2153,7 +2164,7 @@
       "id": "fsae_aero.parallel.distributed_fr",
       "path": "src/fsae_aero/parallel/distributed_fr.py",
       "layer": "L3_parallel_overset",
-      "lines": 613,
+      "lines": 707,
       "docstring": "Distributed MPI 2:1 balanced octree h/p-adaptive AC-FR solver with heterogeneous halo exchange.",
       "classes": [
         "DistributedHPACFRSolver"
@@ -2387,7 +2398,7 @@
       "id": "fsae_aero.physics.hp_ac_fr_solver",
       "path": "src/fsae_aero/physics/hp_ac_fr_solver.py",
       "layer": "L2_physics",
-      "lines": 2651,
+      "lines": 2730,
       "docstring": "High-order VCJH/ESFR Artificial Compressibility solver with genuine h/p-AMR.",
       "classes": [
         "ZeroOverheadADSwitch",
@@ -2405,7 +2416,8 @@
         "fsae_aero.budget",
         "fsae_aero.compat",
         "fsae_aero.physics.aero_kpis",
-        "fsae_aero.physics.kernels"
+        "fsae_aero.physics.kernels",
+        "fsae_aero.physics.octree_fr_cuda"
       ],
       "imported_by": [
         "fsae_aero.cli",
@@ -2460,6 +2472,28 @@
         "tests/test_audit_hardening.py",
         "tests/test_gate0_foundation.py",
         "tests/test_gate3_fsi_adjoint_opt.py"
+      ]
+    },
+    {
+      "id": "fsae_aero.physics.octree_fr_cuda",
+      "path": "src/fsae_aero/physics/octree_fr_cuda.py",
+      "layer": "L2_physics",
+      "lines": 390,
+      "docstring": "Resident-VRAM FP32 CUDA wrapper for high-order (p >= 3) octree h/p-FR.",
+      "classes": [
+        "OctreeFRCudaHandle"
+      ],
+      "public_functions": [
+        "validate_gpu_orders"
+      ],
+      "imports_internal": [
+        "fsae_aero.compat"
+      ],
+      "imported_by": [
+        "fsae_aero.physics.hp_ac_fr_solver"
+      ],
+      "related_tests": [
+        "tests/test_hp_ac_fr_solver.py"
       ]
     },
     {
@@ -3278,11 +3312,15 @@
   "oversized_files": [
     {
       "path": "src/fsae_aero/physics/hp_ac_fr_solver.py",
-      "lines": 2651
+      "lines": 2730
     },
     {
       "path": "src/fsae_aero/gui/static/app.js",
       "lines": 1675
+    },
+    {
+      "path": "native/fsae_octree_fr.cu",
+      "lines": 1626
     },
     {
       "path": "src/fsae_aero/workflows/pipeline.py",
@@ -3301,6 +3339,10 @@
       "lines": 939
     },
     {
+      "path": "src/fsae_aero/geometry/cutcell_builder.py",
+      "lines": 872
+    },
+    {
       "path": "src/fsae_aero/gui/static/style.css",
       "lines": 826
     },
@@ -3309,16 +3351,12 @@
       "lines": 759
     },
     {
-      "path": "src/fsae_aero/geometry/cutcell_builder.py",
-      "lines": 752
+      "path": "src/fsae_aero/parallel/distributed_fr.py",
+      "lines": 707
     },
     {
       "path": "src/fsae_aero/gui/qt_app/gl_viewport.py",
       "lines": 647
-    },
-    {
-      "path": "src/fsae_aero/parallel/distributed_fr.py",
-      "lines": 613
     }
   ],
   "tests": [

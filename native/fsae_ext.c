@@ -1,5 +1,9 @@
 #include "fsae_ext.h"
 #include "fsae_cutcell_srd.inc"
+#ifndef FSAE_CUDA
+#include "fsae_octree_fr.h"
+int fsae_octree_fr_cuda_available(void) { return 0; }
+#endif
 
 int fsae_cuda_enabled(void) {
 #ifdef FSAE_CUDA

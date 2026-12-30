@@ -96,7 +96,14 @@ class DistributedHPACFRSolver:
         self.comm = get_mpi_comm() if comm is None else comm
         self.rank = int(self.comm.Get_rank())
         self.size = int(self.comm.Get_size())
-        self.backend = str(backend).lower()
+        b_eff = str(backend).lower()
+        if b_eff == "native_cpu" and str(self.cfg.backend).lower() == "cuda":
+            b_eff = "cuda"
+        self.backend = b_eff
+        if self.backend == "cuda" and (self.cfg.p_init < 3 or self.cfg.p_min < 3):
+            raise ValueError(
+                "GPU octree FR strictly requires p >= 3 (p < 3 is disabled on GPU)"
+            )
         self.device_id = select_local_gpu(self.comm) if self.backend == "cuda" else 0
         self.sdf = sdf
 
@@ -233,6 +240,7 @@ class DistributedHPACFRSolver:
         if self.sdf is not None:
             self.local_solver.attach_sdf(self.sdf, eps=self._global_eps_eff())
 
+        self.local_solver._invalidate_cuda()
         self.owned_dofs = int(
             self.cfg.n_var * np.sum((self.local_solver.orders[: self.n_owned].astype(np.int64) + 1) ** 3)
         )
@@ -270,11 +278,47 @@ class DistributedHPACFRSolver:
             self.cfg.ibm_eps = float(eps)
         self.local_solver.attach_sdf(sdf, eps=self._global_eps_eff())
 
+    def sync_cuda_to_host(self) -> None:
+        """Download VRAM state into ``local_solver.states`` when running on CUDA."""
+        self.local_solver.sync_cuda_to_host()
+
+    def _ensure_cuda(self, dt: float | None = None) -> Any:
+        from dataclasses import replace
+
+        if str(self.local_solver.cfg.backend).lower() != "cuda":
+            self.local_solver.cfg = replace(self.local_solver.cfg, backend="cuda")
+        return self.local_solver._ensure_cuda_handle(dt)
+
     def exchange_halos(self, states: list[np.ndarray] | None = None) -> None:
         """Synchronize heterogeneous-order ghost element arrays across MPI ranks."""
         if not self._is_multi_rank:
             return
         from mpi4py import MPI  # type: ignore
+
+        if self.backend == "cuda" and states is None and self.local_solver._cuda_handle is not None:
+            handle = self.local_solver._cuda_handle
+            st = self.local_solver.states
+            reqs = []
+            recv_bufs: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+            send_bufs: list[np.ndarray] = []
+
+            for peer, gslots in sorted(self.recv_ghost_slots.items()):
+                tot = sum(int(st[int(s)].size) for s in gslots.tolist())
+                rbuf = np.empty(tot, dtype=np.float32)
+                recv_bufs[peer] = (rbuf, gslots)
+                reqs.append(self.comm.Irecv(rbuf, source=peer, tag=920 + peer))
+
+            for peer, sslots in sorted(self.send_local_slots.items()):
+                tot = sum(int(st[int(s)].size) for s in sslots.tolist())
+                sbuf = handle.pack_halo(sslots, tot)
+                send_bufs.append(sbuf)
+                reqs.append(self.comm.Isend(sbuf, dest=peer, tag=920 + self.rank))
+
+            if reqs:
+                MPI.Request.Waitall(reqs)
+            for _, (rbuf, gslots) in sorted(recv_bufs.items()):
+                handle.unpack_halo(gslots, rbuf)
+            return
 
         st = self.local_solver.states if states is None else states
         reqs = []
@@ -344,6 +388,28 @@ class DistributedHPACFRSolver:
         """Advance one globally synchronized 3-stage point-implicit SSP-RK3 step."""
         ls = self.local_solver
         dt_eff = self.estimate_dt() if dt is None else float(dt)
+        if self.backend == "cuda":
+            handle = self._ensure_cuda(dt)
+            if not self._is_multi_rank:
+                res = handle.step_n(1, sync_to_host=False)
+            else:
+                from mpi4py import MPI  # type: ignore
+
+                for st_idx in range(3):
+                    self.exchange_halos()
+                    handle.eval_rhs(return_host=False)
+                    res_sq_loc = handle.rk3_stage(st_idx, want_res=(st_idx == 2))
+                res_sq_tot = float(self.comm.allreduce(res_sq_loc, op=MPI.SUM))
+                res = math.sqrt(res_sq_tot / max(self.total_dofs, 1))
+                if not math.isfinite(res):
+                    raise ValueError("DistributedHPACFRSolver CUDA diverged")
+            ls.step_count += 1
+            ls.time_s += dt_eff
+            ls.last_residual = res
+            self.step_count += 1
+            self.time_s += dt_eff
+            self.last_residual = res
+            return res
         dt_vec = (
             ls._elem_dt_array()
             if (dt is None and self.cfg.local_timestep)
@@ -410,6 +476,27 @@ class DistributedHPACFRSolver:
         self.last_residual = res
         return res
 
+    def step_n(self, n_steps: int = 1, *, dt: float | None = None) -> float:
+        """Advance ``n_steps`` synchronized resident steps (single C loop on 1 GPU)."""
+        n_s = int(n_steps)
+        if n_s <= 0:
+            return self.last_residual
+        ls = self.local_solver
+        dt_eff = self.estimate_dt() if dt is None else float(dt)
+        if self.backend == "cuda" and not self._is_multi_rank:
+            res = self._ensure_cuda(dt).step_n(n_s, sync_to_host=False)
+            ls.step_count += n_s
+            ls.time_s += n_s * dt_eff
+            ls.last_residual = res
+            self.step_count += n_s
+            self.time_s += n_s * dt_eff
+            self.last_residual = res
+            return res
+        res = self.last_residual
+        for _ in range(n_s):
+            res = self.step(dt=dt)
+        return res
+
     def forward(self, n_steps: int = 10, *, dt: float | None = None, rtol: float | None = None) -> dict[str, Any]:
         t0 = time.perf_counter()
         residuals: list[float] = []
@@ -441,6 +528,7 @@ class DistributedHPACFRSolver:
 
     def total_integral(self) -> np.ndarray:
         """Compute exact global domain integral ``sum_{owned} integral(U dV)``."""
+        self.sync_cuda_to_host()
         ls = self.local_solver
         tot = np.zeros(self.cfg.n_var, dtype=np.float64)
         for e in range(self.n_owned):
@@ -458,6 +546,7 @@ class DistributedHPACFRSolver:
 
     def compute_forces(self) -> dict[str, float]:
         """Compute globally reduced Brinkman & wall boundary aerodynamic forces."""
+        self.sync_cuda_to_host()
         ls = self.local_solver
         force_loc = np.zeros(3, dtype=np.float64)
         wall_id = compat.AC_BC_NAME_TO_ID["wall"]
@@ -514,16 +603,20 @@ class DistributedHPACFRSolver:
         ls = self.local_solver
         force_loc = np.zeros(3, dtype=np.float64)
         if ls._has_brinkman:
-            for e in range(self.n_owned):
-                sig = ls._elem_sigma[e]
-                if sig is None:
-                    continue
-                lo, hi = ls.octants[e].bounds(origin=self.cfg.domain_origin, size=self.cfg.domain_size)
-                J_e = ((hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2])) / 8.0
-                line, _, _, _ = ls._ops(int(ls.orders[e]))
-                w3 = line.weights[:, None, None] * line.weights[None, :, None] * line.weights[None, None, :]
-                diff_u = ls.states[e][1:4] - ls._elem_solid_vel[e]
-                force_loc += self.cfg.rho * J_e * np.einsum("ijk,ijk,vijk->v", w3, sig, diff_u)
+            if self.backend == "cuda" and ls._cuda_handle is not None:
+                fx, fy, fz = ls._cuda_handle.compute_brinkman_forces()
+                force_loc[:] = (fx, fy, fz)
+            else:
+                for e in range(self.n_owned):
+                    sig = ls._elem_sigma[e]
+                    if sig is None:
+                        continue
+                    lo, hi = ls.octants[e].bounds(origin=self.cfg.domain_origin, size=self.cfg.domain_size)
+                    J_e = ((hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2])) / 8.0
+                    line, _, _, _ = ls._ops(int(ls.orders[e]))
+                    w3 = line.weights[:, None, None] * line.weights[None, :, None] * line.weights[None, None, :]
+                    diff_u = ls.states[e][1:4] - ls._elem_solid_vel[e]
+                    force_loc += self.cfg.rho * J_e * np.einsum("ijk,ijk,vijk->v", w3, sig, diff_u)
         if self._is_multi_rank:
             from mpi4py import MPI  # type: ignore
 
@@ -558,6 +651,7 @@ class DistributedHPACFRSolver:
         l_max = self.cfg.max_level if max_level is None else int(max_level)
         use_sob = self.cfg.use_sobolev if use_sobolev is None else bool(use_sobolev)
 
+        self.sync_cuda_to_host()
         int_before = self.total_integral()
         n_before = self.n_global
         ls = self.local_solver

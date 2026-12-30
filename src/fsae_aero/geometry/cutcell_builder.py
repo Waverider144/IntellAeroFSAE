@@ -50,6 +50,126 @@ def inside(points, t):
     return result
 
 
+def _inside_ray_grid(points, t, grid_n: int = 64):
+    """2D (x, y) grid-binned +z ray parity test for watertight triangle meshes."""
+    points = np.asarray(points, float)
+    t = np.asarray(t, float)
+    result = np.zeros(len(points), bool)
+    if len(points) == 0 or len(t) == 0:
+        return result
+
+    t_min = t.min((0, 1))
+    t_max = t.max((0, 1))
+    ids = np.flatnonzero(((points >= t_min) & (points <= t_max)).all(1))
+    if len(ids) == 0:
+        return result
+
+    span_x = max(float(t_max[0] - t_min[0]), 1e-12)
+    span_y = max(float(t_max[1] - t_min[1]), 1e-12)
+    scale = max(span_x, span_y, float(t_max[2] - t_min[2]), 1.0)
+    jx = 1.13e-11 * scale
+    jy = 1.79e-11 * scale
+
+    a = t[:, 0]
+    e1 = t[:, 1] - a
+    e2 = t[:, 2] - a
+    det = e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]
+    valid = np.flatnonzero(np.abs(det) > 1e-24 * scale * scale)
+    if len(valid) == 0:
+        return result
+
+    gn = max(int(grid_n), 4)
+    dx = span_x / float(gn)
+    dy = span_y / float(gn)
+    x0, y0 = float(t_min[0]), float(t_min[1])
+    pad_xy = 2e-11 * scale
+
+    t_sub = t[valid]
+    tri_lo_x = t_sub[:, :, 0].min(axis=1) - pad_xy
+    tri_hi_x = t_sub[:, :, 0].max(axis=1) + pad_xy
+    tri_lo_y = t_sub[:, :, 1].min(axis=1) - pad_xy
+    tri_hi_y = t_sub[:, :, 1].max(axis=1) + pad_xy
+
+    ix0 = np.clip(np.floor((tri_lo_x - x0) / dx).astype(np.int32), 0, gn - 1)
+    ix1 = np.clip(np.floor((tri_hi_x - x0) / dx).astype(np.int32), 0, gn - 1)
+    iy0 = np.clip(np.floor((tri_lo_y - y0) / dy).astype(np.int32), 0, gn - 1)
+    iy1 = np.clip(np.floor((tri_hi_y - y0) / dy).astype(np.int32), 0, gn - 1)
+
+    pts_sub = points[ids]
+    p_ix = np.clip(np.floor((pts_sub[:, 0] + jx - x0) / dx).astype(np.int32), 0, gn - 1)
+    p_iy = np.clip(np.floor((pts_sub[:, 1] + jy - y0) / dy).astype(np.int32), 0, gn - 1)
+    p_cell = p_ix * gn + p_iy
+
+    order = np.argsort(p_cell, kind="mergesort")
+    sorted_cells = p_cell[order]
+    uniq_cells, starts, counts = np.unique(sorted_cells, return_index=True, return_counts=True)
+    need_cells = set(uniq_cells.tolist())
+
+    cell_tris: dict[int, list[int]] = {int(c): [] for c in uniq_cells}
+    for k_idx, tri_idx in enumerate(valid.tolist()):
+        x_lo, x_hi = int(ix0[k_idx]), int(ix1[k_idx])
+        y_lo, y_hi = int(iy0[k_idx]), int(iy1[k_idx])
+        for gx in range(x_lo, x_hi + 1):
+            base = gx * gn
+            for gy in range(y_lo, y_hi + 1):
+                c = base + gy
+                if c in need_cells:
+                    cell_tris[c].append(tri_idx)
+
+    ax_v, ay_v, az_v = a[:, 0], a[:, 1], a[:, 2]
+    e1x_v, e1y_v, e1z_v = e1[:, 0], e1[:, 1], e1[:, 2]
+    e2x_v, e2y_v, e2z_v = e2[:, 0], e2[:, 1], e2[:, 2]
+    inv_det = np.zeros_like(det)
+    inv_det[valid] = 1.0 / det[valid]
+
+    for c_id, st_idx, cnt in zip(uniq_cells.tolist(), starts.tolist(), counts.tolist()):
+        t_list = cell_tris[c_id]
+        if not t_list:
+            continue
+        tid = np.asarray(t_list, dtype=np.int32)
+        p_pos = order[st_idx : st_idx + cnt]
+        g_idx = ids[p_pos]
+
+        atx = ax_v[tid][None, :]
+        aty = ay_v[tid][None, :]
+        atz = az_v[tid][None, :]
+        e1x = e1x_v[tid][None, :]
+        e1y = e1y_v[tid][None, :]
+        e1z = e1z_v[tid][None, :]
+        e2x = e2x_v[tid][None, :]
+        e2y = e2y_v[tid][None, :]
+        e2z = e2z_v[tid][None, :]
+        idv = inv_det[tid][None, :]
+
+        chunk = max(1, 200000 // max(len(tid), 1))
+        for s in range(0, len(g_idx), chunk):
+            sub_g = g_idx[s : s + chunk]
+            px = points[sub_g, 0:1] + jx
+            py = points[sub_g, 1:2] + jy
+            pz = points[sub_g, 2:3]
+            rx = px - atx
+            ry = py - aty
+            u = (rx * e2y - ry * e2x) * idv
+            v = (e1x * ry - e1y * rx) * idv
+            w = 1.0 - u - v
+            z_hit = atz + u * e1z + v * e2z
+            hits = (u >= 0.0) & (v >= 0.0) & (w >= 0.0) & (z_hit > pz)
+            result[sub_g] = (hits.sum(axis=1) & 1) == 1
+
+            near_b = (
+                (u >= -1e-11)
+                & (v >= -1e-11)
+                & (w >= -1e-11)
+                & (np.minimum(np.minimum(np.abs(u), np.abs(v)), np.abs(w)) < 1e-11)
+                & (z_hit >= pz - 1e-11)
+            )
+            for row_i in np.flatnonzero(np.any(near_b, axis=1)):
+                gi = int(sub_g[row_i])
+                result[gi] = bool(_parity(points[gi], t))
+
+    return result
+
+
 def _clip(vertices, ids, anchor, source, axis, half, normal, tape=None):
     """Batched Sutherland-Hodgman split of convex, variable-length polygons."""
     start = np.r_[0, np.flatnonzero(np.diff(ids)) + 1]

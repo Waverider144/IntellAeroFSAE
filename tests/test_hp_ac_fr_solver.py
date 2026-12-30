@@ -480,3 +480,123 @@ def test_octree_fr_wale_les_and_tag_levels():
     out = slv.forward(n_steps=4)
     assert out["steps"] == 4 and math.isfinite(out["residual"])
 
+
+def test_octree_fr_gpu_rejects_p_below_3():
+    """Verify GPU octree FR enforces p >= 3 (rejects p < 3 cleanly)."""
+    import pytest
+    from fsae_aero.physics.octree_fr_cuda import validate_gpu_orders
+
+    with pytest.raises(ValueError, match="p < 3 is disabled on GPU"):
+        validate_gpu_orders(np.array([2, 3], dtype=np.int32))
+
+    cfg = HPACFRConfig(
+        p_init=2,
+        p_min=2,
+        p_max=3,
+        init_level=1,
+        max_level=2,
+        backend="cuda",
+    )
+    with pytest.raises(ValueError, match="p >= 3"):
+        HPAdaptiveACFRSolver(cfg, mode="octree")
+
+
+def test_octree_fr_cuda_fp32_parity_p3_p4():
+    """Verify CPU f64 vs resident GPU f32 parity on mixed p=3/4 + 2:1 h-mortar + WALE + Brinkman."""
+    import pytest
+    from fsae_aero.compat import extension
+    from fsae_aero.geometry.sdf_field import SignedDistanceField
+
+    ext = extension()
+    if not ext.fsae_cuda_enabled() or not ext.fsae_octree_fr_cuda_available():
+        pytest.skip("Octree FR CUDA extension not built")
+
+    surf = _cube_surface(0.5, 0.5, 0.25, 0.14, 0.14, 0.14)
+    sdf = SignedDistanceField(surf, eps=0.05)
+
+    def _make(backend: str):
+        cfg = HPACFRConfig(
+            p_init=3,
+            p_min=3,
+            p_max=4,
+            init_level=1,
+            max_level=2,
+            turb_model="wale",
+            nu=1e-3,
+            rho=1.2,
+            zeta=64.0,
+            u_ref=4.0,
+            ref_area=0.1,
+            inlet_vel=(4.0, 0.0, 0.0),
+            ground_speed=4.0,
+            bc_types=("inlet", "outlet", "slip", "slip", "wall", "slip"),
+            domain_origin=(0.0, 0.0, 0.0),
+            domain_size=(1.0, 1.0, 1.0),
+            ibm_eta=0.05,
+            ibm_eps=0.05,
+            local_timestep=True,
+            cfl=0.18,
+            backend=backend,
+        )
+        slv = HPAdaptiveACFRSolver(cfg, mode="octree")
+        slv.refine_near_surface(sdf, target_level=2, band_factor=1.5, attach=True)
+        # Create heterogeneous p=3 / p=4 orders (0..n-1 with a couple at p=4)
+        new_ords = slv.orders.copy()
+        new_ords[0] = 4
+        if len(new_ords) > 3:
+            new_ords[-1] = 4
+        slv2 = HPAdaptiveACFRSolver(
+            cfg, mode="octree", octants=slv.octants, orders=new_ords, balance_octants=False
+        )
+        slv2.attach_sdf(sdf, eps=0.05)
+        slv2.set_initial_condition(
+            lambda x, y, z: np.stack(
+                [
+                    0.05 * np.sin(2.0 * np.pi * x),
+                    4.0 + 0.1 * np.cos(2.0 * np.pi * y),
+                    0.05 * np.sin(2.0 * np.pi * z),
+                    -0.03 * np.cos(2.0 * np.pi * x),
+                ],
+                axis=0,
+            )
+        )
+        return slv2
+
+    cpu = _make("native_cpu")
+    gpu = _make("cuda")
+    handle = gpu._ensure_cuda_handle()
+    assert handle.vram_bytes > 0
+
+    rhs_cpu = cpu.eval_rhs()
+    rhs_gpu = handle.eval_rhs(return_host=True)
+    rhs_scale = max(max(float(np.max(np.abs(rc))) for rc in rhs_cpu), 1.0)
+    for rc, rg in zip(rhs_cpu, rhs_gpu):
+        assert float(np.max(np.abs(rc - rg))) / rhs_scale < 1e-4
+
+    cpu.forward(n_steps=10)
+    gpu.forward(n_steps=10)
+    st_scale = max(max(float(np.max(np.abs(sc))) for sc in cpu.states), 1.0)
+    for sc, sg in zip(cpu.states, gpu.states):
+        assert float(np.max(np.abs(sc - sg))) / st_scale < 1e-4
+
+    fc = cpu.compute_brinkman_forces()
+    fg = gpu.compute_brinkman_forces()
+    assert abs(fc["CD"] - fg["CD"]) / max(abs(fc["CD"]), 1.0) < 1e-4
+
+
+def test_inside_ray_grid_matches_winding():
+    """Verify fast 2D grid-binned +z ray parity matches exact winding inside()."""
+    from fsae_aero.geometry import cutcell_builder
+
+    surf = _cube_surface(0.5, 0.5, 0.25, 0.14, 0.14, 0.14)
+    rng = np.random.default_rng(123)
+    pts = rng.uniform([0.2, 0.2, 0.0], [0.8, 0.8, 0.5], size=(500, 3))
+    pts = np.vstack([pts, np.array([[0.5, 0.5, 0.25], [0.5, 0.5, 0.39], [0.36, 0.5, 0.25]])])
+    ref = cutcell_builder.inside(pts, surf.triangles)
+    fast = cutcell_builder._inside_ray_grid(pts, surf.triangles, grid_n=16)
+    dist = np.min(np.linalg.norm(pts[:, None, :] - surf.triangles[None, :, :, :].mean(axis=2), axis=2), axis=1)
+    interior = np.max(np.abs(pts - np.array([0.5, 0.5, 0.25])) - np.array([0.14, 0.14, 0.14]), axis=1)
+    far_from_wall = np.abs(interior) > 1e-9
+    assert np.array_equal(ref[far_from_wall], fast[far_from_wall])
+    assert dist.shape[0] == len(pts)
+

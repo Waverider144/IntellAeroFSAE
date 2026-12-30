@@ -203,7 +203,10 @@ class SignedDistanceField:
 
         # Sign: generalized winding number handles watertight AND moderately perforated CAD cleanly
         if self.is_watertight:
-            is_inside = cutcell_builder.inside(pts, t)
+            if n_pts * len(t) > 500_000:
+                is_inside = cutcell_builder._inside_ray_grid(pts, t)
+            else:
+                is_inside = cutcell_builder.inside(pts, t)
         else:
             w = _winding_values(pts, t)
             # Combine solid-angle threshold (0.42 tolerates ~15% missing faces) with pseudo-normal sign
