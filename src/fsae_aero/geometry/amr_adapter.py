@@ -10,8 +10,28 @@ from .. import compat
 from . import cutcell_builder as cb
 
 
-def compute_flow_indicator(ac_solver: Any) -> np.ndarray:
-    """Compute per-cell wake/shear/pressure-jump error indicator eta >= 0."""
+def compute_total_pressure_laplacian_indicator(ac_solver: Any) -> np.ndarray:
+    """Compute Irigaray (2024) total-pressure Laplacian drag-wake indicator |div(grad P_T)| * dx^2."""
+    m = ac_solver.mesh
+    state = ac_solver.state
+    pt = state[:, 0] + 0.5 * np.sum(state[:, 1:] ** 2, axis=1)
+    i, j, _, area = m.faces
+    d_ij = np.maximum(np.linalg.norm(m.centers[j] - m.centers[i], axis=1), 1e-12)
+    flux = (area / d_ij) * (pt[j] - pt[i])
+    lap = np.zeros(len(m.dx), dtype=float)
+    np.add.at(lap, i, flux)
+    np.add.at(lap, j, -flux)
+    eta = np.abs(lap) * (m.dx**2) / np.maximum(m.volume, 1e-30)
+    eta[m.alpha <= 0] = 0.0
+    return eta
+
+
+def compute_flow_indicator(
+    ac_solver: Any, *, mode: str = "gradient"
+) -> np.ndarray:
+    """Compute per-cell wake/shear/pressure indicator eta >= 0."""
+    if mode == "total_pressure_laplacian":
+        return compute_total_pressure_laplacian_indicator(ac_solver)
     m = ac_solver.mesh
     state = ac_solver.state
     i, j, _, area = m.faces
@@ -23,6 +43,13 @@ def compute_flow_indicator(ac_solver: Any) -> np.ndarray:
     np.add.at(eta, j, jump)
     eta *= m.dx / np.maximum(m.volume, 1e-30)
     eta[m.alpha <= 0] = 0.0
+    if mode == "hybrid":
+        eta_pt = compute_total_pressure_laplacian_indicator(ac_solver)
+        g_scale = max(float(np.max(eta)), 1e-30)
+        p_scale = max(float(np.max(eta_pt)), 1e-30)
+        return 0.5 * (eta / g_scale) + 0.5 * (eta_pt / p_scale)
+    if mode != "gradient":
+        raise ValueError(f"Unsupported indicator mode '{mode}'")
     return eta
 
 
@@ -74,11 +101,22 @@ def conservative_transfer_state(
     mapped_old_int: set[int] = set()
     mapped_new_int: list[int] = []
     unmapped: list[int] = []
+    newly_solid_ext = np.zeros((old_u.shape[1],), dtype=float)
+    stranded_pts: list[tuple[np.ndarray, np.ndarray]] = []
 
     for new_idx, octant in enumerate(new_mesh.octants):
         key = (octant.morton_key, octant.level)
         if key in old_map:
             old_idx = old_map[key]
+            if new_mesh.alpha[new_idx] <= 0.0:
+                if old_mesh.alpha[old_idx] > 0.0:
+                    stranded_pts.append(
+                        (new_mesh.centers[new_idx], old_mesh.volume[old_idx] * old_u[old_idx])
+                    )
+                continue
+            if old_mesh.alpha[old_idx] <= 0.0:
+                unmapped.append(new_idx)
+                continue
             new_u[new_idx] = old_u[old_idx]
             if old_mesh.alpha[old_idx] == 1.0 and new_mesh.alpha[new_idx] == 1.0:
                 mapped_old_int.add(old_idx)
@@ -97,7 +135,12 @@ def conservative_transfer_state(
                 found_old = old_map[anc_key]
                 break
 
-        if found_old is not None and old_mesh.alpha[found_old] > 0:
+        if found_old is not None:
+            if new_mesh.alpha[new_idx] <= 0.0:
+                continue
+            if old_mesh.alpha[found_old] <= 0.0:
+                unmapped.append(new_idx)
+                continue
             if len(path) == 1:
                 anc_key = (cur.morton_key, cur.level)
                 if anc_key not in split_cache:
@@ -121,21 +164,67 @@ def conservative_transfer_state(
         child_keys = [(c.morton_key, c.level) for c in children]
         if all(ck in old_map for ck in child_keys):
             c_idx = [old_map[ck] for ck in child_keys]
-            u_c = np.stack([old_u[i][:, None, None, None] for i in c_idx], axis=0)
-            new_u[new_idx] = compat.amr_transfer.transfer_children_to_parent_8to1(
-                u_c, p_parent=0, node_type="gauss"
-            )[:, 0, 0, 0]
+            if new_mesh.alpha[new_idx] <= 0.0:
+                for ci in c_idx:
+                    if old_mesh.alpha[ci] > 0.0:
+                        stranded_pts.append(
+                            (old_mesh.centers[ci], old_mesh.volume[ci] * old_u[ci])
+                        )
+                continue
+            fluid_c = [ci for ci in c_idx if old_mesh.alpha[ci] > 0.0]
+            if not fluid_c:
+                unmapped.append(new_idx)
+                continue
+            if len(fluid_c) == 8:
+                u_c = np.stack([old_u[i][:, None, None, None] for i in c_idx], axis=0)
+                new_u[new_idx] = compat.amr_transfer.transfer_children_to_parent_8to1(
+                    u_c, p_parent=0, node_type="gauss"
+                )[:, 0, 0, 0]
+            else:
+                v_c = old_mesh.volume[fluid_c]
+                new_u[new_idx] = (v_c[:, None] * old_u[fluid_c]).sum(0) / np.maximum(
+                    float(v_c.sum()), 1e-30
+                )
             if all(old_mesh.alpha[i] == 1.0 for i in c_idx) and new_mesh.alpha[new_idx] == 1.0:
                 mapped_old_int.update(c_idx)
                 mapped_new_int.append(new_idx)
             continue
 
-        unmapped.append(new_idx)
+        if new_mesh.alpha[new_idx] > 0.0:
+            unmapped.append(new_idx)
 
+    # Distribute stranded extensive state from newly solid cells to nearby fluid cells
+    valid_new = np.flatnonzero(new_mesh.alpha > 0.0)
+    if stranded_pts and len(valid_new):
+        fluid_tree = cKDTree(new_mesh.centers[valid_new])
+        for s_pt, ext_q in stranded_pts:
+            nbr_id = valid_new[int(fluid_tree.query(s_pt)[1])]
+            new_u[nbr_id] += ext_q / max(float(new_mesh.volume[nbr_id]), 1e-30)
+
+    # Reconstruct freshly uncovered fluid cells from connected fluid neighbors (clamped)
     if unmapped:
-        valid_old = np.flatnonzero(old_mesh.alpha > 0)
-        nearest = cKDTree(old_mesh.centers[valid_old]).query(new_mesh.centers[unmapped])[1]
-        new_u[unmapped] = old_u[valid_old[nearest]]
+        fi, fj, _, _ = new_mesh.faces
+        adj: dict[int, list[int]] = {}
+        mapped_set = set(np.flatnonzero((new_mesh.alpha > 0.0)).tolist()) - set(unmapped)
+        for a, b in ((fi, fj), (fj, fi)):
+            for u, v in zip(a.tolist(), b.tolist()):
+                if u in unmapped and v in mapped_set:
+                    adj.setdefault(u, []).append(v)
+        valid_old = np.flatnonzero(old_mesh.alpha > 0.0)
+        old_tree = cKDTree(old_mesh.centers[valid_old]) if len(valid_old) else None
+        for uid in unmapped:
+            nbrs = adj.get(uid)
+            if nbrs:
+                nv = new_mesh.volume[nbrs]
+                vals = new_u[nbrs]
+                avg = (nv[:, None] * vals).sum(0) / max(float(nv.sum()), 1e-30)
+                new_u[uid] = np.clip(avg, vals.min(0), vals.max(0))
+            elif old_tree is not None:
+                nearest = int(old_tree.query(new_mesh.centers[uid])[1])
+                new_u[uid] = old_u[valid_old[nearest]]
+
+    # Solid cells must never carry stale fluid velocities/pressures
+    new_u[new_mesh.alpha <= 0.0] = 0.0
 
     # Measure conservation error across shared interior fluid octants (alpha == 1).
     old_int = sorted(mapped_old_int)
@@ -203,15 +292,18 @@ def adapt_cutcell_mesh(
     refine_fraction: float = 0.15,
     max_cells: int | None = None,
     enforce_2to1: bool = True,
+    mesh_growth_cap: float | None = 2.5,
 ) -> tuple[cb.CutCellMesh, np.ndarray, dict[str, Any]]:
-    """Mark high-indicator fluid octants, split 1->8, 2:1 balance, and transfer state."""
+    """Mark high-indicator fluid octants, split 1->8 progressively (+1 lvl/cycle), 2:1 balance, and transfer state."""
     if mesh.octants is None:
         raise ValueError("CutCellMesh must have octants populated")
     leaves = list(mesh.octants)
+    cur_max = max(int(o.level) for o in leaves)
+    step_level = min(cur_max + 1, int(max_level)) if cur_max < int(max_level) else int(max_level)
     candidates = [
         idx
         for idx, o in enumerate(leaves)
-        if o.level < max_level and mesh.alpha[idx] > 0
+        if o.level < step_level and mesh.alpha[idx] > 0
     ]
     n_mark = 0
     if candidates and refine_fraction > 0:
@@ -220,6 +312,9 @@ def adapt_cutcell_mesh(
         if max_cells is not None:
             room = max(0, (int(max_cells) - len(leaves)) // 7)
             n_mark = min(n_mark, room)
+        if mesh_growth_cap is not None and float(mesh_growth_cap) > 1.0:
+            growth_room = max(1, (int(float(mesh_growth_cap) * len(leaves)) - len(leaves)) // 7)
+            n_mark = min(n_mark, growth_room)
         marked = (
             set(cand_arr[np.argsort(indicator[cand_arr])[-n_mark:]].tolist())
             if n_mark > 0
@@ -238,7 +333,13 @@ def adapt_cutcell_mesh(
         adapted = compat.amr_balance.balance_2to1_face(adapted)
 
     build_kw = dict(domain_kwargs)
-    build_kw["level"] = max(int(build_kw.get("level", max_level)), max_level)
+    build_kw["level"] = max(int(build_kw.get("level", step_level)), step_level)
+    if build_kw.get("tag_levels"):
+        build_kw["tag_levels"] = {
+            k: min(int(v), step_level) for k, v in build_kw["tag_levels"].items()
+        }
+    if build_kw.get("max_level") is not None:
+        build_kw["max_level"] = min(int(build_kw["max_level"]), step_level)
     build_kw["enforce_2to1"] = enforce_2to1
     build_kw["extra_leaves"] = adapted
     new_mesh = cb.build(surface, **build_kw)
@@ -247,6 +348,7 @@ def adapt_cutcell_mesh(
         "marked_cells": len(marked),
         "old_cells": len(mesh.dx),
         "new_cells": len(new_mesh.dx),
+        "step_level": int(step_level),
         "balanced_2to1": bool(
             compat.amr_balance.is_2to1_face_balanced(list(new_mesh.octants))
         ),
@@ -268,9 +370,11 @@ def run_adaptive_cutcell_solve(
     max_cells: int | None = None,
     goal_oriented: bool = False,
     psi_f: np.ndarray | None = None,
+    indicator_mode: str = "gradient",
+    mesh_growth_cap: float | None = 2.5,
     domain_kwargs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Run multi-cycle 2:1 balanced h-AMR Cut-Cell AC solve with hp order bucketing."""
+    """Run progressive multi-cycle 2:1 balanced h-AMR Cut-Cell AC solve with hp order bucketing."""
     from ..physics.cutcell_ac_solver import CutCellACSolver
 
     dkw = dict(domain_kwargs or {})
@@ -284,7 +388,7 @@ def run_adaptive_cutcell_solve(
         eta = (
             compute_adjoint_indicator(solver, psi_f)
             if (goal_oriented and psi_f is not None and cycle == 0)
-            else compute_flow_indicator(solver)
+            else compute_flow_indicator(solver, mode=indicator_mode)
         )
         hp = assign_hp_orders(solver.mesh, eta)
         cycles.append(
@@ -313,6 +417,7 @@ def run_adaptive_cutcell_solve(
             refine_fraction=refine_fraction,
             max_cells=budget_cap,
             enforce_2to1=True,
+            mesh_growth_cap=mesh_growth_cap,
         )
         cycles[-1]["adapt"] = adapt_info
         solver = CutCellACSolver(new_mesh, cfg, plan, backend)
