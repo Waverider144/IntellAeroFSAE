@@ -9,6 +9,7 @@ import numpy as np
 from .. import compat
 from ..budget import BudgetExceededError
 from . import aero_kpis, kernels
+from .tble_wall_model import compute_facet_dp_ds, solve_tble_1d
 from .turbulence import FVTurbulenceZone, normalize_turb_model
 
 
@@ -374,10 +375,62 @@ class CutCellACSolver:
         self.wall_ids = np.flatnonzero(m.A_wall > 0)
         self.facet_distance = m.facet_distance
         self.sampler = m.facet_exchange
+        self._grad_denom: np.ndarray | None = None
+        if self.law == "tble_1d":
+            denom3 = np.zeros((len(m.dx), 3), dtype=float)
+            fi, fj = self.faces[:, 0], self.faces[:, 1]
+            ax = np.abs(self.faces[:, 2]) - 1
+            ad = self.metrics[:, 0] * self.metrics[:, 1]
+            for k in range(3):
+                mk = ax == k
+                if np.any(mk):
+                    adk = ad[mk]
+                    denom3[:, k] = np.bincount(fi[mk], weights=adk, minlength=len(m.dx)) + np.bincount(
+                        fj[mk], weights=adk, minlength=len(m.dx)
+                    )
+            self._grad_denom = np.maximum(denom3, 1e-30)
+        self._last_tble_stats: dict[str, float] | None = None
         self.state = np.zeros((len(m.dx), 4))
         self.state[:, 1] = u
 
     def shear(self, state):
+        if self.law == "tble_1d":
+            dp_cfg = self.cfg.get("dp_ds")
+            if dp_cfg is None:
+                assert self._grad_denom is not None
+                max_dp = 8.0 * self.rho * (self.speed**2) / np.maximum(self.facet_distance, 1e-4)
+                dp_ds = compute_facet_dp_ds(
+                    state[:, 0],
+                    self.faces,
+                    self.metrics[:, 0],
+                    self.metrics[:, 1],
+                    self._grad_denom,
+                    self.sampler,
+                    self.mesh.facet_normal,
+                    state[self.sampler, 1:],
+                    self.rho,
+                    wall_velocity=self.wheel_velocity,
+                    max_dp_ds=float(np.max(max_dp)) if len(max_dp) else None,
+                )
+            else:
+                dp_ds = dp_cfg
+            shear_xyz, yp, sep = solve_tble_1d(
+                state[self.sampler, 1:],
+                self.mesh.facet_normal,
+                self.facet_distance,
+                self.rho,
+                self.mu,
+                wall_velocity=self.wheel_velocity,
+                dp_ds=dp_ds,
+                n_nodes=int(self.cfg.get("tble_nodes", 22)),
+                growth_ratio=float(self.cfg.get("tble_growth", 1.35)),
+                n_picard=int(self.cfg.get("tble_picard", 5)),
+            )
+            self._last_tble_stats = {
+                "mean_yplus": float(np.mean(yp)) if len(yp) else 0.0,
+                "separated_frac": float(np.mean(sep)) if len(sep) else 0.0,
+            }
+            return shear_xyz
         return kernels.offwall_wall_model(
             state[self.sampler, 1:],
             self.mesh.facet_normal,
@@ -403,7 +456,7 @@ class CutCellACSolver:
                 self.rho,
                 self.mu,
                 wall_velocity=(self.cfg.get("ground_speed", 0), 0, 0),
-                law=self.law,
+                law="spalding" if self.law == "tble_1d" else self.law,
                 **self.opts,
             )
             rhs[g, 1:] += ground[:, :3] * (self.garea / self.rho)[:, None]

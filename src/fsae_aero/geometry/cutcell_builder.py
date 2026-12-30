@@ -458,6 +458,7 @@ def build(
     curvature_angle_deg=None,
     max_level=None,
     buffer_layers=2,
+    wall_exchange_factor=1.25,
 ):
     """Refine a cubic domain to length/2**level near the embedded surface (with optional local feature refinement)."""
     tag_max = max((int(v) for v in tag_levels.values()), default=level) if tag_levels else level
@@ -704,10 +705,16 @@ def build(
     cell, vec, area, xf, source = (a[wet] for a in (cell, vec, area, xf, source))
     nf = vec / area[:, None]
     dx_fac = dx[cell]
-    facet_distance = 1.25 * dx_fac
+    w_factor = float(wall_exchange_factor)
+    facet_distance = w_factor * dx_fac
     samples = xf - facet_distance[:, None] * nf
     donors = _locate((samples - origin) / h, anchor, size)
-    for factor in (1.0, 1.5, 0.75, 0.5):
+    factors = (
+        (1.0, 1.5, 0.75, 0.5)
+        if abs(w_factor - 1.25) < 1e-9
+        else (0.8 * w_factor, 0.6 * w_factor, 1.5, 1.0, 0.75, 0.5)
+    )
+    for factor in factors:
         bad = np.flatnonzero((donors < 0) | (alpha[donors] < alpha_min))
         if not len(bad):
             break
