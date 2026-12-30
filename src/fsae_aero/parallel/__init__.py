@@ -6,6 +6,7 @@ from .distributed_overset import (
     LocalOversetSlice,
     distribute_overset_zones,
 )
+from .distributed_fr import DistributedHPACFRSolver
 from .distributed_solver import DistributedCutCellACSolver, DistributedIBMACSolver
 from .domain_mesh import DistributedSubdomain, decompose_cutcell_mesh, decompose_ibm_mesh
 from .io_pvtu import write_distributed_pvtu
@@ -28,6 +29,7 @@ __all__ = [
     "DistributedSubdomain",
     "decompose_ibm_mesh",
     "decompose_cutcell_mesh",
+    "DistributedHPACFRSolver",
     "DistributedIBMACSolver",
     "DistributedCutCellACSolver",
     "LocalOversetSlice",

@@ -248,6 +248,88 @@ def _ac_phys_flux_3d(u: np.ndarray, zeta: float) -> tuple[np.ndarray, np.ndarray
     return np.moveaxis(fx, -1, 0), np.moveaxis(fy, -1, 0), np.moveaxis(fz, -1, 0)
 
 
+def _ac_phys_flux_3d_batch(
+    u_b: np.ndarray, zeta: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Batched 3D AC inviscid fluxes for ``u_b[n_b, n_var, m, m, m]``."""
+    u_last = np.moveaxis(u_b, 1, -1)
+    fx, fy, fz = compat.ac_inviscid_flux_xyz(u_last, zeta=zeta)
+    return np.moveaxis(fx, -1, 1), np.moveaxis(fy, -1, 1), np.moveaxis(fz, -1, 1)
+
+
+def _ac_point_flux_sJ_batch(
+    ql: np.ndarray,
+    qr: np.ndarray,
+    n_sJ: np.ndarray,
+    zeta: float,
+    flux_type: str,
+) -> np.ndarray:
+    """Batched ``sJ * F_n*(ql, qr, n)`` for ``ql, qr[n_f, n_var, ma, mb]``, ``n_sJ[n_f, 3, ma, mb]``."""
+    sJ = np.maximum(np.linalg.norm(n_sJ, axis=1), 1e-30)  # (n_f, ma, mb)
+    n_hat = np.moveaxis(n_sJ / sJ[:, None, :, :], 1, -1)  # (n_f, ma, mb, 3)
+    um = np.moveaxis(ql, 1, -1)
+    up = np.moveaxis(qr, 1, -1)
+    fn = compat.ac_riemann_flux(um, up, n_hat, zeta=zeta, flux_type=flux_type)
+    return np.moveaxis(fn, -1, 1) * sJ[:, None, :, :]
+
+
+def _extract_face_batch(u_b: np.ndarray, f: int) -> np.ndarray:
+    if f == 0:
+        return u_b[:, :, 0, :, :]
+    if f == 1:
+        return u_b[:, :, -1, :, :]
+    if f == 2:
+        return u_b[:, :, :, 0, :]
+    if f == 3:
+        return u_b[:, :, :, -1, :]
+    if f == 4:
+        return u_b[:, :, :, :, 0]
+    return u_b[:, :, :, :, -1]
+
+
+def _interp_face_batch(u_b: np.ndarray, f: int, rL: np.ndarray, rR: np.ndarray) -> np.ndarray:
+    r = rL if (f % 2 == 0) else rR
+    if f in (0, 1):
+        return np.einsum("i,evijk->evjk", r, u_b)
+    if f in (2, 3):
+        return np.einsum("j,evijk->evik", r, u_b)
+    return np.einsum("k,evijk->evij", r, u_b)
+
+
+def _bc_ghost_state_batch(
+    ql: np.ndarray,
+    n_hat: np.ndarray,
+    bc_id: int,
+    *,
+    inlet_vel: tuple[float, float, float],
+    wall_vel: tuple[float, float, float],
+    p_out: float,
+) -> np.ndarray:
+    """Construct exterior AC ghost state ``qr[n_f, n_var, m, m]`` for a batch of boundary faces."""
+    qr = ql.copy()
+    if bc_id == 1:  # slip / symmetry
+        un = ql[:, 1] * n_hat[:, 0] + ql[:, 2] * n_hat[:, 1] + ql[:, 3] * n_hat[:, 2]
+        qr[:, 1] = ql[:, 1] - 2.0 * un * n_hat[:, 0]
+        qr[:, 2] = ql[:, 2] - 2.0 * un * n_hat[:, 1]
+        qr[:, 3] = ql[:, 3] - 2.0 * un * n_hat[:, 2]
+    elif bc_id == 2:  # no-slip wall
+        qr[:, 1] = 2.0 * wall_vel[0] - ql[:, 1]
+        qr[:, 2] = 2.0 * wall_vel[1] - ql[:, 2]
+        qr[:, 3] = 2.0 * wall_vel[2] - ql[:, 3]
+    elif bc_id == 3:  # velocity inlet
+        qr[:, 1] = inlet_vel[0]
+        qr[:, 2] = inlet_vel[1]
+        qr[:, 3] = inlet_vel[2]
+    elif bc_id == 4:  # pressure outlet
+        qr[:, 0] = p_out
+    elif bc_id == 5:  # farfield
+        qr[:, 0] = p_out
+        qr[:, 1] = inlet_vel[0]
+        qr[:, 2] = inlet_vel[1]
+        qr[:, 3] = inlet_vel[2]
+    return qr
+
+
 def _bc_ghost_state(
     ql: np.ndarray,
     n_hat: np.ndarray,
@@ -366,6 +448,8 @@ class HPAdaptiveACFRSolver:
         zs: np.ndarray | None = None,
         octants: list[Any] | None = None,
         orders: np.ndarray | None = None,
+        balance_octants: bool = True,
+        owned_count: int | None = None,
     ) -> None:
         self.cfg = config if config is not None else HPACFRConfig()
         if mode is None:
@@ -411,13 +495,20 @@ class HPAdaptiveACFRSolver:
         self._elem_conforming: list[list[tuple[int, int, int, int]]] = []
         self._elem_mortar: list[list[tuple[int, int, int, int, int, int, bool]]] = []
         self._elem_boundary: list[list[tuple[int, int, int]]] = []
+        self._elem_bounds: np.ndarray = np.empty((0, 2, 3), dtype=np.float64)
+        self._elem_dxyz: np.ndarray = np.empty((0, 3), dtype=np.float64)
+        self._elem_inv_J: np.ndarray = np.empty(0, dtype=np.float64)
+        self._conf_groups: dict[tuple[int, int, int], tuple[np.ndarray, np.ndarray]] = {}
+        self._bnd_groups: dict[tuple[int, int, int], np.ndarray] = {}
+        self._bucket_pos: np.ndarray = np.empty(0, dtype=np.int64)
         self._dof_offsets: np.ndarray = np.zeros(1, dtype=np.int64)
+        self._owned_count: int | None = owned_count
         self._has_brinkman: bool = False
 
         if self.mode == "curved_hex":
             self._init_curved_hex(dg_mesh=dg_mesh, xs=xs, ys=ys, zs=zs)
         else:
-            self._init_octree(octants=octants, orders=orders)
+            self._init_octree(octants=octants, orders=orders, balance_octants=balance_octants)
 
     # ------------------------------------------------------------------
     # Operator & mortar caches
@@ -555,11 +646,14 @@ class HPAdaptiveACFRSolver:
         *,
         octants: list[Any] | None,
         orders: np.ndarray | None,
+        balance_octants: bool = True,
     ) -> None:
         if octants is None:
             self.octants = compat.octree.make_uniform_octree(self.cfg.init_level)
-        else:
+        elif balance_octants:
             self.octants = compat.amr_balance.balance_2to1_face(list(octants))
+        else:
+            self.octants = list(octants)
         if orders is None:
             self.orders = np.full(len(self.octants), int(self.cfg.p_init), dtype=np.int32)
         else:
@@ -875,6 +969,15 @@ class HPAdaptiveACFRSolver:
         keys = [o.morton_key for o in self.octants]
         self._oct_keys = keys
         ne = self.n_elem
+        owned_lim = self._owned_count
+        if ne > 1 and any(keys[i] > keys[i + 1] for i in range(ne - 1)):
+            sort_perm = sorted(range(ne), key=lambda i: keys[i])
+            sorted_octs = [self.octants[i] for i in sort_perm]
+            sorted_keys = [keys[i] for i in sort_perm]
+        else:
+            sort_perm = None
+            sorted_octs = self.octants
+            sorted_keys = keys
         nbr_primary = np.full((ne, 6), -1, dtype=np.int32)
         face_bc = np.zeros((ne, 6), dtype=np.int32)
         centroids = np.array(
@@ -895,15 +998,19 @@ class HPAdaptiveACFRSolver:
                 if nb_phys is None:
                     bc_id = self._bc_ids[f]
                     if bc_id != 0:
-                        face_bc[e, f] = bc_id
-                        bnd_faces.append((e, f, bc_id))
+                        if owned_lim is None or e < owned_lim:
+                            face_bc[e, f] = bc_id
+                            bnd_faces.append((e, f, bc_id))
                         continue
                     nb_same = _wrap_periodic(o, f)
                 else:
                     nb_same = nb_phys
 
-                idx = compat.amr_balance.find_covering_octant_index(self.octants, keys, nb_same)
-                if idx < 0:
+                sidx = compat.amr_balance.find_covering_octant_index(sorted_octs, sorted_keys, nb_same)
+                if sidx < 0:
+                    continue
+                idx = sort_perm[sidx] if sort_perm is not None else sidx
+                if owned_lim is not None and e >= owned_lim and idx >= owned_lim:
                     continue
                 no = self.octants[idx]
                 if no.level == o.level:
@@ -951,6 +1058,37 @@ class HPAdaptiveACFRSolver:
             self._elem_boundary[bf[0]].append(bf)
         sizes = self.cfg.n_var * ((self.orders.astype(np.int64) + 1) ** 3)
         self._dof_offsets = np.concatenate(([0], np.cumsum(sizes)))
+
+        # Precompute per-element bounds, side lengths, inverse Jacobians, and batched face groups
+        bounds_arr = np.empty((ne, 2, 3), dtype=np.float64)
+        for e, o in enumerate(self.octants):
+            lo, hi = o.bounds(origin=self.cfg.domain_origin, size=self.cfg.domain_size)
+            bounds_arr[e, 0] = lo
+            bounds_arr[e, 1] = hi
+        self._elem_bounds = bounds_arr
+        self._elem_dxyz = bounds_arr[:, 1] - bounds_arr[:, 0]
+        self._elem_inv_J = 8.0 / np.maximum(
+            self._elem_dxyz[:, 0] * self._elem_dxyz[:, 1] * self._elem_dxyz[:, 2], 1e-30
+        )
+
+        conf_tmp: dict[tuple[int, int, int], list[tuple[int, int]]] = {}
+        for el, fl, er, fr in conf_pairs:
+            p = int(self.orders[el])
+            conf_tmp.setdefault((p, fl, fr), []).append((el, er))
+        self._conf_groups = {
+            k: (
+                np.asarray([x[0] for x in v], dtype=np.int64),
+                np.asarray([x[1] for x in v], dtype=np.int64),
+            )
+            for k, v in conf_tmp.items()
+        }
+
+        bnd_tmp: dict[tuple[int, int, int], list[int]] = {}
+        for e, f, bc_id in bnd_faces:
+            p = int(self.orders[e])
+            bnd_tmp.setdefault((p, f, bc_id), []).append(e)
+        self._bnd_groups = {k: np.asarray(v, dtype=np.int64) for k, v in bnd_tmp.items()}
+
         self.buckets = compat.amr_buckets.build_order_buckets(
             self.orders,
             centroids,
@@ -958,6 +1096,10 @@ class HPAdaptiveACFRSolver:
             face_bc_ids=face_bc,
             mortar_face_ids=mortar_face_ids,
         )
+        bpos = np.empty(ne, dtype=np.int64)
+        for bucket in self.buckets.values():
+            bpos[bucket.elem_ids] = np.arange(len(bucket.elem_ids), dtype=np.int64)
+        self._bucket_pos = bpos
         self._rebuild_physics_caches()
 
     def _face_n_sJ(self, e: int, f: int) -> np.ndarray:
@@ -1347,32 +1489,213 @@ class HPAdaptiveACFRSolver:
         return out
 
     def _eval_rhs_octree(self, st: list[np.ndarray]) -> list[np.ndarray]:
-        rhs = [np.zeros_like(u) for u in st]
+        zeta = self.cfg.zeta
+        flux_type = self.cfg.flux_type
         nu = self.cfg.nu
+        is_gll = self.cfg.node_type == "lobatto"
+        inv_dxyz = 2.0 / np.maximum(self._elem_dxyz, 1e-30)
+        bpos = self._bucket_pos
 
-        # 1. Volume flux divergence (dispatched per OrderBucket[p])
-        grads: list[tuple[np.ndarray, np.ndarray, np.ndarray]] | None = (
-            [None] * self.n_elem if nu > 0.0 else None  # type: ignore[list-item]
-        )
+        # 1. Batched volume flux divergence per OrderBucket[p]
+        u_bmap: dict[int, np.ndarray] = {}
+        fx_bmap: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+        rhs_bmap: dict[int, np.ndarray] = {}
+        grad_bmap: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+
         for p, bucket in self.buckets.items():
+            ids = bucket.elem_ids
             line, _, _, _ = self._ops(p)
             D = line.D
-            for ge in bucket.elem_ids.tolist():
-                g_e = self._elem_vol_and_grad(ge, st[ge], D, rhs[ge])
-                if grads is not None and g_e is not None:
-                    grads[ge] = g_e
+            u_b = np.stack([st[int(e)] for e in ids], axis=0)
+            Fx, Fy, Fz = _ac_phys_flux_3d_batch(u_b, zeta)
+            dx_inv = inv_dxyz[ids]
+            div_x = dx_inv[:, 0, None, None, None, None] * np.einsum("ia,evajk->evijk", D, Fx)
+            div_y = dx_inv[:, 1, None, None, None, None] * np.einsum("ja,eviak->evijk", D, Fy)
+            div_z = dx_inv[:, 2, None, None, None, None] * np.einsum("ka,evija->evijk", D, Fz)
+            rhs_b = -(div_x + div_y + div_z)
 
-        # 2. Conforming same-level same-order interior faces
-        for el, fl, er, fr in self._conforming_pairs:
-            self._accum_conforming_pair(el, fl, er, fr, st, grads, rhs)
+            if nu > 0.0:
+                ux_b = dx_inv[:, 0, None, None, None, None] * np.einsum("ia,evajk->evijk", D, u_b[:, 1:4])
+                uy_b = dx_inv[:, 1, None, None, None, None] * np.einsum("ja,eviak->evijk", D, u_b[:, 1:4])
+                uz_b = dx_inv[:, 2, None, None, None, None] * np.einsum("ka,evija->evijk", D, u_b[:, 1:4])
+                grad_bmap[p] = (ux_b, uy_b, uz_b)
+                lap = (
+                    dx_inv[:, 0, None, None, None, None] * np.einsum("ia,evajk->evijk", D, ux_b)
+                    + dx_inv[:, 1, None, None, None, None] * np.einsum("ja,eviak->evijk", D, uy_b)
+                    + dx_inv[:, 2, None, None, None, None] * np.einsum("ka,evija->evijk", D, uz_b)
+                )
+                rhs_b[:, 1:4] += nu * lap
 
-        # 3. Non-conforming p-Mortar & 1->4 h-Mortar faces (Scheme A conservative + FSP)
-        for ec, fc, ef, ff, sa, sb, is_h in self._mortar_pairs:
-            self._accum_mortar_pair(ec, fc, ef, ff, sa, sb, is_h, st, grads, rhs)
+            for local_idx, ge in enumerate(ids.tolist()):
+                if self._elem_rad[ge]:
+                    vel_e = u_b[local_idx, 1:4]
+                    spd_e = np.linalg.norm(vel_e, axis=0)
+                    for rmask, d_vec, f_vec in self._elem_rad[ge]:
+                        sink = rmask[None, ...] * (
+                            nu * d_vec[:, None, None, None] * vel_e
+                            + 0.5 * f_vec[:, None, None, None] * spd_e[None, ...] * vel_e
+                        )
+                        rhs_b[local_idx, 1:4] -= sink
+                if self.cfg.cornering is not None:
+                    c_spec = self.cfg.cornering
+                    radius = float(c_spec["radius_m"])
+                    omega_z = float(c_spec.get("omega_z", self.cfg.u_ref / radius))
+                    origin_c = tuple(c_spec.get("origin", (0.0, radius, 0.0)))
+                    xyz_flat = self.elem_xyz(ge).reshape(-1, 3)
+                    vel_flat = np.moveaxis(u_b[local_idx, 1:4], 0, -1).reshape(-1, 3)
+                    mrf_acc = compat.mrf(xyz_flat, vel_flat, (0.0, 0.0, omega_z), origin=origin_c)
+                    rhs_b[local_idx, 1:4] += np.moveaxis(
+                        mrf_acc.reshape(*u_b.shape[2:], 3), -1, 0
+                    )
 
-        # 4. Non-periodic domain boundary faces
-        for e, f, bc_id in self._boundary_faces:
-            self._accum_boundary_face(e, f, bc_id, st, grads, rhs)
+            u_bmap[p] = u_b
+            fx_bmap[p] = (Fx, Fy, Fz)
+            rhs_bmap[p] = rhs_b
+
+        # 2. Batched conforming same-level same-order interior faces
+        for (p, fl, fr), (el_ids, er_ids) in self._conf_groups.items():
+            line, lL, lR, _ = self._ops(p)
+            m = p + 1
+            pos_l = bpos[el_ids]
+            pos_r = bpos[er_ids]
+            u_b = u_bmap[p]
+            ul_b = u_b[pos_l]
+            ur_b = u_b[pos_r]
+            ql = _extract_face_batch(ul_b, fl) if is_gll else _interp_face_batch(ul_b, fl, line.rL, line.rR)
+            qr = _extract_face_batch(ur_b, fr) if is_gll else _interp_face_batch(ur_b, fr, line.rL, line.rR)
+
+            axis = fl // 2
+            t1, t2 = (1, 2) if axis == 0 else ((0, 2) if axis == 1 else (0, 1))
+            d_l = self._elem_dxyz[el_ids]
+            area_scale = 0.25 * d_l[:, t1] * d_l[:, t2]
+            sgn_l = -1.0 if (fl % 2 == 0) else 1.0
+            n_sJ = np.zeros((len(el_ids), 3, m, m), dtype=np.float64)
+            n_sJ[:, axis] = (sgn_l * area_scale)[:, None, None]
+            psi = _ac_point_flux_sJ_batch(ql, qr, n_sJ, zeta, flux_type)
+
+            Fcl_b = fx_bmap[p][axis][pos_l]
+            Fcr_b = fx_bmap[p][fr // 2][pos_r]
+            fvol_l = _extract_face_batch(Fcl_b, fl) if is_gll else _interp_face_batch(Fcl_b, fl, line.rL, line.rR)
+            fvol_r = _extract_face_batch(Fcr_b, fr) if is_gll else _interp_face_batch(Fcr_b, fr, line.rL, line.rR)
+            ns_l_s = n_sJ[:, axis]  # (n_f, m, m)
+            d_r = self._elem_dxyz[er_ids]
+            sgn_r = -1.0 if (fr % 2 == 0) else 1.0
+            rt1, rt2 = (1, 2) if (fr // 2) == 0 else ((0, 2) if (fr // 2) == 1 else (0, 1))
+            ns_r_s = (sgn_r * 0.25 * d_r[:, rt1] * d_r[:, rt2])[:, None, None]
+            fvol_l_sJ = fvol_l * ns_l_s[:, None, :, :]
+            fvol_r_sJ = fvol_r * ns_r_s[:, None, :, :]
+
+            if nu > 0.0:
+                g_ax_l = grad_bmap[p][axis][pos_l]
+                g_ax_r = grad_bmap[p][axis][pos_r]
+                gl_f = _extract_face_batch(g_ax_l, fl) if is_gll else _interp_face_batch(g_ax_l, fl, line.rL, line.rR)
+                gr_f = _extract_face_batch(g_ax_r, fr) if is_gll else _interp_face_batch(g_ax_r, fr, line.rL, line.rR)
+                sJ = np.maximum(np.abs(ns_l_s), 1e-30)
+                tau_v = nu * float((p + 1) ** 2) / np.maximum(d_l[:, axis], 1e-12)
+                visc_star = (
+                    -nu * 0.5 * (gl_f + gr_f) * ns_l_s[:, None, :, :]
+                    + tau_v[:, None, None, None] * (ql[:, 1:4] - qr[:, 1:4]) * sJ[:, None, :, :]
+                )
+                psi[:, 1:4] += visc_star
+                fvol_l_sJ[:, 1:4] += -nu * gl_f * ns_l_s[:, None, :, :]
+                fvol_r_sJ[:, 1:4] += -nu * gr_f * ns_r_s[:, None, :, :]
+
+            diff_l = psi - fvol_l_sJ
+            diff_r = (-psi) - fvol_r_sJ
+            lw_l = (-self._elem_inv_J[el_ids])[:, None] * (lL if (fl % 2 == 0) else lR)[None, :]
+            lw_r = (-self._elem_inv_J[er_ids])[:, None] * (lL if (fr % 2 == 0) else lR)[None, :]
+
+            rhs_b = rhs_bmap[p]
+            if fl in (0, 1):
+                np.add.at(rhs_b, pos_l, lw_l[:, None, :, None, None] * diff_l[:, :, None, :, :])
+            elif fl in (2, 3):
+                np.add.at(rhs_b, pos_l, lw_l[:, None, None, :, None] * diff_l[:, :, :, None, :])
+            else:
+                np.add.at(rhs_b, pos_l, lw_l[:, None, None, None, :] * diff_l[:, :, :, :, None])
+
+            if fr in (0, 1):
+                np.add.at(rhs_b, pos_r, lw_r[:, None, :, None, None] * diff_r[:, :, None, :, :])
+            elif fr in (2, 3):
+                np.add.at(rhs_b, pos_r, lw_r[:, None, None, :, None] * diff_r[:, :, :, None, :])
+            else:
+                np.add.at(rhs_b, pos_r, lw_r[:, None, None, None, :] * diff_r[:, :, :, :, None])
+
+        # 3. Non-periodic boundary faces (batched per (p, f, bc_id))
+        for (p, f, bc_id), e_ids in self._bnd_groups.items():
+            line, lL, lR, _ = self._ops(p)
+            m = p + 1
+            pos = bpos[e_ids]
+            u_sub = u_bmap[p][pos]
+            ql = _extract_face_batch(u_sub, f) if is_gll else _interp_face_batch(u_sub, f, line.rL, line.rR)
+
+            axis = f // 2
+            t1, t2 = (1, 2) if axis == 0 else ((0, 2) if axis == 1 else (0, 1))
+            d_e = self._elem_dxyz[e_ids]
+            sgn = -1.0 if (f % 2 == 0) else 1.0
+            n_sJ = np.zeros((len(e_ids), 3, m, m), dtype=np.float64)
+            n_sJ[:, axis] = (sgn * 0.25 * d_e[:, t1] * d_e[:, t2])[:, None, None]
+            sJ = np.maximum(np.linalg.norm(n_sJ, axis=1), 1e-30)
+            n_hat = n_sJ / sJ[:, None, :, :]
+            wall_v_eff = (
+                (float(self.cfg.ground_speed), 0.0, 0.0)
+                if (f == 4 and bc_id == 2 and self.cfg.ground_speed != 0.0)
+                else self.cfg.wall_vel
+            )
+            qr = _bc_ghost_state_batch(
+                ql,
+                n_hat,
+                bc_id,
+                inlet_vel=self.cfg.inlet_vel,
+                wall_vel=wall_v_eff,
+                p_out=self.cfg.p_out,
+            )
+            psi = _ac_point_flux_sJ_batch(ql, qr, n_sJ, zeta, flux_type)
+            Fc_b = fx_bmap[p][axis][pos]
+            fvol = _extract_face_batch(Fc_b, f) if is_gll else _interp_face_batch(Fc_b, f, line.rL, line.rR)
+            ns_s = n_sJ[:, axis]
+            fvol_sJ = fvol * ns_s[:, None, :, :]
+
+            if nu > 0.0:
+                g_ax = grad_bmap[p][axis][pos]
+                g_f = _extract_face_batch(g_ax, f) if is_gll else _interp_face_batch(g_ax, f, line.rL, line.rR)
+                tau_v = nu * float((p + 1) ** 2) / np.maximum(d_e[:, axis], 1e-12)
+                psi[:, 1:4] += (
+                    -nu * g_f * ns_s[:, None, :, :]
+                    + tau_v[:, None, None, None] * (ql[:, 1:4] - qr[:, 1:4]) * sJ[:, None, :, :]
+                )
+                fvol_sJ[:, 1:4] += -nu * g_f * ns_s[:, None, :, :]
+
+            diff_b = psi - fvol_sJ
+            lw = (-self._elem_inv_J[e_ids])[:, None] * (lL if (f % 2 == 0) else lR)[None, :]
+            rhs_b = rhs_bmap[p]
+            if f in (0, 1):
+                rhs_b[pos] += lw[:, None, :, None, None] * diff_b[:, :, None, :, :]
+            elif f in (2, 3):
+                rhs_b[pos] += lw[:, None, None, :, None] * diff_b[:, :, :, None, :]
+            else:
+                rhs_b[pos] += lw[:, None, None, None, :] * diff_b[:, :, :, :, None]
+
+        # Scatter back to per-element list for mortar pass & return
+        rhs = [np.empty_like(u) for u in st]
+        for p, bucket in self.buckets.items():
+            rhs_b = rhs_bmap[p]
+            for local_idx, ge in enumerate(bucket.elem_ids.tolist()):
+                rhs[ge] = rhs_b[local_idx]
+
+        # 4. Non-conforming p-Mortar & 1->4 h-Mortar faces (Scheme A conservative + FSP)
+        if self._mortar_pairs:
+            grads_list: list[tuple[np.ndarray, np.ndarray, np.ndarray]] | None = None
+            if nu > 0.0:
+                grads_list = [
+                    (
+                        grad_bmap[int(self.orders[e])][0][bpos[e]],
+                        grad_bmap[int(self.orders[e])][1][bpos[e]],
+                        grad_bmap[int(self.orders[e])][2][bpos[e]],
+                    )
+                    for e in range(self.n_elem)
+                ]
+            for ec, fc, ef, ff, sa, sb, is_h in self._mortar_pairs:
+                self._accum_mortar_pair(ec, fc, ef, ff, sa, sb, is_h, st, grads_list, rhs)
 
         return rhs
 
@@ -1844,10 +2167,11 @@ class HPAdaptiveACFRSolver:
 
         l_max = max(self.max_level, 1)
         extent = 1 << l_max
+        step_grid = compat.octree.octant_len(l_max)
         orig = np.asarray(self.cfg.domain_origin, dtype=np.float64)
         size = np.asarray(self.cfg.domain_size, dtype=np.float64)
         norm_pts = np.clip((pts - orig[None, :]) / np.maximum(size[None, :], 1e-30), 0.0, 1.0 - 1e-12)
-        ijk = np.clip((norm_pts * extent).astype(np.int64), 0, extent - 1)
+        ijk = np.clip((norm_pts * extent).astype(np.int64), 0, extent - 1) * step_grid
 
         def _lagrange_weights(nodes: np.ndarray, x_q: float) -> np.ndarray:
             n_pts = len(nodes)

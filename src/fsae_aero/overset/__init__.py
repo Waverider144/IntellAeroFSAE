@@ -10,6 +10,11 @@ from .assembly import (
     cutcell_mesh_to_overset_zone,
 )
 from .coupled_solver import OversetCoupledACSolver, overset_steady_solve
+from .fr_overset import (
+    HighOrderOversetFRCoupler,
+    SlidingWheelFRCoupler,
+    make_curved_hex_collar_mesh,
+)
 from .interpolation import (
     OversetWeights,
     apply_fringe_flux_correction,
@@ -29,4 +34,7 @@ __all__ = [
     "apply_fringe_flux_correction",
     "OversetCoupledACSolver",
     "overset_steady_solve",
+    "HighOrderOversetFRCoupler",
+    "SlidingWheelFRCoupler",
+    "make_curved_hex_collar_mesh",
 ]
