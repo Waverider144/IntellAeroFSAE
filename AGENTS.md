@@ -1,6 +1,6 @@
 # AGENTS.md — IntellAero-FSAE Agent Onboarding & Architecture Contract
 
-Welcome, Agent. **Start by reading [`docs/repo_dag.json`](docs/repo_dag.json)** instead of scanning all 95 source files: it contains the exact module inventory, architectural layers (`L0_boundary` -> `L7_colab`), directed dependency edges (`0` Tarjan import cycles), exported C/CUDA symbols (`native/*.h`), CLI commands, HTTP endpoints, and test mappings.
+Welcome, Agent. **Start by reading [`docs/repo_dag.json`](docs/repo_dag.json)** instead of scanning all 99 source files: it contains the exact module inventory, architectural layers (`L0_boundary` -> `L7_colab`), directed dependency edges (`0` Tarjan import cycles), exported C/CUDA symbols (`native/*.h`), CLI commands, HTTP endpoints, and test mappings.
 
 ## 1. Hard Repository Invariants (Never Violate)
 
@@ -26,6 +26,7 @@ Welcome, Agent. **Start by reading [`docs/repo_dag.json`](docs/repo_dag.json)** 
   - `src/fsae_aero/physics/kernel_eval.py` eliminates `geometry.sensitivity <-> physics.kernels` cycle.
   - `src/fsae_aero/physics/octree_time_steppers.py` eliminates `physics.hp_ac_fr_solver <-> physics.octree_pmg` cycle.
 - **T1–T4 Product Controls**: `--time-scheme {ssprk3,rk324,rkc2}`, `--rkc-stages`, `--pmg`, `--dual-time-dt` (strict `on_nonconvergence="reject"` + 0.5x `dt_phys` retry by default), `--lts-order {2,3}`, `--lts-rebucket-interval`, `--lts-flow-aware` (with GPU subset RHS support for `3 <= p <= 4`), `--wafr`, `--adjoint-mode {discrete,ift,revolve}`, `--ground-bc {moving_wall,stationary_wall,slip}`.
+- **P0–P3 Optimization Guardrails & OEM Sign-Off**: `optim/guardrails.py` (KS thickness/LE-radius/curvature/slot-gap constraints, SDF keep-out, Kenway-Martins separation sensor, preflight recipes, `TrustRegionStepGuard`), `optim/oem_objectives.py` (SAE J1252 / OEM 3-pt WAD, axle lift split `CL_f/CL_r/AB_f`, cooling-protected `OEMConstraintSet`), `optim/adjoint_time.py` (`TimeAveragedLESAdjoint`), `optim/hybrid_ego.py` (`AdjointVariableScreener`, `ConstrainedKrigingEGO`, Class-A $G^1$ Sobolev sensitivity delivery via `--opt-strategy sensitivity_map_only`), and `optim/post_audit.py` (`PostOptAuditReport` embedded into Engineering Reports).
 - **Large Files (>600 lines — read targeted line ranges, never dump whole file)**:
   - `src/fsae_aero/workflows/pipeline.py`
   - `src/fsae_aero/gui/static/app.js`

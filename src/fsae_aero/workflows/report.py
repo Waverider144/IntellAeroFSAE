@@ -221,7 +221,14 @@ class ReportGenerator:
         return output
 
     def generate(
-        self, kpis, *, aeromap=None, fsi=None, scrutineering=None, figures=None
+        self,
+        kpis,
+        *,
+        aeromap=None,
+        fsi=None,
+        scrutineering=None,
+        audit_gate=None,
+        figures=None,
     ):
         """Write report.md and report.html. figures maps captions to rendered PNGs."""
 
@@ -262,6 +269,8 @@ class ReportGenerator:
             html.append("</table></section>")
 
         aero = dict(kpis)
+        embedded_audit = aero.pop("audit_gate", None)
+        gate_data = audit_gate if audit_gate is not None else embedded_audit
         forces = aero.pop("component_forces", {})
         yplus = aero.pop("y+", {})
         table("Aerodynamics", ("Metric", "Value"), _summary(aero))
@@ -288,6 +297,21 @@ class ReportGenerator:
             ("Check", "Result"),
             _summary(scrutineering or {}),
         )
+        if gate_data:
+            cf = gate_data.get("cross_fidelity") or {}
+            od = gate_data.get("off_design") or {}
+            mc = gate_data.get("manufacturing_cliff") or {}
+            gate_rows = [
+                ("Overall Verdict", gate_data.get("verdict", "PASS")),
+                ("Cross-Fidelity Retention", cf.get("retention")),
+                ("Cross-Fidelity Status", cf.get("status")),
+                ("Off-Design Worst Regression", od.get("worst_regression_frac")),
+                ("Off-Design Status", od.get("status")),
+                ("Manufacturing Cliff (1sigma / Net Gain)", mc.get("sigma_to_gain")),
+                ("Manufacturing Cliff Status", mc.get("status")),
+                ("Audit Reasons", "; ".join(gate_data.get("reasons") or [])),
+            ]
+            table("Post-Optimization Audit Gate", ("Check", "Result"), gate_rows)
         for label, path in (figures or {}).items():
             if path is None:
                 continue

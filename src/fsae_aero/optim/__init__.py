@@ -50,6 +50,13 @@ from .parameterization import (
     FFDCage,
     MultiElementWingParam,
 )
+from .post_audit import (
+    PostOptAuditReport,
+    cross_fidelity_verify,
+    manufacturing_cliff_audit,
+    off_design_polar_audit,
+    run_post_opt_audit,
+)
 from .sobolev_smoother import (
     build_surface_laplacian,
     class_a_g1_blend_mask,
@@ -71,6 +78,7 @@ __all__ = [
     "IFTAdjointSolver",
     "KeepOutEnvelopeConstraint",
     "OEMConstraintSet",
+    "PostOptAuditReport",
     "PreflightAuditReport",
     "RevolveCheckpointer",
     "RevolveStats",
@@ -93,14 +101,18 @@ __all__ = [
     "build_surface_laplacian",
     "class_a_g1_blend_mask",
     "compute_axle_lift_split",
+    "cross_fidelity_verify",
     "evaluate_curvature_limit",
     "evaluate_separation_sensor",
     "evaluate_slot_proximity",
     "evaluate_thickness_and_le_radius",
     "ks_max",
     "ks_min",
+    "manufacturing_cliff_audit",
+    "off_design_polar_audit",
     "preflight_optimization_audit",
     "project_sensitivity_to_modes",
+    "run_post_opt_audit",
     "sobolev_smooth_class_a",
     "sobolev_smooth_gradient",
 ]

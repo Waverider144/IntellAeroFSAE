@@ -141,6 +141,12 @@ fsae-aero delta-report ab_case.json --output build/delta_report --json
   - [8×RTX 4090 D v3 融合核函数与盲测调度报告](benchmarks/reports/mpi_gpu_4090d_v3_fused.md) ｜ [Scorecard JSON](benchmarks/scorecards/mpi_gpu_4090d_v3_fused.json)
   - [Nsight Systems Launch 剖析报告](benchmarks/reports/nsys_mpi_gpu_profile.md)
 
+- **A/B 改型 Delta 与主机厂抗投机优化防线（P0–P3）**：
+  - **可微几何防线与置信域护栏**：KS 最小厚度 / 前缘半径 / 开放边界曲率 / 多片翼缝隙保护、SDF 禁止干涉包络、`<=5 mm/iter` 步长置信域守护及分离传感器（`fsae_aero.optim.guardrails`）；
+  - **主机厂标定目标与时间平均伴随**：OEM 3 点 / SAE J1252 风均阻力（WAD）、前后轴升力分配（`CL_f, CL_r, AB_f`）、散热流量保护约束与滑动窗时间平均 LES 伴随（`fsae_aero.optim.oem_objectives`, `fsae_aero.optim.adjoint_time`）；
+  - **伴随筛选混合 EGO 与 Class-A 光滑敏感性交付**：基于伴随贡献率筛选变量的约束 Matérn-5/2 EGO 与 `--opt-strategy sensitivity_map_only` A 级曲面 $G^1$ 边界融合敏感度 VTU 输出（`fsae_aero.optim.hybrid_ego`）；
+  - **优化后抗投机审计门禁**：自动执行跨保真度增益留存率、离设计点极曲线退化与加工公差 $1\sigma$ 悬崖比审计并嵌入 Markdown/HTML 工程报告（`fsae_aero.optim.post_audit`, `fsae_aero.workflows.report`）。
+
 ## 文档与 Agent 快速接手
 
 - **Windows 与 WSL2 使用指南**：[`docs/WINDOWS_GUIDE.md`](docs/WINDOWS_GUIDE.md)
