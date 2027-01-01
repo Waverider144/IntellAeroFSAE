@@ -447,6 +447,12 @@ def export_ui_property_schema(cfg: dict[str, Any]) -> dict[str, list[dict[str, A
     ground_bc_default = str(
         cfg.get("ground_bc", "moving_wall" if g_speed != 0.0 else "slip")
     )
+    ti_cfg = cfg.get("time_integration", {})
+    pmg_cfg = cfg.get("multigrid", {})
+    dt_cfg = cfg.get("dual_time", {})
+    lts_cfg = cfg.get("lts", {})
+    mass_cfg = cfg.get("mass_operator", {})
+    adj_cfg = cfg.get("adjoint", {})
     return {
         "import_cad": [
             {
@@ -604,6 +610,82 @@ def export_ui_property_schema(cfg: dict[str, Any]) -> dict[str, list[dict[str, A
                 "value": "adjoint" if diff.get("enabled") else "off",
             },
             {
+                "key": "time_scheme",
+                "label": "Time Integration Scheme",
+                "unit": "scheme",
+                "type": "select",
+                "options": list(TIME_SCHEME_OPTIONS),
+                "value": str(ti_cfg.get("scheme", "ssprk3")),
+            },
+            {
+                "key": "rkc_stages",
+                "label": "RKC2 Chebyshev Stages",
+                "unit": "stages",
+                "type": "int",
+                "min": 2,
+                "max": 20,
+                "value": int(ti_cfg.get("rkc_stages", 6)),
+            },
+            {
+                "key": "pmg_enabled",
+                "label": "FAS p-Multigrid",
+                "unit": "mode",
+                "type": "select",
+                "options": ["off", "on"],
+                "value": "on" if pmg_cfg.get("enabled") else "off",
+            },
+            {
+                "key": "dual_time_dt",
+                "label": "BDF2 Dual-Time Step (0=off)",
+                "unit": "s",
+                "type": "number",
+                "min": 0.0,
+                "max": 10.0,
+                "step": 0.005,
+                "value": float(dt_cfg.get("dt_phys", 0.0)) if dt_cfg.get("enabled") else 0.0,
+            },
+            {
+                "key": "lts_enabled",
+                "label": "Bucketed Octree LTS",
+                "unit": "mode",
+                "type": "select",
+                "options": ["off", "on"],
+                "value": "on" if lts_cfg.get("enabled") else "off",
+            },
+            {
+                "key": "lts_order",
+                "label": "LTS RK Order",
+                "unit": "order",
+                "type": "select",
+                "options": ["2", "3"],
+                "value": str(int(lts_cfg.get("order", 2))),
+            },
+            {
+                "key": "lts_rebucket_interval",
+                "label": "LTS Rebucket Interval",
+                "unit": "steps",
+                "type": "int",
+                "min": 0,
+                "max": 500,
+                "value": int(lts_cfg.get("rebucket_interval", 0) or 0),
+            },
+            {
+                "key": "lts_flow_aware",
+                "label": "LTS Flow-Aware Rebucket",
+                "unit": "mode",
+                "type": "select",
+                "options": ["off", "on"],
+                "value": "on" if lts_cfg.get("flow_aware") else "off",
+            },
+            {
+                "key": "wafr_enabled",
+                "label": "WAFR Matrix-Free Mass",
+                "unit": "mode",
+                "type": "select",
+                "options": ["off", "on"],
+                "value": "on" if str(mass_cfg.get("type", "standard")) == "wafr" else "off",
+            },
+            {
                 "key": "max_steps",
                 "label": "Max Solver Steps",
                 "unit": "steps",
@@ -639,6 +721,23 @@ def export_ui_property_schema(cfg: dict[str, Any]) -> dict[str, list[dict[str, A
                 "type": "select",
                 "options": ["off", "adjoint"],
                 "value": "adjoint" if diff.get("enabled") else "off",
+            },
+            {
+                "key": "adjoint_mode",
+                "label": "Adjoint Method",
+                "unit": "mode",
+                "type": "select",
+                "options": list(ADJOINT_MODE_OPTIONS),
+                "value": str(adj_cfg.get("method", "discrete")),
+            },
+            {
+                "key": "revolve_slots",
+                "label": "Revolve Checkpoint Slots",
+                "unit": "slots",
+                "type": "int",
+                "min": 1,
+                "max": 256,
+                "value": int(adj_cfg.get("checkpoints", 8)),
             },
             {
                 "key": "cad_region",

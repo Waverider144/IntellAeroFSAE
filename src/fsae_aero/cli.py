@@ -320,9 +320,27 @@ def execute(args):
     if command == "pipeline":
         from .workflows.pipeline import EngineeringPipeline
 
-        cfg["mesh_mode"] = args.mesh_mode or cfg.get("mesh_mode", "fr_hp")
-        raw_ord = args.fr_order if getattr(args, "fr_order", None) is not None else cfg.get("fr_order", 2)
-        cfg["fr_order"] = max(2, int(raw_ord))
+        cfg = resolve_effective_config(
+            cfg,
+            cli_overrides={
+                "mesh_mode": args.mesh_mode,
+                "fr_order": args.fr_order,
+                "turb_model": args.turb_model,
+                "ground_bc": args.ground_bc,
+                "residual_interval": args.residual_interval,
+                "time_scheme": args.time_scheme,
+                "rkc_stages": args.rkc_stages,
+                "pmg": args.pmg,
+                "dual_time_dt": args.dual_time_dt,
+                "lts_order": args.lts_order,
+                "lts_rebucket_interval": args.lts_rebucket_interval,
+                "lts_flow_aware": args.lts_flow_aware,
+                "wafr": args.wafr,
+                "adjoint_mode": args.adjoint_mode,
+                "revolve_slots": args.revolve_slots,
+            },
+            backend=args.backend,
+        )
         cfg.setdefault("cad_opt", {}).update(
             {
                 "region": args.region,
@@ -534,15 +552,24 @@ def execute(args):
                 ride_height=float(cfg.get("fsi", {}).get("clearance", 0.027)),
                 orient=False,
             )
-        raw_ord = args.fr_order if getattr(args, "fr_order", None) is not None else cfg.get("fr_order", 2)
-        cfg["fr_order"] = max(2, int(raw_ord))
         cfg = resolve_effective_config(
             cfg,
             cli_overrides={
                 "mesh_mode": args.mesh_mode,
                 "fr_order": args.fr_order,
                 "turb_model": args.turb_model,
+                "ground_bc": args.ground_bc,
                 "residual_interval": args.residual_interval,
+                "time_scheme": args.time_scheme,
+                "rkc_stages": args.rkc_stages,
+                "pmg": args.pmg,
+                "dual_time_dt": args.dual_time_dt,
+                "lts_order": args.lts_order,
+                "lts_rebucket_interval": args.lts_rebucket_interval,
+                "lts_flow_aware": args.lts_flow_aware,
+                "wafr": args.wafr,
+                "adjoint_mode": args.adjoint_mode,
+                "revolve_slots": args.revolve_slots,
             },
             backend=args.backend,
         )
@@ -675,6 +702,30 @@ def main(argv=None):
         ),
         default=None,
     )
+    parser.add_argument(
+        "--ground-bc",
+        choices=("moving_wall", "stationary_wall", "slip"),
+        default=None,
+    )
+    parser.add_argument(
+        "--time-scheme",
+        choices=("ssprk3", "rk324", "rkc2"),
+        default=None,
+        help="Time integration / smoother scheme",
+    )
+    parser.add_argument("--rkc-stages", type=int, default=None)
+    parser.add_argument("--pmg", action="store_true", default=None, help="Enable FAS p-Multigrid")
+    parser.add_argument("--dual-time-dt", type=float, default=None, help="Enable BDF2 dual-time with physical dt")
+    parser.add_argument("--lts-order", type=int, choices=(2, 3), default=None, help="Enable bucketed octree LTS (order 2 or 3)")
+    parser.add_argument("--lts-rebucket-interval", type=int, default=None)
+    parser.add_argument("--lts-flow-aware", action="store_true", default=None)
+    parser.add_argument("--wafr", action="store_true", default=None, help="Enable matrix-free WAFR mass operator")
+    parser.add_argument(
+        "--adjoint-mode",
+        choices=("discrete", "ift", "revolve"),
+        default=None,
+    )
+    parser.add_argument("--revolve-slots", type=int, default=None)
     parser.add_argument("--mpi", action="store_true")
     parser.add_argument("--residual-interval", default=None)
     parser.add_argument("--mass-kg", type=float, default=270.0)

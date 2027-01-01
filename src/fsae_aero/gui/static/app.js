@@ -91,7 +91,12 @@
   };
 
   const PROP_LABELS_ZH = {
-    clearance: "前翼离地间隙", level: "八叉树加密层级", mesh_mode: "离散求解模式", fr_order: "FR 多项式阶数", speed: "来流与移动地面速度",
+    clearance: "前翼离地间隙", level: "八叉树加密层级", mesh_mode: "离散求解模式", fr_order: "FR 多项式阶数",
+    speed: "来流与移动地面速度", ground_bc: "地面边界条件", turb_model: "湍流模型",
+    time_scheme: "时间推进格式", rkc_stages: "RKC2 Chebyshev 阶数", pmg_enabled: "FAS p-多重网格",
+    dual_time_dt: "BDF2 双时间物理步长", lts_enabled: "分桶自适应局部时间步 (LTS)", lts_order: "LTS RK 阶数",
+    lts_rebucket_interval: "LTS 动态重分桶周期", lts_flow_aware: "LTS 流场自适应重分桶",
+    wafr_enabled: "WAFR 无矩阵权重质量算子", adjoint_mode: "伴随求解模式", revolve_slots: "Revolve 检查点槽位数",
     E0: "等效碳纤维弹性模量", diff_mode: "自动微分开关", maxiter: "最大优化迭代次数",
     cad_region: "CAD 目标区域", cad_opt_mode: "CAD 参数化模式", linear_solver: "伴随线性求解器",
     wheel_model: "旋转车轮模型", wheel_radius: "车轮外半径", wheel_width: "轮胎断面宽度",
@@ -107,7 +112,20 @@
     phys_solid: ["E0"],
     phys_wheel: ["wheel_model", "wheel_radius", "wheel_width"],
     phys_cooling: ["ags_opening", "fan_rpm", "radiator_D", "radiator_F"],
-    solvers: ["diff_mode", "max_steps", "residual_interval"],
+    solvers: [
+      "diff_mode",
+      "time_scheme",
+      "rkc_stages",
+      "pmg_enabled",
+      "dual_time_dt",
+      "lts_enabled",
+      "lts_order",
+      "lts_rebucket_interval",
+      "lts_flow_aware",
+      "wafr_enabled",
+      "max_steps",
+      "residual_interval",
+    ],
     sol_hw: ["residual_interval"],
     stopping: ["max_steps", "residual_interval"],
   };

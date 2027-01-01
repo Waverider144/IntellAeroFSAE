@@ -307,6 +307,63 @@ class EngineeringPipeline:
             if ms < 1 or ms > 50000:
                 raise ValueError("max_steps must be in 1..50000")
             self.cfg["steps"] = ms
+        elif key == "time_scheme":
+            ts = str(value).strip().lower()
+            if ts not in ("ssprk3", "rk324", "rkc2"):
+                raise ValueError("time_scheme must be ssprk3, rk324, or rkc2")
+            self.cfg.setdefault("time_integration", {})["scheme"] = ts
+        elif key == "rkc_stages":
+            st_cnt = int(value)
+            if not 2 <= st_cnt <= 20:
+                raise ValueError("rkc_stages must be in 2..20")
+            self.cfg.setdefault("time_integration", {})["rkc_stages"] = st_cnt
+        elif key == "pmg_enabled":
+            en = value if isinstance(value, bool) else str(value).strip().lower() in ("on", "true", "1", "yes")
+            if en and bool(self.cfg.get("lts", {}).get("enabled", False)):
+                raise ValueError("Explicit BucketedOctreeLTS and OctreePMGSolver cannot be active simultaneously")
+            self.cfg.setdefault("multigrid", {})["enabled"] = en
+        elif key == "dual_time_dt":
+            dt_v = validate_finite_float("dual_time_dt", value, min_val=0.0)
+            if dt_v > 0.0 and bool(self.cfg.get("lts", {}).get("enabled", False)):
+                raise ValueError("Explicit BucketedOctreeLTS and DualTimeBDF2 cannot be active simultaneously")
+            dt_d = self.cfg.setdefault("dual_time", {})
+            dt_d["enabled"] = dt_v > 0.0
+            if dt_v > 0.0:
+                dt_d["dt_phys"] = dt_v
+        elif key == "lts_enabled":
+            en = value if isinstance(value, bool) else str(value).strip().lower() in ("on", "true", "1", "yes")
+            if en and (
+                bool(self.cfg.get("dual_time", {}).get("enabled", False))
+                or bool(self.cfg.get("multigrid", {}).get("enabled", False))
+            ):
+                raise ValueError("Explicit BucketedOctreeLTS cannot be combined with DualTimeBDF2 or OctreePMGSolver")
+            self.cfg.setdefault("lts", {})["enabled"] = en
+        elif key == "lts_order":
+            lo = int(value)
+            if lo not in (2, 3):
+                raise ValueError("lts_order must be 2 or 3")
+            self.cfg.setdefault("lts", {})["order"] = lo
+        elif key == "lts_rebucket_interval":
+            riv = int(value)
+            if riv < 0 or riv > 500:
+                raise ValueError("lts_rebucket_interval must be in 0..500")
+            self.cfg.setdefault("lts", {})["rebucket_interval"] = riv
+        elif key == "lts_flow_aware":
+            en = value if isinstance(value, bool) else str(value).strip().lower() in ("on", "true", "1", "yes")
+            self.cfg.setdefault("lts", {})["flow_aware"] = en
+        elif key == "wafr_enabled":
+            en = value if isinstance(value, bool) else str(value).strip().lower() in ("on", "true", "1", "yes")
+            self.cfg.setdefault("mass_operator", {})["type"] = "wafr" if en else "standard"
+        elif key == "adjoint_mode":
+            am = str(value).strip().lower()
+            if am not in ("discrete", "ift", "revolve"):
+                raise ValueError("adjoint_mode must be discrete, ift, or revolve")
+            self.cfg.setdefault("adjoint", {})["method"] = am
+        elif key == "revolve_slots":
+            rs = int(value)
+            if not 1 <= rs <= 256:
+                raise ValueError("revolve_slots must be in 1..256")
+            self.cfg.setdefault("adjoint", {})["checkpoints"] = rs
         else:
             raise ValueError(f"unsupported editable parameter: {key}")
 
@@ -541,6 +598,8 @@ class EngineeringPipeline:
                         converged=bool(h_res.get("converged", False)),
                         solve_status=solve_status,
                         backend_used=h_res.get("backend_used"),
+                        time_scheme=h_res.get("time_scheme"),
+                        lts_stats=(h_res.get("qa") or {}).get("lts_stats"),
                     )
                     st.status = solve_status
                     self._log(

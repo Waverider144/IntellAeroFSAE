@@ -2636,12 +2636,15 @@ class HPAdaptiveACFRSolver:
         dt: float | None = None,
         rtol: float | None = None,
         atol: float | None = None,
+        time_scheme: str = "ssprk3",
+        rkc_stages: int = 6,
     ) -> dict[str, Any]:
         """Run ``n_steps`` pseudo-time steps and return honest status, residuals, forces, and bucket stats."""
         t0 = time.perf_counter()
         residuals: list[float] = []
         converged = False
         steps_executed = 0
+        scheme_norm = str(time_scheme or "ssprk3").strip().lower()
         if self.mode == "curved_hex" and self.cfg.use_pmg and self.pmg_solvers is not None:
             dt_eff = self.estimate_dt() if dt is None else float(dt)
             res_pmg = compat.dual_time_pmg.solve_ac_dual_time(
@@ -2661,15 +2664,26 @@ class HPAdaptiveACFRSolver:
             self.last_residual = res_pmg.final_res
             converged = bool(res_pmg.converged)
         else:
+            use_lsrk = scheme_norm in ("rk324", "rkc2", "rkc")
+            if use_lsrk and self.mode != "octree":
+                raise ValueError(f"time_scheme={time_scheme!r} is supported in mode='octree', got mode={self.mode!r}")
             if str(self.cfg.backend).lower() == "cuda" and rtol is None:
-                res_f = self.step_n(int(n_steps), dt=dt)
+                res_f = (
+                    self.step_lsrk_n(int(n_steps), scheme=scheme_norm, rkc_stages=int(rkc_stages), dt=dt)
+                    if use_lsrk
+                    else self.step_n(int(n_steps), dt=dt)
+                )
                 steps_executed = int(n_steps)
                 residuals.append(res_f)
                 self.sync_cuda_to_host()
             else:
                 r0: float | None = None
                 for _ in range(int(n_steps)):
-                    r = self.step(dt=dt)
+                    r = (
+                        self.step_lsrk_n(1, scheme=scheme_norm, rkc_stages=int(rkc_stages), dt=dt)
+                        if use_lsrk
+                        else self.step(dt=dt)
+                    )
                     steps_executed += 1
                     residuals.append(r)
                     if r0 is None:
@@ -2699,6 +2713,7 @@ class HPAdaptiveACFRSolver:
             "converged": converged,
             "equation_residuals": eq_res,
             "backend_used": str(self.cfg.backend).lower(),
+            "time_scheme": scheme_norm,
             "div_l2": div_l2,
             "CD": forces["CD"],
             "CL": forces["CL"],
@@ -2719,14 +2734,16 @@ class HPAdaptiveACFRSolver:
         rtol: float | None = None,
         adapt_cycles: int = 0,
         indicator_field: str = "auto",
+        time_scheme: str = "ssprk3",
+        rkc_stages: int = 6,
     ) -> dict[str, Any]:
         """Run forward solve with optional interleaved ``adapt_hp()`` cycles."""
         adapt_reports: list[HPAdaptationReport] = []
-        result = self.forward(n_steps=n_steps, dt=dt, rtol=rtol)
+        result = self.forward(n_steps=n_steps, dt=dt, rtol=rtol, time_scheme=time_scheme, rkc_stages=rkc_stages)
         for _ in range(int(adapt_cycles)):
             rep = self.adapt_hp(indicator_field=indicator_field)
             adapt_reports.append(rep)
-            result = self.forward(n_steps=n_steps, dt=dt, rtol=rtol)
+            result = self.forward(n_steps=n_steps, dt=dt, rtol=rtol, time_scheme=time_scheme, rkc_stages=rkc_stages)
         result["adapt_reports"] = adapt_reports
         return result
 

@@ -34,6 +34,9 @@ class LTSStats:
     rebucket_count: int = 0
     last_rebucket_reason: str = "init"
     topology_rebuilds: int = 1
+    backend_used: str = "cpu"
+    subset_rhs_calls: int = 0
+    host_device_bytes: int = 0
 
 
 class BucketedOctreeLTS:
@@ -93,6 +96,9 @@ class BucketedOctreeLTS:
         self._last_rebucket_reason = "init"
         self._last_rebucket_macro = 0
         self._topology_rebuilds = 0
+        self._backend_used = "cpu"
+        self._subset_rhs_calls = 0
+        self._host_device_bytes = 0
 
         self._rebuild_topology_cache()
         dts = solver._elem_dt_array(self.cfl, flow_aware=self.flow_aware)
@@ -209,16 +215,19 @@ class BucketedOctreeLTS:
         bnd_idx_map = self._bnd_idx_map
         mort_idx_map = self._mort_idx_map
         self.gpu_subset_meta = []
+        self.gpu_intra_subset_meta = []
         for b in range(self.n_buckets):
             act = self.bucket_elems[b].tolist()
             act_s = set(act)
             nbr_s: set[int] = set()
-            c_ids = [conf_idx_map[p] for p in self.intra_conf[b]]
+            intra_c_ids = [conf_idx_map[p] for p in self.intra_conf[b]]
+            c_ids = list(intra_c_ids)
             for el, fl, er, fr, is_el_fine in self.cross_conf[b]:
                 c_ids.append(conf_idx_map[(el, fl, er, fr)])
                 nbr_s.add(er if is_el_fine else el)
             b_ids = [bnd_idx_map[f] for f in self.intra_bnd[b]]
-            m_ids = [mort_idx_map[p] for p in self.intra_mortar[b]]
+            intra_m_ids = [mort_idx_map[p] for p in self.intra_mortar[b]]
+            m_ids = list(intra_m_ids)
             for ec, fc, ef, ff, sa, sb, is_h, is_ec_fine in self.cross_mortar[b]:
                 m_ids.append(mort_idx_map[(ec, fc, ef, ff, sa, sb, is_h)])
                 nbr_s.add(ef if is_ec_fine else ec)
@@ -231,6 +240,15 @@ class BucketedOctreeLTS:
                     np.asarray(c_ids, dtype=np.int32),
                     np.asarray(b_ids, dtype=np.int32),
                     np.asarray(m_ids, dtype=np.int32),
+                )
+            )
+            self.gpu_intra_subset_meta.append(
+                (
+                    np.asarray(act, dtype=np.int32),
+                    len(act),
+                    np.asarray(intra_c_ids, dtype=np.int32),
+                    np.asarray(b_ids, dtype=np.int32),
+                    np.asarray(intra_m_ids, dtype=np.int32),
                 )
             )
 
@@ -355,6 +373,22 @@ class BucketedOctreeLTS:
         slv._apply_element_volume_sources(e, u, rhs, nu=nu)
         return rhs, (Fx, Fy, Fz), vgrads, (nu_eff if use_les else None), grads
 
+    def _can_use_cuda_subset(self) -> bool:
+        """Return True when octree LTS intra-bucket RHS can execute via resident GPU subset kernel."""
+        slv = self.solver
+        if str(slv.cfg.backend).lower() != "cuda":
+            return False
+        ext = compat.extension()
+        if not (ext.fsae_cuda_enabled() and ext.fsae_octree_fr_cuda_available()):
+            return False
+        if len(slv.orders) == 0 or int(np.min(slv.orders)) < 3 or int(np.max(slv.orders)) > 4:
+            return False
+        if slv._elem_rad and any(slv._elem_rad):
+            return False
+        if getattr(slv.cfg, "cornering", None) is not None or bool(getattr(slv.cfg, "wheels", ())):
+            return False
+        return True
+
     def _eval_bucket_rhs(
         self,
         b: int,
@@ -377,107 +411,134 @@ class BucketedOctreeLTS:
         if not act:
             return {}
 
-        # Active + 1-ring cross-neighbors needed for interface fluxes
-        needed: set[int] = set(act)
-        for el, _, er, _, is_el_fine in self.cross_conf[b]:
-            needed.add(er if is_el_fine else el)
-        for ec, _, ef, _, _, _, _, is_ec_fine in self.cross_mortar[b]:
-            needed.add(ef if is_ec_fine else ec)
+        cross_needed: set[int] = set()
+        for el, _, er, _, _ in self.cross_conf[b]:
+            cross_needed.add(el)
+            cross_needed.add(er)
+        for ec, _, ef, _, _, _, _, _ in self.cross_mortar[b]:
+            cross_needed.add(ec)
+            cross_needed.add(ef)
         for el, _, er, _, is_el_fine in self.cross_conf_coarse[b]:
-            needed.add(er if is_el_fine else el)
+            cross_needed.add(er if is_el_fine else el)
         for ec, _, ef, _, _, _, _, is_ec_fine in self.cross_mortar_coarse[b]:
-            needed.add(ef if is_ec_fine else ec)
+            cross_needed.add(ef if is_ec_fine else ec)
 
+        use_cuda_sub = self._can_use_cuda_subset()
         rhs_map: dict[int, np.ndarray] = {}
         flux_map: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
         vg_map: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray] | None] = {}
         nu_map: dict[int, np.ndarray | None] = {}
-        for e in needed:
-            r_e, fl_e, vg_e, nu_e, _ = self._compute_elem_fields(
-                e, states[e], use_visc=use_visc, use_les=use_les, turb_mode=turb_mode, nu=nu, zeta=zeta
+
+        if use_cuda_sub:
+            handle = slv._ensure_cuda_handle()
+            slv.states = states
+            handle.upload_states()
+            act_arr, n_wr, c_intra, b_intra, m_intra = self.gpu_intra_subset_meta[b]
+            rhs_sub = handle.eval_rhs_subset(
+                act_arr, n_wr, c_intra, b_intra, m_intra, return_host=True
             )
-            flux_map[e] = fl_e
-            vg_map[e] = vg_e
-            nu_map[e] = nu_e
-            if e in self.bucket_set[b]:
-                rhs_map[e] = r_e
+            self._subset_rhs_calls += 1
+            # Upload full stage states + download RHS subset array
+            self._host_device_bytes += 2 * 4 * int(handle.total_nodes) * 4
+            self._backend_used = "cuda"
+            for e in act:
+                rhs_map[e] = rhs_sub[e]
+            for e in cross_needed:
+                _, fl_e, vg_e, nu_e, _ = self._compute_elem_fields(
+                    e, states[e], use_visc=use_visc, use_les=use_les, turb_mode=turb_mode, nu=nu, zeta=zeta
+                )
+                flux_map[e] = fl_e
+                vg_map[e] = vg_e
+                nu_map[e] = nu_e
+        else:
+            self._backend_used = "cpu"
+            needed: set[int] = set(act) | cross_needed
+            for e in needed:
+                r_e, fl_e, vg_e, nu_e, _ = self._compute_elem_fields(
+                    e, states[e], use_visc=use_visc, use_les=use_les, turb_mode=turb_mode, nu=nu, zeta=zeta
+                )
+                flux_map[e] = fl_e
+                vg_map[e] = vg_e
+                nu_map[e] = nu_e
+                if e in self.bucket_set[b]:
+                    rhs_map[e] = r_e
 
-        # 1. Intra-bucket conforming faces
-        for el, fl, er, fr in self.intra_conf[b]:
-            p = int(slv.orders[el])
-            line, lL, lR, _ = slv._ops(p)
-            ul, ur = states[el], states[er]
-            ql = _extract_face(ul, fl) if is_gll else _interp_face(ul, fl, line.rL, line.rR)
-            qr = _extract_face(ur, fr) if is_gll else _interp_face(ur, fr, line.rL, line.rR)
-            n_sJ = slv._face_n_sJ(el, fl)
-            psi = _ac_point_flux_sJ(ql, qr, n_sJ, zeta, flux_type)
-            ax = fl // 2
-            Fcl = flux_map[el][ax]
-            Fcr = flux_map[er][fr // 2]
-            fvol_l = _extract_face(Fcl, fl) if is_gll else _interp_face(Fcl, fl, line.rL, line.rR)
-            fvol_r = _extract_face(Fcr, fr) if is_gll else _interp_face(Fcr, fr, line.rL, line.rR)
-            ns_l = n_sJ[ax]
-            ns_r = slv._face_n_sJ(er, fr)[fr // 2]
-            fvol_l_sJ = fvol_l * ns_l[None]
-            fvol_r_sJ = fvol_r * ns_r[None]
-            if use_visc and vg_map[el] is not None and vg_map[er] is not None:
-                gl_f = _extract_face(vg_map[el][ax], fl) if is_gll else _interp_face(vg_map[el][ax], fl, line.rL, line.rR)
-                gr_f = _extract_face(vg_map[er][fr // 2], fr) if is_gll else _interp_face(vg_map[er][fr // 2], fr, line.rL, line.rR)
-                sJ = np.maximum(np.abs(ns_l), 1e-30)
-                if use_les and nu_map[el] is not None and nu_map[er] is not None:
-                    nl_f = _extract_face(nu_map[el][None], fl)[0] if is_gll else _interp_face(nu_map[el][None], fl, line.rL, line.rR)[0]
-                    nr_f = _extract_face(nu_map[er][None], fr)[0] if is_gll else _interp_face(nu_map[er][None], fr, line.rL, line.rR)[0]
-                    nu_face = 0.5 * (nl_f + nr_f)
-                else:
-                    nu_face = nu
-                tau_v = nu_face * float((p + 1) ** 2) / max(float(slv._elem_dxyz[el, ax]), 1e-12)
-                psi[1:4] += -0.5 * (gl_f + gr_f) * ns_l[None] + tau_v * (ql[1:4] - qr[1:4]) * sJ[None]
-                fvol_l_sJ[1:4] += -gl_f * ns_l[None]
-                fvol_r_sJ[1:4] += -gr_f * ns_r[None]
-            _add_face_lift(rhs_map[el], fl, psi - fvol_l_sJ, lL if fl % 2 == 0 else lR, float(slv._elem_inv_J[el]))
-            _add_face_lift(rhs_map[er], fr, (-psi) - fvol_r_sJ, lL if fr % 2 == 0 else lR, float(slv._elem_inv_J[er]))
+            # 1. Intra-bucket conforming faces
+            for el, fl, er, fr in self.intra_conf[b]:
+                p = int(slv.orders[el])
+                line, lL, lR, _ = slv._ops(p)
+                ul, ur = states[el], states[er]
+                ql = _extract_face(ul, fl) if is_gll else _interp_face(ul, fl, line.rL, line.rR)
+                qr = _extract_face(ur, fr) if is_gll else _interp_face(ur, fr, line.rL, line.rR)
+                n_sJ = slv._face_n_sJ(el, fl)
+                psi = _ac_point_flux_sJ(ql, qr, n_sJ, zeta, flux_type)
+                ax = fl // 2
+                Fcl = flux_map[el][ax]
+                Fcr = flux_map[er][fr // 2]
+                fvol_l = _extract_face(Fcl, fl) if is_gll else _interp_face(Fcl, fl, line.rL, line.rR)
+                fvol_r = _extract_face(Fcr, fr) if is_gll else _interp_face(Fcr, fr, line.rL, line.rR)
+                ns_l = n_sJ[ax]
+                ns_r = slv._face_n_sJ(er, fr)[fr // 2]
+                fvol_l_sJ = fvol_l * ns_l[None]
+                fvol_r_sJ = fvol_r * ns_r[None]
+                if use_visc and vg_map[el] is not None and vg_map[er] is not None:
+                    gl_f = _extract_face(vg_map[el][ax], fl) if is_gll else _interp_face(vg_map[el][ax], fl, line.rL, line.rR)
+                    gr_f = _extract_face(vg_map[er][fr // 2], fr) if is_gll else _interp_face(vg_map[er][fr // 2], fr, line.rL, line.rR)
+                    sJ = np.maximum(np.abs(ns_l), 1e-30)
+                    if use_les and nu_map[el] is not None and nu_map[er] is not None:
+                        nl_f = _extract_face(nu_map[el][None], fl)[0] if is_gll else _interp_face(nu_map[el][None], fl, line.rL, line.rR)[0]
+                        nr_f = _extract_face(nu_map[er][None], fr)[0] if is_gll else _interp_face(nu_map[er][None], fr, line.rL, line.rR)[0]
+                        nu_face = 0.5 * (nl_f + nr_f)
+                    else:
+                        nu_face = nu
+                    tau_v = nu_face * float((p + 1) ** 2) / max(float(slv._elem_dxyz[el, ax]), 1e-12)
+                    psi[1:4] += -0.5 * (gl_f + gr_f) * ns_l[None] + tau_v * (ql[1:4] - qr[1:4]) * sJ[None]
+                    fvol_l_sJ[1:4] += -gl_f * ns_l[None]
+                    fvol_r_sJ[1:4] += -gr_f * ns_r[None]
+                _add_face_lift(rhs_map[el], fl, psi - fvol_l_sJ, lL if fl % 2 == 0 else lR, float(slv._elem_inv_J[el]))
+                _add_face_lift(rhs_map[er], fr, (-psi) - fvol_r_sJ, lL if fr % 2 == 0 else lR, float(slv._elem_inv_J[er]))
 
-        # 2. Boundary faces of bucket b
-        for e, f, bc_id in self.intra_bnd[b]:
-            p = int(slv.orders[e])
-            line, lL, lR, _ = slv._ops(p)
-            ql = _extract_face(states[e], f) if is_gll else _interp_face(states[e], f, line.rL, line.rR)
-            n_sJ = slv._face_n_sJ(e, f)
-            sJ = np.maximum(np.linalg.norm(n_sJ, axis=0), 1e-30)
-            n_hat = n_sJ / sJ[None]
-            wall_v_eff = (
-                (float(slv.cfg.ground_speed), 0.0, 0.0)
-                if (f == 4 and bc_id == 2 and slv.cfg.ground_speed != 0.0)
-                else slv.cfg.wall_vel
-            )
-            qr = _bc_ghost_state_batch(
-                ql[None],
-                n_hat[None],
-                bc_id,
-                inlet_vel=slv.cfg.inlet_vel,
-                wall_vel=wall_v_eff,
-                p_out=slv.cfg.p_out,
-            )[0]
-            psi = _ac_point_flux_sJ(ql, qr, n_sJ, zeta, flux_type)
-            ax = f // 2
-            Fc = flux_map[e][ax]
-            fvol = _extract_face(Fc, f) if is_gll else _interp_face(Fc, f, line.rL, line.rR)
-            ns = n_sJ[ax]
-            fvol_sJ = fvol * ns[None]
-            if use_visc and vg_map[e] is not None:
-                g_f = _extract_face(vg_map[e][ax], f) if is_gll else _interp_face(vg_map[e][ax], f, line.rL, line.rR)
-                if use_les and nu_map[e] is not None:
-                    nu_f = _extract_face(nu_map[e][None], f)[0] if is_gll else _interp_face(nu_map[e][None], f, line.rL, line.rR)[0]
-                else:
-                    nu_f = nu
-                tau_v = nu_f * float((p + 1) ** 2) / max(float(slv._elem_dxyz[e, ax]), 1e-12)
-                psi[1:4] += -g_f * ns[None] + tau_v * (ql[1:4] - qr[1:4]) * sJ[None]
-                fvol_sJ[1:4] += -g_f * ns[None]
-            _add_face_lift(rhs_map[e], f, psi - fvol_sJ, lL if f % 2 == 0 else lR, float(slv._elem_inv_J[e]))
+            # 2. Boundary faces of bucket b
+            for e, f, bc_id in self.intra_bnd[b]:
+                p = int(slv.orders[e])
+                line, lL, lR, _ = slv._ops(p)
+                ql = _extract_face(states[e], f) if is_gll else _interp_face(states[e], f, line.rL, line.rR)
+                n_sJ = slv._face_n_sJ(e, f)
+                sJ = np.maximum(np.linalg.norm(n_sJ, axis=0), 1e-30)
+                n_hat = n_sJ / sJ[None]
+                wall_v_eff = (
+                    (float(slv.cfg.ground_speed), 0.0, 0.0)
+                    if (f == 4 and bc_id == 2 and slv.cfg.ground_speed != 0.0)
+                    else slv.cfg.wall_vel
+                )
+                qr = _bc_ghost_state_batch(
+                    ql[None],
+                    n_hat[None],
+                    bc_id,
+                    inlet_vel=slv.cfg.inlet_vel,
+                    wall_vel=wall_v_eff,
+                    p_out=slv.cfg.p_out,
+                )[0]
+                psi = _ac_point_flux_sJ(ql, qr, n_sJ, zeta, flux_type)
+                ax = f // 2
+                Fc = flux_map[e][ax]
+                fvol = _extract_face(Fc, f) if is_gll else _interp_face(Fc, f, line.rL, line.rR)
+                ns = n_sJ[ax]
+                fvol_sJ = fvol * ns[None]
+                if use_visc and vg_map[e] is not None:
+                    g_f = _extract_face(vg_map[e][ax], f) if is_gll else _interp_face(vg_map[e][ax], f, line.rL, line.rR)
+                    if use_les and nu_map[e] is not None:
+                        nu_f = _extract_face(nu_map[e][None], f)[0] if is_gll else _interp_face(nu_map[e][None], f, line.rL, line.rR)[0]
+                    else:
+                        nu_f = nu
+                    tau_v = nu_f * float((p + 1) ** 2) / max(float(slv._elem_dxyz[e, ax]), 1e-12)
+                    psi[1:4] += -g_f * ns[None] + tau_v * (ql[1:4] - qr[1:4]) * sJ[None]
+                    fvol_sJ[1:4] += -g_f * ns[None]
+                _add_face_lift(rhs_map[e], f, psi - fvol_sJ, lL if f % 2 == 0 else lR, float(slv._elem_inv_J[e]))
 
-        # 3. Intra-bucket mortar faces
-        for ec, fc, ef, ff, sa, sb, is_h in self.intra_mortar[b]:
-            self._eval_mortar_pair(ec, fc, ef, ff, sa, sb, is_h, states, flux_map, vg_map, nu_map, rhs_map)
+            # 3. Intra-bucket mortar faces
+            for ec, fc, ef, ff, sa, sb, is_h in self.intra_mortar[b]:
+                self._eval_mortar_pair(ec, fc, ef, ff, sa, sb, is_h, states, flux_map, vg_map, nu_map, rhs_map)
 
         # 4. Cross-bucket faces where b is the FINE side: update fine RHS & deposit Riemann flux into coarse phi_accum
         for el, fl, er, fr, is_el_fine in self.cross_conf[b]:
@@ -793,4 +854,7 @@ class BucketedOctreeLTS:
             rebucket_count=int(self._rebucket_count),
             last_rebucket_reason=str(self._last_rebucket_reason),
             topology_rebuilds=int(self._topology_rebuilds),
+            backend_used=str(self._backend_used),
+            subset_rhs_calls=int(self._subset_rhs_calls),
+            host_device_bytes=int(self._host_device_bytes),
         )
