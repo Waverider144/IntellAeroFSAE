@@ -91,6 +91,13 @@ def sobolev_smooth_gradient(
     A = (M + eps * K).tocsr()
     rhs = M @ g
 
+    def _solve_cg(mat, rhs_arr: np.ndarray, precond) -> np.ndarray:
+        if rhs_arr.ndim == 1:
+            sol, _ = cg(mat, rhs_arr, rtol=rtol, M=precond)
+            return sol
+        cols = [cg(mat, rhs_arr[:, c], rtol=rtol, M=precond)[0] for c in range(rhs_arr.shape[1])]
+        return np.column_stack(cols)
+
     if np.any(fm):
         free = ~fm
         if not np.any(free):
@@ -99,15 +106,14 @@ def sobolev_smooth_gradient(
         rhs_free = rhs[free]
         m_diag = np.maximum(A_free.diagonal(), 1e-18)
         precond = sparse.linalg.LinearOperator(A_free.shape, matvec=lambda x: x / m_diag)
-        sol_free, _ = cg(A_free, rhs_free, rtol=rtol, M=precond)
+        sol_free = _solve_cg(A_free, rhs_free, precond)
         out = np.zeros_like(g)
         out[free] = sol_free
         return out
 
     m_diag = np.maximum(A.diagonal(), 1e-18)
     precond = sparse.linalg.LinearOperator(A.shape, matvec=lambda x: x / m_diag)
-    out, _ = cg(A, rhs, rtol=rtol, M=precond)
-    return out
+    return _solve_cg(A, rhs, precond)
 
 
 def project_sensitivity_to_modes(

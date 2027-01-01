@@ -2,10 +2,10 @@
   "schema_version": "intellaero-fsae.repo-dag/1",
   "meta": {
     "project": "IntellAero-FSAE",
-    "python_module_count": 97,
-    "internal_edge_count": 259,
+    "python_module_count": 98,
+    "internal_edge_count": 260,
     "cycle_count": 0,
-    "test_file_count": 44,
+    "test_file_count": 45,
     "hard_invariants": [
       "Approach 2A boundary: ONLY src/fsae_aero/compat.py may import intellfoam (enforced by tests/test_repo_hygiene_2a.py).",
       "Zero-overhead AD switch: --diff off bypasses adjoint allocations and solves completely.",
@@ -65,6 +65,7 @@
       "fsae_aero.optim.driver",
       "fsae_aero.optim.fsi_adjoint",
       "fsae_aero.optim.guardrails",
+      "fsae_aero.optim.hybrid_ego",
       "fsae_aero.optim.oem_objectives",
       "fsae_aero.optim.parameterization",
       "fsae_aero.optim.sobolev_smoother",
@@ -523,6 +524,10 @@
     {
       "from": "fsae_aero.optim",
       "to": "fsae_aero.optim.guardrails"
+    },
+    {
+      "from": "fsae_aero.optim",
+      "to": "fsae_aero.optim.hybrid_ego"
     },
     {
       "from": "fsae_aero.optim",
@@ -1249,7 +1254,7 @@
       "id": "fsae_aero.cli",
       "path": "src/fsae_aero/cli.py",
       "layer": "L6_cli_gui",
-      "lines": 841,
+      "lines": 874,
       "docstring": "Command line and schema for wing sections and embedded 3D wings.",
       "classes": [
         "Parser"
@@ -1432,7 +1437,7 @@
       "id": "fsae_aero.config_schema",
       "path": "src/fsae_aero/config_schema.py",
       "layer": "L0_boundary",
-      "lines": 788,
+      "lines": 825,
       "docstring": "Single source of truth for IntellAero-FSAE case configuration, validation, and UI metadata.",
       "classes": [],
       "public_functions": [
@@ -1459,7 +1464,8 @@
       ],
       "related_tests": [
         "tests/test_phase_b_config_physics_hardening.py",
-        "tests/test_phase_c_t1_t4_product_integration.py"
+        "tests/test_phase_c_t1_t4_product_integration.py",
+        "tests/test_phase_p2_hybrid_ego_and_class_a.py"
       ]
     },
     {
@@ -1503,6 +1509,7 @@
         "tests/test_hp_ac_fr_solver.py",
         "tests/test_phase_a_p0_remediation.py",
         "tests/test_phase_b_config_physics_hardening.py",
+        "tests/test_phase_p2_hybrid_ego_and_class_a.py",
         "tests/test_qt_gl_viewport.py",
         "tests/test_r1_rotating_wheel.py",
         "tests/test_time_integrators_t1_t4.py"
@@ -1727,6 +1734,7 @@
         "tests/test_phase_c_t1_t4_product_integration.py",
         "tests/test_phase_p0_opt_guardrails.py",
         "tests/test_phase_p1_oem_objectives_and_tales.py",
+        "tests/test_phase_p2_hybrid_ego_and_class_a.py",
         "tests/test_r1_rotating_wheel.py",
         "tests/test_time_integrators_t1_t4.py"
       ]
@@ -1896,7 +1904,7 @@
       "id": "fsae_aero.gui.qt_app.i18n",
       "path": "src/fsae_aero/gui/qt_app/i18n.py",
       "layer": "L6_cli_gui",
-      "lines": 196,
+      "lines": 200,
       "docstring": "Bilingual ZH/EN strings and property labels for the Qt + OpenGL Studio.",
       "classes": [],
       "public_functions": [
@@ -2109,7 +2117,7 @@
       "id": "fsae_aero.optim",
       "path": "src/fsae_aero/optim/__init__.py",
       "layer": "L4_optim_post_validation",
-      "lines": 96,
+      "lines": 106,
       "docstring": "Independent shape maps and constrained aerostructural optimization.",
       "classes": [],
       "public_functions": [],
@@ -2118,6 +2126,7 @@
         "fsae_aero.optim.driver",
         "fsae_aero.optim.fsi_adjoint",
         "fsae_aero.optim.guardrails",
+        "fsae_aero.optim.hybrid_ego",
         "fsae_aero.optim.oem_objectives",
         "fsae_aero.optim.parameterization",
         "fsae_aero.optim.sobolev_smoother"
@@ -2134,6 +2143,7 @@
         "tests/test_phase_b_config_physics_hardening.py",
         "tests/test_phase_p0_opt_guardrails.py",
         "tests/test_phase_p1_oem_objectives_and_tales.py",
+        "tests/test_phase_p2_hybrid_ego_and_class_a.py",
         "tests/test_time_integrators_t1_t4.py",
         "tests/test_tolerance_sensitivity.py"
       ]
@@ -2244,6 +2254,25 @@
       "related_tests": []
     },
     {
+      "id": "fsae_aero.optim.hybrid_ego",
+      "path": "src/fsae_aero/optim/hybrid_ego.py",
+      "layer": "L4_optim_post_validation",
+      "lines": 321,
+      "docstring": "Hybrid Adjoint-Screened Variable Reduction & Constrained Matérn-5/2 Kriging EGO.",
+      "classes": [
+        "ScreeningReport",
+        "AdjointVariableScreener",
+        "EGOResult",
+        "ConstrainedKrigingEGO"
+      ],
+      "public_functions": [],
+      "imports_internal": [],
+      "imported_by": [
+        "fsae_aero.optim"
+      ],
+      "related_tests": []
+    },
+    {
       "id": "fsae_aero.optim.oem_objectives",
       "path": "src/fsae_aero/optim/oem_objectives.py",
       "layer": "L4_optim_post_validation",
@@ -2290,7 +2319,7 @@
       "id": "fsae_aero.optim.sobolev_smoother",
       "path": "src/fsae_aero/optim/sobolev_smoother.py",
       "layer": "L4_optim_post_validation",
-      "lines": 224,
+      "lines": 230,
       "docstring": "Surface Sobolev (H^1) adjoint gradient smoothing and CAD/tolerance mode projection.",
       "classes": [],
       "public_functions": [
@@ -3336,7 +3365,7 @@
       "id": "fsae_aero.workflows.cad_optimize",
       "path": "src/fsae_aero/workflows/cad_optimize.py",
       "layer": "L5_workflows",
-      "lines": 217,
+      "lines": 311,
       "docstring": "Local CAD component parametric adjoint optimization (FFDCage & Rigid Rig) + STL/VTU export.",
       "classes": [],
       "public_functions": [
@@ -3353,7 +3382,8 @@
         "fsae_aero.workflows.pipeline"
       ],
       "related_tests": [
-        "tests/test_fr_adjoint.py"
+        "tests/test_fr_adjoint.py",
+        "tests/test_phase_p2_hybrid_ego_and_class_a.py"
       ]
     },
     {
@@ -3499,7 +3529,7 @@
       "id": "fsae_aero.workflows.pipeline",
       "path": "src/fsae_aero/workflows/pipeline.py",
       "layer": "L5_workflows",
-      "lines": 1444,
+      "lines": 1467,
       "docstring": "7-stage aerostructural engineering pipeline with downstream dirty tracking.",
       "classes": [
         "EngineeringPipeline"
@@ -3541,6 +3571,7 @@
         "tests/test_fr_phase_f4.py",
         "tests/test_phase_b_config_physics_hardening.py",
         "tests/test_phase_c_t1_t4_product_integration.py",
+        "tests/test_phase_p2_hybrid_ego_and_class_a.py",
         "tests/test_pipeline_gui_showcase.py"
       ]
     },
@@ -3809,11 +3840,11 @@
     },
     {
       "path": "src/fsae_aero/gui/static/app.js",
-      "lines": 1698
+      "lines": 1700
     },
     {
       "path": "src/fsae_aero/workflows/pipeline.py",
-      "lines": 1444
+      "lines": 1467
     },
     {
       "path": "src/fsae_aero/geometry/hex_bl_gen.py",
@@ -3824,6 +3855,10 @@
       "lines": 944
     },
     {
+      "path": "src/fsae_aero/cli.py",
+      "lines": 874
+    },
+    {
       "path": "src/fsae_aero/geometry/cutcell_builder.py",
       "lines": 872
     },
@@ -3832,20 +3867,16 @@
       "lines": 860
     },
     {
-      "path": "src/fsae_aero/cli.py",
-      "lines": 841
-    },
-    {
       "path": "src/fsae_aero/gui/static/style.css",
       "lines": 826
     },
     {
-      "path": "src/fsae_aero/gui/qt_app/main_window.py",
-      "lines": 811
+      "path": "src/fsae_aero/config_schema.py",
+      "lines": 825
     },
     {
-      "path": "src/fsae_aero/config_schema.py",
-      "lines": 788
+      "path": "src/fsae_aero/gui/qt_app/main_window.py",
+      "lines": 811
     },
     {
       "path": "src/fsae_aero/parallel/distributed_fr.py",
@@ -3890,6 +3921,7 @@
     "tests/test_phase_c_t1_t4_product_integration.py",
     "tests/test_phase_p0_opt_guardrails.py",
     "tests/test_phase_p1_oem_objectives_and_tales.py",
+    "tests/test_phase_p2_hybrid_ego_and_class_a.py",
     "tests/test_pipeline_gui_showcase.py",
     "tests/test_postprocessing_suite.py",
     "tests/test_qt_e2e_pipeline.py",

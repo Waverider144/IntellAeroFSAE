@@ -37,6 +37,12 @@ from .guardrails import (
     ks_min,
     preflight_optimization_audit,
 )
+from .hybrid_ego import (
+    AdjointVariableScreener,
+    ConstrainedKrigingEGO,
+    EGOResult,
+    ScreeningReport,
+)
 from .parameterization import (
     CamberThicknessCST,
     CompositeAeroStructParam,
@@ -53,8 +59,11 @@ from .sobolev_smoother import (
 )
 
 __all__ = [
+    "AdjointVariableScreener",
     "CamberThicknessCST",
+    "ConstrainedKrigingEGO",
     "CoupledFSIAdjoint",
+    "EGOResult",
     "FRCoupledFSIAdjoint",
     "FRRigidAeroAdjoint",
     "GeometricGuardrailSet",
@@ -66,6 +75,7 @@ __all__ = [
     "RevolveCheckpointer",
     "RevolveStats",
     "RigidAeroAdjoint",
+    "ScreeningReport",
     "TimeAveragedLESAdjoint",
     "TimeAveragedLESAdjointResult",
     "TrustRegionDecision",

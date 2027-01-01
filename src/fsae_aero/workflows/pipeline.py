@@ -281,6 +281,24 @@ class EngineeringPipeline:
             if not 1 <= rs <= 256:
                 raise ValueError("revolve_slots must be in 1..256")
             self.cfg.setdefault("adjoint", {})["checkpoints"] = rs
+        elif key == "opt_recipe":
+            rec = str(value).strip().lower()
+            if rec not in ("fsae_downforce", "oem_drag", "custom"):
+                raise ValueError("opt_recipe must be fsae_downforce, oem_drag, or custom")
+            self.cfg.setdefault("cad_opt", {})["recipe"] = rec
+        elif key == "opt_strategy":
+            strat = str(value).strip().lower()
+            if strat not in ("adjoint_sqp", "adjoint_ego", "sensitivity_map_only"):
+                raise ValueError("opt_strategy must be adjoint_sqp, adjoint_ego, or sensitivity_map_only")
+            self.cfg.setdefault("cad_opt", {})["strategy"] = strat
+        elif key == "wad_mode":
+            wm = str(value).strip().lower()
+            if wm not in ("off", "oem_3pt", "sae_j1252_6pt"):
+                raise ValueError("wad_mode must be off, oem_3pt, or sae_j1252_6pt")
+            self.cfg.setdefault("cad_opt", {})["wad_mode"] = wm
+        elif key == "max_step_mm":
+            ms_mm = validate_finite_float("max_step_mm", value, positive_only=True, max_val=50.0)
+            self.cfg.setdefault("cad_opt", {})["max_step_mm"] = ms_mm
         else:
             raise ValueError(f"unsupported editable parameter: {key}")
 
@@ -715,6 +733,11 @@ class EngineeringPipeline:
                         mode=mode,
                         maxiter=maxiter,
                         linear_solver=lin_solver,
+                        p_init=max(2, int(self.cfg.get("fr_order", 2))),
+                        recipe=str(cad_opt.get("recipe", "fsae_downforce")),
+                        opt_strategy=str(cad_opt.get("strategy", "adjoint_sqp")),
+                        wad_mode=str(cad_opt.get("wad_mode", "off")),
+                        max_step_mm=float(cad_opt.get("max_step_mm", 5.0)),
                         output_dir=self.output_dir / "optimization",
                     )
                     opt_verts = cad_res["optimized_vertices"]

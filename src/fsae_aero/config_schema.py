@@ -31,6 +31,9 @@ TURB_MODEL_OPTIONS: tuple[str, ...] = (
 GROUND_BC_OPTIONS: tuple[str, ...] = ("moving_wall", "stationary_wall", "slip")
 TIME_SCHEME_OPTIONS: tuple[str, ...] = ("ssprk3", "rk324", "rkc2")
 ADJOINT_MODE_OPTIONS: tuple[str, ...] = ("discrete", "ift", "revolve")
+OPT_RECIPE_OPTIONS: tuple[str, ...] = ("fsae_downforce", "oem_drag", "custom")
+OPT_STRATEGY_OPTIONS: tuple[str, ...] = ("adjoint_sqp", "adjoint_ego", "sensitivity_map_only")
+WAD_MODE_OPTIONS: tuple[str, ...] = ("off", "oem_3pt", "sae_j1252_6pt")
 
 _TWO_EQ_SST_MODELS: tuple[str, ...] = (
     "sst",
@@ -771,6 +774,40 @@ def export_ui_property_schema(cfg: dict[str, Any]) -> dict[str, list[dict[str, A
                 "min": 1,
                 "max": 50,
                 "value": int(opt.get("maxiter", 4)),
+            },
+            {
+                "key": "opt_recipe",
+                "label": "Optimization Recipe",
+                "unit": "recipe",
+                "type": "select",
+                "options": list(OPT_RECIPE_OPTIONS),
+                "value": str(cad_opt.get("recipe", "fsae_downforce")),
+            },
+            {
+                "key": "opt_strategy",
+                "label": "Optimization Strategy",
+                "unit": "strategy",
+                "type": "select",
+                "options": list(OPT_STRATEGY_OPTIONS),
+                "value": str(cad_opt.get("strategy", "adjoint_sqp")),
+            },
+            {
+                "key": "wad_mode",
+                "label": "WAD Multi-Yaw Mode",
+                "unit": "wad",
+                "type": "select",
+                "options": list(WAD_MODE_OPTIONS),
+                "value": str(cad_opt.get("wad_mode", "off")),
+            },
+            {
+                "key": "max_step_mm",
+                "label": "Trust-Region Max Step",
+                "unit": "mm",
+                "type": "number",
+                "min": 0.1,
+                "max": 50.0,
+                "step": 0.5,
+                "value": float(cad_opt.get("max_step_mm", 5.0)),
             },
         ],
         "report": [

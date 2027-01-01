@@ -99,6 +99,8 @@
     wafr_enabled: "WAFR 无矩阵权重质量算子", adjoint_mode: "伴随求解模式", revolve_slots: "Revolve 检查点槽位数",
     E0: "等效碳纤维弹性模量", diff_mode: "自动微分开关", maxiter: "最大优化迭代次数",
     cad_region: "CAD 目标区域", cad_opt_mode: "CAD 参数化模式", linear_solver: "伴随线性求解器",
+    opt_recipe: "优化配方护栏 (Recipe)", opt_strategy: "优化策略 (SQP/EGO/A面云图)",
+    wad_mode: "横风加权阻力模式 (WAD)", max_step_mm: "信任域单步最大位移",
     wheel_model: "旋转车轮模型", wheel_radius: "车轮外半径", wheel_width: "轮胎断面宽度",
     ags_opening: "主动进气格栅开度", fan_rpm: "电子扇转速", radiator_D: "散热器粘性阻力系数 D",
     radiator_F: "散热器惯性阻力系数 F", residual_interval: "残差检查步长", max_steps: "最大求解步数",

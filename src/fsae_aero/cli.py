@@ -346,6 +346,10 @@ def execute(args):
                 "region": args.region,
                 "mode": args.opt_mode,
                 "linear_solver": args.linear_solver,
+                "recipe": args.opt_recipe,
+                "strategy": args.opt_strategy,
+                "wad_mode": args.wad_mode,
+                "max_step_mm": float(args.max_step_mm),
             }
         )
         pipe = EngineeringPipeline(
@@ -391,6 +395,11 @@ def execute(args):
                 max_triangles=20000,
             )
             maxiter = int(cfg.get("optimization", {}).get("maxiter", 4))
+            frozen_tags_list = (
+                [t.strip() for t in str(args.frozen_tags).split(",") if t.strip()]
+                if getattr(args, "frozen_tags", None)
+                else None
+            )
             res = optimize_cad_component(
                 surf,
                 cfg,
@@ -402,6 +411,12 @@ def execute(args):
                 linear_solver=args.linear_solver,
                 solver_backend="fr",
                 p_init=max(2, int(args.fr_order if getattr(args, "fr_order", None) is not None else cfg.get("fr_order", 2))),
+                recipe=args.opt_recipe,
+                opt_strategy=args.opt_strategy,
+                wad_mode=args.wad_mode,
+                keepout_stl=args.keepout_stl,
+                frozen_tags=frozen_tags_list,
+                max_step_mm=float(args.max_step_mm),
                 output_dir=args.output or "build/cad_opt",
                 max_wall_sec=args.max_wall_sec,
             )
@@ -662,6 +677,24 @@ def main(argv=None):
         choices=("ffd", "rigid_rig"),
         default="ffd",
     )
+    parser.add_argument(
+        "--opt-recipe",
+        choices=("fsae_downforce", "oem_drag", "custom"),
+        default="fsae_downforce",
+    )
+    parser.add_argument(
+        "--opt-strategy",
+        choices=("adjoint_sqp", "adjoint_ego", "sensitivity_map_only"),
+        default="adjoint_sqp",
+    )
+    parser.add_argument(
+        "--wad-mode",
+        choices=("off", "oem_3pt", "sae_j1252_6pt"),
+        default="off",
+    )
+    parser.add_argument("--keepout-stl", type=Path, default=None)
+    parser.add_argument("--frozen-tags", default=None, help="Comma-separated frozen Class-A surface tags")
+    parser.add_argument("--max-step-mm", type=float, default=5.0)
     parser.add_argument(
         "--linear-solver",
         choices=("auto", "direct", "gmres", "bicgstab"),
