@@ -126,11 +126,14 @@ class OctreeFRCudaHandle:
         self.owned_count = self.n_elem if owned_count is None else int(owned_count)
 
         orders = np.ascontiguousarray(solver.orders, dtype=np.int32)
-        nodes_per_elem = (orders.astype(np.int32) + 1) ** 3
+        nodes_per_elem = (orders.astype(np.int64) + 1) ** 3
+        total_nodes_64 = int(np.sum(nodes_per_elem))
+        if 4 * total_nodes_64 > 2_147_483_647:
+            raise OverflowError(f"Total GPU DOFs (4 * {total_nodes_64}) exceed int32 index capacity")
         self.node_offsets = np.ascontiguousarray(
             np.concatenate(([0], np.cumsum(nodes_per_elem))).astype(np.int32)
         )
-        self.total_nodes = int(self.node_offsets[-1])
+        self.total_nodes = total_nodes_64
         self.owned_dofs = int(4 * self.node_offsets[self.owned_count])
         self.orders = orders
 
@@ -293,11 +296,23 @@ class OctreeFRCudaHandle:
             raise RuntimeError(f"fsae_octree_fr_vram_bytes failed with code {rc}")
         return int(out.value)
 
+    def _pack_element_states(self, states: list[np.ndarray], name: str = "states") -> np.ndarray:
+        if len(states) != self.n_elem:
+            raise ValueError(f"{name} length {len(states)} does not match n_elem={self.n_elem}")
+        parts = []
+        for e, s in enumerate(states):
+            m = int(self.orders[e]) + 1
+            expected = (4, m, m, m)
+            if tuple(s.shape) != expected:
+                raise ValueError(f"{name}[{e}] has shape {tuple(s.shape)}, expected {expected}")
+            parts.append(np.ascontiguousarray(s, dtype=np.float32).ravel())
+        flat = np.ascontiguousarray(np.concatenate(parts), dtype=np.float32) if parts else np.empty(0, dtype=np.float32)
+        if flat.size != 4 * self.total_nodes:
+            raise ValueError(f"Packed {name} length {flat.size} != expected {4 * self.total_nodes}")
+        return flat
+
     def upload_states(self) -> None:
-        flat = np.ascontiguousarray(
-            np.concatenate([s.astype(np.float32, copy=False).ravel() for s in self.solver.states]),
-            dtype=np.float32,
-        )
+        flat = self._pack_element_states(self.solver.states, "solver.states")
         rc = self.lib.fsae_octree_fr_upload_state(self.ctx, flat.ctypes.data_as(ct.POINTER(ct.c_float)))
         if rc != 0:
             raise RuntimeError(f"fsae_octree_fr_upload_state failed with code {rc}")
@@ -355,10 +370,7 @@ class OctreeFRCudaHandle:
         if src_states is None:
             ptr = ct.POINTER(ct.c_float)()
         else:
-            flat = np.ascontiguousarray(
-                np.concatenate([s.astype(np.float32, copy=False).ravel() for s in src_states]),
-                dtype=np.float32,
-            )
+            flat = self._pack_element_states(src_states, "src_states")
             ptr = flat.ctypes.data_as(ct.POINTER(ct.c_float))
         rc = self.lib.fsae_octree_fr_set_bdf_source(self.ctx, ct.c_float(float(inv_dt_b0)), ptr)
         if rc != 0:
@@ -398,6 +410,10 @@ class OctreeFRCudaHandle:
 
     def pack_halo(self, elem_ids: np.ndarray, buf_floats: int) -> np.ndarray:
         ids = np.ascontiguousarray(elem_ids, dtype=np.int32)
+        if ids.size > 0 and (int(np.min(ids)) < 0 or int(np.max(ids)) >= self.n_elem):
+            raise ValueError(f"pack_halo element id out of range [0, {self.n_elem})")
+        if int(buf_floats) < 0:
+            raise ValueError(f"pack_halo buf_floats must be >= 0, got {buf_floats}")
         buf = np.empty(int(buf_floats), dtype=np.float32)
         if ids.size == 0:
             return buf
@@ -441,6 +457,10 @@ class OctreeFRCudaHandle:
         c_arr = np.ascontiguousarray(conf_ids, dtype=np.int32)
         b_arr = np.ascontiguousarray(bnd_ids, dtype=np.int32)
         m_arr = np.ascontiguousarray(mortar_ids, dtype=np.int32)
+        if not (0 <= int(n_write_rhs) <= int(e_arr.size)):
+            raise ValueError(f"Invalid n_write_rhs={n_write_rhs} for elem_ids size={e_arr.size}")
+        if e_arr.size > 0 and (int(np.min(e_arr)) < 0 or int(np.max(e_arr)) >= self.n_elem):
+            raise ValueError(f"eval_rhs_subset elem_id out of range [0, {self.n_elem})")
         p_i = lambda a: a.ctypes.data_as(ct.POINTER(ct.c_int)) if a.size else ct.POINTER(ct.c_int)()
         flat = np.empty(4 * self.total_nodes, dtype=np.float32) if return_host else None
         p_out = flat.ctypes.data_as(ct.POINTER(ct.c_float)) if flat is not None else ct.POINTER(ct.c_float)()

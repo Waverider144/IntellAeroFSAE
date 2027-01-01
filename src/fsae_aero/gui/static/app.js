@@ -103,7 +103,7 @@
     geometry: ["clearance"],
     parts: ["clearance"],
     ops: ["mesh_mode", "fr_order", "level"],
-    phys_fluid: ["speed"],
+    phys_fluid: ["speed", "ground_bc", "turb_model"],
     phys_solid: ["E0"],
     phys_wheel: ["wheel_model", "wheel_radius", "wheel_width"],
     phys_cooling: ["ags_opening", "fan_rpm", "radiator_D", "radiator_F"],
@@ -1344,9 +1344,11 @@
       const cleanVal = p.type === "select"
         ? p.value
         : (typeof p.value === "number" ? Number(p.value.toPrecision(7)) : p.value);
+      const minAttr = p.min !== undefined && p.min !== null ? `min="${p.min}"` : "";
+      const maxAttr = p.max !== undefined && p.max !== null ? `max="${p.max}"` : "";
       const ctrl = p.type === "select"
         ? `<select id="prop-${sid}-${p.key}" name="${p.key}" class="prop-input" data-key="${p.key}">${p.options.map((o) => `<option value="${o}" ${String(o) === String(p.value) ? "selected" : ""}>${o}</option>`).join("")}</select>`
-        : `<input id="prop-${sid}-${p.key}" name="${p.key}" class="prop-input" type="number" step="${p.step || "any"}" data-key="${p.key}" value="${cleanVal}" />`;
+        : `<input id="prop-${sid}-${p.key}" name="${p.key}" class="prop-input" type="number" ${minAttr} ${maxAttr} step="${p.step || "any"}" data-key="${p.key}" value="${cleanVal}" />`;
       return `<tr data-prop="${p.key}"><td>${escapeHtml(lbl)} (${escapeHtml(p.unit)})</td><td>${ctrl}</td></tr>`;
     }).join("");
     let extra = st && st.summary ? Object.entries(st.summary).filter(([, v]) => typeof v !== "object").map(([k, v]) => `<tr><td>${escapeHtml(k)}</td><td class="tabular-nums">${typeof v === "number" && Math.abs(v) > 0 && (Math.abs(v) < 1e-3 || Math.abs(v) > 1e5) ? v.toExponential(3) : escapeHtml(v)}</td></tr>`).join("") : "";

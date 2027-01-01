@@ -1529,6 +1529,10 @@ static int run_rkc2_step_internal(OctreeFRContext *ctx, int s_stages,
   double *Tp = (double *)malloc((size_t)(s + 1) * sizeof(double));
   double *Tpp = (double *)malloc((size_t)(s + 1) * sizeof(double));
   double *b = (double *)malloc((size_t)(s + 1) * sizeof(double));
+  if (!T || !Tp || !Tpp || !b) {
+    free(T); free(Tp); free(Tpp); free(b);
+    return -3;
+  }
   T[0] = 1.0;  Tp[0] = 0.0; Tpp[0] = 0.0;
   T[1] = w0;   Tp[1] = 1.0; Tpp[1] = 0.0;
   for (int j = 2; j <= s; ++j) {
@@ -1969,22 +1973,35 @@ extern "C" int fsae_octree_fr_pack_halo(void *raw, int n_ids,
   if (rc)
     return rc;
   int *h_offs = (int *)malloc((size_t)n_ids * sizeof(int));
+  if (!h_offs)
+    return -3;
   int off = 0;
   for (int k = 0; k < n_ids; ++k) {
+    const int eid = h_elem_ids[k];
+    if (eid < 0 || eid >= ctx->n_elem) {
+      free(h_offs);
+      return -1;
+    }
     h_offs[k] = off;
-    int m = ctx->h_orders[h_elem_ids[k]] + 1;
+    int m = ctx->h_orders[eid] + 1;
     off += 4 * m * m * m;
   }
   if (off > buf_floats) {
     free(h_offs);
     return -1;
   }
-  cudaMemcpy(ctx->d_halo_ids, h_elem_ids, (size_t)n_ids * sizeof(int), cudaMemcpyHostToDevice);
-  cudaMemcpy(ctx->d_halo_offsets, h_offs, (size_t)n_ids * sizeof(int), cudaMemcpyHostToDevice);
+  cudaError_t crc = cudaMemcpy(ctx->d_halo_ids, h_elem_ids, (size_t)n_ids * sizeof(int), cudaMemcpyHostToDevice);
+  if (crc == cudaSuccess)
+    crc = cudaMemcpy(ctx->d_halo_offsets, h_offs, (size_t)n_ids * sizeof(int), cudaMemcpyHostToDevice);
   free(h_offs);
+  if (crc != cudaSuccess)
+    return (int)crc;
   octree_fr_pack_halo_kernel<<<n_ids, 128>>>(
       n_ids, ctx->d_halo_ids, ctx->d_halo_offsets, ctx->d_orders,
       ctx->d_node_offsets, ctx->d_U, ctx->d_halo_buf);
+  crc = cudaGetLastError();
+  if (crc != cudaSuccess)
+    return (int)crc;
   return (int)cudaMemcpy(h_buf, ctx->d_halo_buf, (size_t)off * sizeof(float),
                          cudaMemcpyDeviceToHost);
 }
@@ -2003,20 +2020,32 @@ extern "C" int fsae_octree_fr_unpack_halo(void *raw, int n_ids,
   if (rc)
     return rc;
   int *h_offs = (int *)malloc((size_t)n_ids * sizeof(int));
+  if (!h_offs)
+    return -3;
   int off = 0;
   for (int k = 0; k < n_ids; ++k) {
+    const int eid = h_elem_ids[k];
+    if (eid < 0 || eid >= ctx->n_elem) {
+      free(h_offs);
+      return -1;
+    }
     h_offs[k] = off;
-    int m = ctx->h_orders[h_elem_ids[k]] + 1;
+    int m = ctx->h_orders[eid] + 1;
     off += 4 * m * m * m;
   }
   if (off > buf_floats) {
     free(h_offs);
     return -1;
   }
-  cudaMemcpy(ctx->d_halo_ids, h_elem_ids, (size_t)n_ids * sizeof(int), cudaMemcpyHostToDevice);
-  cudaMemcpy(ctx->d_halo_offsets, h_offs, (size_t)n_ids * sizeof(int), cudaMemcpyHostToDevice);
+  cudaError_t crc = cudaMemcpy(ctx->d_halo_ids, h_elem_ids, (size_t)n_ids * sizeof(int), cudaMemcpyHostToDevice);
+  if (crc == cudaSuccess)
+    crc = cudaMemcpy(ctx->d_halo_offsets, h_offs, (size_t)n_ids * sizeof(int), cudaMemcpyHostToDevice);
   free(h_offs);
-  cudaMemcpy(ctx->d_halo_buf, h_buf, (size_t)off * sizeof(float), cudaMemcpyHostToDevice);
+  if (crc != cudaSuccess)
+    return (int)crc;
+  crc = cudaMemcpy(ctx->d_halo_buf, h_buf, (size_t)off * sizeof(float), cudaMemcpyHostToDevice);
+  if (crc != cudaSuccess)
+    return (int)crc;
   octree_fr_unpack_halo_kernel<<<n_ids, 128>>>(
       n_ids, ctx->d_halo_ids, ctx->d_halo_offsets, ctx->d_orders,
       ctx->d_node_offsets, ctx->d_halo_buf, ctx->d_U);
@@ -2154,8 +2183,11 @@ extern "C" int fsae_octree_fr_eval_rhs_subset(
     int n_active_conf, const int *h_conf_ids, int n_active_bnd,
     const int *h_bnd_ids, int n_active_mortar, const int *h_mortar_ids,
     float *h_rhs_opt) {
-  if (!raw || n_elem_eval < 0 || n_write_rhs < 0 || n_active_conf < 0 ||
-      n_active_bnd < 0 || n_active_mortar < 0)
+  if (!raw || n_elem_eval < 0 || n_write_rhs < 0 || n_write_rhs > n_elem_eval ||
+      n_active_conf < 0 || n_active_bnd < 0 || n_active_mortar < 0)
+    return -1;
+  if ((n_elem_eval > 0 && !h_elem_ids) || (n_active_conf > 0 && !h_conf_ids) ||
+      (n_active_bnd > 0 && !h_bnd_ids) || (n_active_mortar > 0 && !h_mortar_ids))
     return -1;
   OctreeFRContext *ctx = static_cast<OctreeFRContext *>(raw);
   cudaError_t rc = cudaSetDevice(ctx->device_id);
@@ -2169,12 +2201,16 @@ extern "C" int fsae_octree_fr_eval_rhs_subset(
   const size_t need = (size_t)n_elem_eval + (size_t)n_active_conf +
                       (size_t)n_active_bnd + (size_t)n_active_mortar;
   if (need > 0 && need > ctx->sub_ids_cap) {
-    if (ctx->d_sub_ids)
+    if (ctx->d_sub_ids) {
       cudaFree(ctx->d_sub_ids);
-    ctx->sub_ids_cap = need * 2 + 64;
-    rc = cudaMalloc((void **)&ctx->d_sub_ids, ctx->sub_ids_cap * sizeof(int));
+      ctx->d_sub_ids = nullptr;
+      ctx->sub_ids_cap = 0;
+    }
+    const size_t new_cap = need * 2 + 64;
+    rc = cudaMalloc((void **)&ctx->d_sub_ids, new_cap * sizeof(int));
     if (rc != cudaSuccess)
       return (int)rc;
+    ctx->sub_ids_cap = new_cap;
   }
 
   int *d_elem_sub = ctx->d_sub_ids;
@@ -2182,14 +2218,26 @@ extern "C" int fsae_octree_fr_eval_rhs_subset(
   int *d_bnd_sub = d_conf_sub + n_active_conf;
   int *d_mortar_sub = d_bnd_sub + n_active_bnd;
 
-  if (n_elem_eval > 0)
-    cudaMemcpy(d_elem_sub, h_elem_ids, (size_t)n_elem_eval * sizeof(int), cudaMemcpyHostToDevice);
-  if (n_active_conf > 0)
-    cudaMemcpy(d_conf_sub, h_conf_ids, (size_t)n_active_conf * sizeof(int), cudaMemcpyHostToDevice);
-  if (n_active_bnd > 0)
-    cudaMemcpy(d_bnd_sub, h_bnd_ids, (size_t)n_active_bnd * sizeof(int), cudaMemcpyHostToDevice);
-  if (n_active_mortar > 0)
-    cudaMemcpy(d_mortar_sub, h_mortar_ids, (size_t)n_active_mortar * sizeof(int), cudaMemcpyHostToDevice);
+  if (n_elem_eval > 0) {
+    rc = cudaMemcpy(d_elem_sub, h_elem_ids, (size_t)n_elem_eval * sizeof(int), cudaMemcpyHostToDevice);
+    if (rc != cudaSuccess)
+      return (int)rc;
+  }
+  if (n_active_conf > 0) {
+    rc = cudaMemcpy(d_conf_sub, h_conf_ids, (size_t)n_active_conf * sizeof(int), cudaMemcpyHostToDevice);
+    if (rc != cudaSuccess)
+      return (int)rc;
+  }
+  if (n_active_bnd > 0) {
+    rc = cudaMemcpy(d_bnd_sub, h_bnd_ids, (size_t)n_active_bnd * sizeof(int), cudaMemcpyHostToDevice);
+    if (rc != cudaSuccess)
+      return (int)rc;
+  }
+  if (n_active_mortar > 0) {
+    rc = cudaMemcpy(d_mortar_sub, h_mortar_ids, (size_t)n_active_mortar * sizeof(int), cudaMemcpyHostToDevice);
+    if (rc != cudaSuccess)
+      return (int)rc;
+  }
 
   if (n_elem_eval > 0) {
     octree_fr_volume_wale_kernel<<<n_elem_eval, 128>>>(

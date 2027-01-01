@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes as ct
+import math
 import numpy as np
 
 from .. import compat
@@ -15,12 +16,18 @@ def curved_brinkman_weights(
 ) -> np.ndarray:
     """Compute positive WAFR weights ``w_q = J_q * (1 + dt * sigma_q)`` at quadrature points."""
     j = np.asarray(J_q, dtype=np.float64)
-    if np.any(j <= 0.0):
-        raise ValueError("Jacobian determinant J_q must be strictly positive")
+    if not np.all(np.isfinite(j)) or np.any(j <= 0.0):
+        raise ValueError("Jacobian determinant J_q must be finite and strictly positive")
     sig = np.asarray(sigma_q, dtype=np.float64)
-    if np.any(sig < 0.0):
-        raise ValueError("Brinkman penalty sigma_q must be non-negative")
-    return j * (1.0 + float(dt) * sig)
+    if not np.all(np.isfinite(sig)) or np.any(sig < 0.0):
+        raise ValueError("Brinkman penalty sigma_q must be finite and non-negative")
+    dt_val = float(dt)
+    if not (math.isfinite(dt_val) and dt_val >= 0.0):
+        raise ValueError(f"dt must be finite and non-negative, got {dt!r}")
+    w_q = j * (1.0 + dt_val * sig)
+    if not np.all(np.isfinite(w_q)) or np.any(w_q <= 0.0):
+        raise ValueError("WAFR weights must be finite and strictly positive")
+    return w_q
 
 
 def _contract_3d(M: np.ndarray, arr: np.ndarray, *, transpose: bool = False) -> np.ndarray:
@@ -92,6 +99,10 @@ class WAFRMassOperator:
             raise ValueError(f"Expected r shape (n_elem, {m}, {m}, {m}), got {r_arr.shape}")
         if iw_arr.shape != r_arr.shape:
             raise ValueError(f"Expected inv_w_q shape {r_arr.shape}, got {iw_arr.shape}")
+        if not np.all(np.isfinite(r_arr)):
+            raise ValueError("r must contain only finite values")
+        if not np.all(np.isfinite(iw_arr)) or np.any(iw_arr <= 0.0):
+            raise ValueError("inv_w_q must contain finite strictly positive inverse weights")
         return r_arr, iw_arr, was_single
 
     def apply(
@@ -107,7 +118,10 @@ class WAFRMassOperator:
             from .octree_fr_cuda import _configure_ext, validate_gpu_orders
 
             validate_gpu_orders(np.array([self.order], dtype=np.int32))
-            lib = _configure_ext(compat.extension())
+            ext = compat.extension()
+            if not (ext.fsae_cuda_enabled() and ext.fsae_octree_fr_cuda_available()):
+                raise RuntimeError("WAFR CUDA backend requested, but octree FR CUDA extension is not built")
+            lib = _configure_ext(ext)
             n_elem = r_arr.shape[0]
             P32 = np.ascontiguousarray(self.P_1d, dtype=np.float32)
             V32 = np.ascontiguousarray(self.V_1d, dtype=np.float32)
@@ -150,7 +164,10 @@ class WAFRMassOperator:
             from .octree_fr_cuda import _configure_ext, validate_gpu_orders
 
             validate_gpu_orders(np.array([self.order], dtype=np.int32))
-            lib = _configure_ext(compat.extension())
+            ext = compat.extension()
+            if not (ext.fsae_cuda_enabled() and ext.fsae_octree_fr_cuda_available()):
+                raise RuntimeError("WAFR CUDA backend requested, but octree FR CUDA extension is not built")
+            lib = _configure_ext(ext)
             n_elem = r_arr.shape[0]
             P32 = np.ascontiguousarray(self.P_1d, dtype=np.float32)
             V32 = np.ascontiguousarray(self.V_1d, dtype=np.float32)

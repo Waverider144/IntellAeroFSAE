@@ -244,6 +244,8 @@ class OctreePMGSolver:
     ) -> None:
         if fine_solver.mode != "octree":
             raise ValueError("OctreePMGSolver requires mode='octree'")
+        if fine_solver.n_elem <= 0:
+            raise ValueError("Empty octree mesh (n_elem == 0) cannot initialize OctreePMGSolver")
         self.fine = fine_solver
         self.p_coarse_min = max(1, int(p_coarse_min))
         self.smoother = str(smoother).strip().lower()
@@ -454,6 +456,8 @@ class DualTimeBDF2Solver:
     ) -> None:
         if solver.mode != "octree":
             raise ValueError("DualTimeBDF2Solver requires mode='octree'")
+        if solver.n_elem <= 0:
+            raise ValueError("Empty octree mesh (n_elem == 0) cannot initialize DualTimeBDF2Solver")
         if str(on_nonconvergence) not in ("reject", "warn"):
             raise ValueError(f"on_nonconvergence must be 'reject' or 'warn', got {on_nonconvergence!r}")
         self.solver = solver

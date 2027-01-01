@@ -170,6 +170,13 @@ class HPACFRConfig:
             self.node_type = "lobatto"
         else:
             raise ValueError(f"Unsupported node_type={self.node_type!r}")
+        for axis_idx, (a, b) in enumerate(((0, 1), (2, 3), (4, 5))):
+            pa = str(self.bc_types[a]).strip().lower() == "periodic"
+            pb = str(self.bc_types[b]).strip().lower() == "periodic"
+            if pa != pb:
+                raise ValueError(
+                    f"Periodic BCs must come in opposite pairs along axis {axis_idx}: got {self.bc_types[a]!r} vs {self.bc_types[b]!r}"
+                )
 
 
 @dataclass(frozen=True)
@@ -344,6 +351,8 @@ def _wale_eddy_viscosity_batch(
     sd_54 = sd_norm2 * np.sqrt(np.sqrt(np.maximum(sd_norm2, 0.0)))
     cw2_d2 = ((float(c_w) * delta_e) ** 2)[:, None, None, None]
     nu_t = cw2_d2 * sd_32 / np.maximum(s_52 + sd_54, 1e-30)
+    if not np.all(np.isfinite(nu_t)):
+        raise ValueError("Non-finite WALE subgrid eddy viscosity detected")
     cap = max(1e4 * float(nu_mol), 1.0)
     return np.clip(nu_t, 0.0, cap)
 
@@ -662,6 +671,16 @@ class HPAdaptiveACFRSolver:
         self._host_dirty = False
         self._device_dirty = False
         return self._cuda_handle
+
+    def close(self) -> None:
+        """Deterministically release native CUDA handle and drop cyclic references."""
+        self._invalidate_cuda()
+
+    def __enter__(self) -> "HPAdaptiveACFRSolver":
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        self.close()
 
     def __del__(self) -> None:
         try:
@@ -1709,6 +1728,35 @@ class HPAdaptiveACFRSolver:
             self._accum_boundary_face(bf[0], bf[1], bf[2], st, grads, out)  # type: ignore[arg-type]
         return out
 
+    def _apply_element_volume_sources(
+        self,
+        ge: int,
+        u_e: np.ndarray,
+        rhs_e: np.ndarray,
+        *,
+        nu: float | None = None,
+    ) -> None:
+        """Apply shared radiator Darcy-Forchheimer & cornering MRF volume sources to ``rhs_e[1:4]``."""
+        nu_val = self.cfg.nu if nu is None else float(nu)
+        if self._elem_rad[ge]:
+            vel_e = u_e[1:4]
+            spd_e = np.linalg.norm(vel_e, axis=0)
+            for rmask, d_vec, f_vec in self._elem_rad[ge]:
+                sink = rmask[None, ...] * (
+                    nu_val * d_vec[:, None, None, None] * vel_e
+                    + 0.5 * f_vec[:, None, None, None] * spd_e[None, ...] * vel_e
+                )
+                rhs_e[1:4] -= sink
+        if self.cfg.cornering is not None:
+            c_spec = self.cfg.cornering
+            radius = float(c_spec["radius_m"])
+            omega_z = float(c_spec.get("omega_z", self.cfg.u_ref / radius))
+            origin_c = tuple(c_spec.get("origin", (0.0, radius, 0.0)))
+            xyz_flat = self.elem_xyz(ge).reshape(-1, 3)
+            vel_flat = np.moveaxis(u_e[1:4], 0, -1).reshape(-1, 3)
+            mrf_acc = compat.mrf(xyz_flat, vel_flat, (0.0, 0.0, omega_z), origin=origin_c)
+            rhs_e[1:4] += np.moveaxis(mrf_acc.reshape(*u_e.shape[1:], 3), -1, 0)
+
     def _eval_rhs_octree(self, st: list[np.ndarray]) -> list[np.ndarray]:
         zeta = self.cfg.zeta
         flux_type = self.cfg.flux_type
@@ -1768,26 +1816,7 @@ class HPAdaptiveACFRSolver:
                 rhs_b[:, 1:4] += lap
 
             for local_idx, ge in enumerate(ids.tolist()):
-                if self._elem_rad[ge]:
-                    vel_e = u_b[local_idx, 1:4]
-                    spd_e = np.linalg.norm(vel_e, axis=0)
-                    for rmask, d_vec, f_vec in self._elem_rad[ge]:
-                        sink = rmask[None, ...] * (
-                            nu * d_vec[:, None, None, None] * vel_e
-                            + 0.5 * f_vec[:, None, None, None] * spd_e[None, ...] * vel_e
-                        )
-                        rhs_b[local_idx, 1:4] -= sink
-                if self.cfg.cornering is not None:
-                    c_spec = self.cfg.cornering
-                    radius = float(c_spec["radius_m"])
-                    omega_z = float(c_spec.get("omega_z", self.cfg.u_ref / radius))
-                    origin_c = tuple(c_spec.get("origin", (0.0, radius, 0.0)))
-                    xyz_flat = self.elem_xyz(ge).reshape(-1, 3)
-                    vel_flat = np.moveaxis(u_b[local_idx, 1:4], 0, -1).reshape(-1, 3)
-                    mrf_acc = compat.mrf(xyz_flat, vel_flat, (0.0, 0.0, omega_z), origin=origin_c)
-                    rhs_b[local_idx, 1:4] += np.moveaxis(
-                        mrf_acc.reshape(*u_b.shape[2:], 3), -1, 0
-                    )
+                self._apply_element_volume_sources(ge, u_b[local_idx], rhs_b[local_idx], nu=nu)
 
             u_bmap[p] = u_b
             fx_bmap[p] = (Fx, Fy, Fz)
@@ -2226,6 +2255,8 @@ class HPAdaptiveACFRSolver:
             p_e = int(self.orders[e])
             if use_flow:
                 u = self.states[e]
+                if not np.all(np.isfinite(u)):
+                    raise ValueError(f"Non-finite state encountered on element {e} during flow-aware dt calculation")
                 u_loc = float(np.max(np.sqrt(u[1] * u[1] + u[2] * u[2] + u[3] * u[3])))
                 ws_e = max(math.sqrt(u_loc * u_loc + self.cfg.zeta) + u_loc, 1e-12)
                 nu_eff = nu_base
@@ -2249,6 +2280,8 @@ class HPAdaptiveACFRSolver:
                 dts[e] = min(dt_a, dt_v)
             else:
                 dts[e] = dt_a
+            if not (math.isfinite(float(dts[e])) and dts[e] > 0.0):
+                raise ValueError(f"Non-finite/non-positive dt computed on element {e}: {dts[e]!r}")
         return dts
 
     def _apply_point_implicit_brinkman(

@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import unquote, urlparse, urlsplit
 import webbrowser
 
-from .. import cli
+from ..config_schema import case_config
 from ..workflows.pipeline import EngineeringPipeline
 from ..workflows.showcase import load_showcase_case, load_showcase_catalog
 
@@ -39,7 +39,7 @@ class StudioAppState:
         self.pipeline = self._new_pipeline()
 
     def _new_pipeline(self) -> EngineeringPipeline:
-        cfg = cli.case_config(self.preset_path, "adjoint")
+        cfg = case_config(self.preset_path, "adjoint")
         return EngineeringPipeline(
             cfg,
             backend=self.backend,

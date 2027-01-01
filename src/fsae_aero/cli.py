@@ -11,212 +11,12 @@ import time
 
 import yaml
 
+from .config_schema import case_config, resolve_effective_config
+
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise ValueError(message)
-
-
-def case_config(path, diff):
-    from .budget import positive
-    from .resources import resolve_resource
-
-    with resolve_resource(path).open() as stream:
-        cfg = yaml.safe_load(stream)
-
-    def fields(data, required, optional=()):
-        if not isinstance(data, dict) or not set(required) <= data.keys() <= set(
-            required
-        ) | set(optional):
-            raise ValueError(f"Expected fields {required}, optional {optional}")
-
-    fields(
-        cfg,
-        (
-            "name",
-            "mesh",
-            "speed",
-            "ground_speed",
-            "rho",
-            "mu",
-            "wheelbase",
-            "steps",
-            "wheel_omega",
-            "wall_law",
-            "radiator",
-            "differentiation",
-        ),
-        (
-            "fsi",
-            "optimization",
-            "wheels",
-            "porous_cores",
-            "fan_disks",
-            "mesh_mode",
-            "fr_order",
-            "turb_model",
-            "residual_interval",
-        ),
-    )
-    if "turb_model" in cfg:
-        from .physics.hp_ac_fr_solver import normalize_turb_model
-
-        cfg["turb_model"] = normalize_turb_model(cfg["turb_model"])
-    if "mesh_mode" in cfg and cfg["mesh_mode"] not in ("fr_hp", "fr_overset"):
-        raise ValueError("mesh_mode must be fr_hp or fr_overset")
-    if "fr_order" in cfg:
-        p_ord = positive(cfg["fr_order"], "fr_order", True)
-        if not 2 <= p_ord <= 4:
-            raise ValueError("fr_order must be in 2..4")
-    if "residual_interval" in cfg:
-        ri = cfg["residual_interval"]
-        if ri != "auto":
-            positive(ri, "residual_interval", True)
-    if "wheels" in cfg:
-        from .physics.rotating_wheel import WheelSpec
-
-        if not isinstance(cfg["wheels"], list):
-            raise ValueError("wheels must be a list of wheel definitions")
-        for idx, item in enumerate(cfg["wheels"]):
-            if not isinstance(item, dict):
-                raise ValueError(f"wheels[{idx}] must be a mapping")
-            if "origin" in item and "center" not in item:
-                orig = item["origin"]
-                if (
-                    not isinstance(orig, (list, tuple))
-                    or len(orig) != 3
-                    or not all(
-                        type(v) in (int, float) and math.isfinite(v) for v in orig
-                    )
-                ):
-                    raise ValueError(f"wheels[{idx}].origin must be 3 finite numbers")
-            else:
-                WheelSpec(**item)
-    if "porous_cores" in cfg:
-        from .physics.porous_cooling import PorousCoreSpec
-
-        if not isinstance(cfg["porous_cores"], list):
-            raise ValueError("porous_cores must be a list")
-        for idx, item in enumerate(cfg["porous_cores"]):
-            if not isinstance(item, dict):
-                raise ValueError(f"porous_cores[{idx}] must be a mapping")
-            spec = PorousCoreSpec(**item)
-            if not spec.name or len(spec.center) != 3 or len(spec.size) != 3:
-                raise ValueError(f"porous_cores[{idx}] invalid name/center/size")
-            if any(not math.isfinite(v) or v <= 0 for v in spec.size):
-                raise ValueError(f"porous_cores[{idx}].size must be positive")
-            if spec.d_n < 0 or spec.f_n < 0 or not 0.0 <= spec.ags_open_fraction <= 1.0:
-                raise ValueError(
-                    f"porous_cores[{idx}] invalid d_n/f_n or ags_open_fraction"
-                )
-    if "fan_disks" in cfg:
-        from .physics.porous_cooling import FanDiskSpec
-
-        if not isinstance(cfg["fan_disks"], list):
-            raise ValueError("fan_disks must be a list")
-        for idx, item in enumerate(cfg["fan_disks"]):
-            if not isinstance(item, dict):
-                raise ValueError(f"fan_disks[{idx}] must be a mapping")
-            spec = FanDiskSpec(**item)
-            if (
-                not spec.name
-                or len(spec.center) != 3
-                or spec.r_tip <= 0
-                or not 0 <= spec.r_hub < spec.r_tip
-                or spec.thickness <= 0
-                or spec.rpm < 0
-            ):
-                raise ValueError(f"fan_disks[{idx}] invalid fan geometry or rpm")
-    if "fsi" in cfg:
-        opts = cfg["fsi"]
-        fields(
-            opts,
-            (),
-            (
-                "enabled",
-                "structure",
-                "clearance",
-                "incidence_deg",
-                "level",
-                "max_outer",
-                "relaxation",
-                "support_radius",
-                "fluid_tol",
-                "displacement_tol",
-            ),
-        )
-        if type(opts.get("enabled", True)) is not bool:
-            raise ValueError("fsi.enabled must be boolean")
-        for key in (
-            "clearance",
-            "max_outer",
-            "support_radius",
-            "relaxation",
-            "fluid_tol",
-            "displacement_tol",
-            "level",
-        ):
-            if key in opts:
-                positive(opts[key], key, key in ("level", "max_outer"))
-        if not 2 <= opts.get("level", 5) <= 19 or opts.get("relaxation", 0.85) > 1:
-            raise ValueError("Invalid octree level or relaxation")
-        fields(
-            opts.get("structure", {}),
-            (),
-            (
-                "span",
-                "chord",
-                "thickness",
-                "nx",
-                "ny",
-                "nz",
-                "E0",
-                "nu",
-                "penal",
-                "rho_elem",
-                "sigma_allow",
-            ),
-        )
-    if "optimization" in cfg:
-        opt = cfg["optimization"]
-        fields(opt, ("demo", "method", "maxiter", "rear_area"))
-        if opt["demo"] not in ("2d", "3d") or opt["method"] not in (
-            "SLSQP",
-            "L-BFGS-B",
-        ):
-            raise ValueError("invalid optimization demo or method")
-        positive(opt["rear_area"], "rear_area")
-        positive(opt["maxiter"], "maxiter", True)
-        if (
-            not {"span"} <= cfg.get("fsi", {}).get("structure", {}).keys()
-            or "level" not in cfg["fsi"]
-        ):
-            raise ValueError("optimization requires fsi.level and structure.span")
-    if not isinstance(cfg["name"], str) or not cfg["name"]:
-        raise ValueError("Invalid case name")
-    fields(cfg["mesh"], ("p", "level"), ("n_cells", "dofs"))
-    fields(cfg["radiator"], ("D", "F"))
-    for key in ("speed", "rho", "mu", "wheelbase"):
-        positive(cfg[key], key)
-    for value in (cfg["wheel_omega"], cfg["ground_speed"], *cfg["radiator"].values()):
-        if type(value) not in (float, int) or not math.isfinite(value):
-            raise ValueError("Expected finite speeds and porous coefficients")
-    if min(cfg["radiator"].values()) < 0 or cfg["wall_law"] not in (
-        "spalding",
-        "reichardt",
-    ):
-        raise ValueError("Invalid porous coefficient or wall law")
-    ad = cfg["differentiation"]
-    fields(ad, ("enabled", "mode"))
-    if type(ad["enabled"]) is not bool or ad["mode"] != (
-        "adjoint" if ad["enabled"] else "none"
-    ):
-        raise ValueError("Inconsistent differentiation settings")
-    if diff:
-        cfg["differentiation"] = dict(
-            enabled=diff == "adjoint", mode="adjoint" if diff == "adjoint" else "none"
-        )
-    return cfg
 
 
 def execute(args):
@@ -521,7 +321,8 @@ def execute(args):
         from .workflows.pipeline import EngineeringPipeline
 
         cfg["mesh_mode"] = args.mesh_mode or cfg.get("mesh_mode", "fr_hp")
-        cfg["fr_order"] = max(2, int(args.fr_order))
+        raw_ord = args.fr_order if getattr(args, "fr_order", None) is not None else cfg.get("fr_order", 2)
+        cfg["fr_order"] = max(2, int(raw_ord))
         cfg.setdefault("cad_opt", {}).update(
             {
                 "region": args.region,
@@ -582,7 +383,7 @@ def execute(args):
                 maxiter=min(maxiter, 8),
                 linear_solver=args.linear_solver,
                 solver_backend="fr",
-                p_init=max(2, int(getattr(args, "fr_order", 2))),
+                p_init=max(2, int(args.fr_order if getattr(args, "fr_order", None) is not None else cfg.get("fr_order", 2))),
                 output_dir=args.output or "build/cad_opt",
                 max_wall_sec=args.max_wall_sec,
             )
@@ -637,38 +438,25 @@ def execute(args):
             raise NotImplementedError("MPI --mpi solve supports --mesh-mode fr_hp")
         if mpi_mode == "fr_hp":
 
-            p_init = max(2, int(getattr(args, "fr_order", 2)))
+            from .physics.fr_factory import build_fr_config
+
+            raw_ord = args.fr_order if getattr(args, "fr_order", None) is not None else cfg.get("fr_order", 2)
+            p_init = max(2, int(raw_ord))
             backend_req = str(getattr(args, "backend", "native_cpu")).strip().lower()
-            if backend_req == "cuda" and p_init < 3:
-                raise ValueError(
-                    f"GPU octree FR strictly requires fr_order >= 3 (got fr_order={p_init}; p < 3 is disabled on GPU)"
-                )
-            p_min_eff = 3 if backend_req == "cuda" else 2
             init_lvl = max(1, min(level - 2, 2))
             max_lvl = max(init_lvl, min(level, 3))
-            rho = float(cfg.get("rho", 1.225))
-            speed = max(float(cfg.get("speed", 25.0)), 1e-6)
-            nu = float(cfg.get("nu", float(cfg.get("mu", 1.8e-5)) / rho))
             h_min = length / float(1 << max_lvl)
             sdf = SignedDistanceField(surf)
-            fr_cfg = HPACFRConfig(
-                p_init=p_init,
-                p_min=p_min_eff,
-                p_max=max(p_init, 4),
-                init_level=init_lvl,
-                max_level=max_lvl,
-                nu=max(nu, 0.01 * speed * h_min),
-                rho=rho,
-                zeta=max(4.0, 0.1 * speed * speed),
-                u_ref=speed,
-                ref_area=1.0,
-                bc_types=("inlet", "outlet", "slip", "slip", "slip", "slip"),
-                inlet_vel=(speed, 0.0, 0.0),
+            fr_cfg, _ = build_fr_config(
+                cfg,
                 domain_origin=origin,
                 domain_size=(length, length, length),
-                ibm_eta=0.02 * h_min / speed,
-                ibm_eps=0.65 * h_min,
+                init_level=init_lvl,
+                max_level=max_lvl,
                 backend=backend_req,
+                p_init=p_init,
+                ibm_eta=0.02 * h_min / max(float(cfg.get("speed", 25.0)), 1e-6),
+                ibm_eps=0.65 * h_min,
             )
             dist_fr = DistributedHPACFRSolver(fr_cfg, comm=comm, sdf=sdf, backend=args.backend)
             n_steps = max(2, min(int(cfg.get("steps", 8)), 20))
@@ -746,7 +534,18 @@ def execute(args):
                 ride_height=float(cfg.get("fsi", {}).get("clearance", 0.027)),
                 orient=False,
             )
-        cfg["fr_order"] = max(2, int(args.fr_order))
+        raw_ord = args.fr_order if getattr(args, "fr_order", None) is not None else cfg.get("fr_order", 2)
+        cfg["fr_order"] = max(2, int(raw_ord))
+        cfg = resolve_effective_config(
+            cfg,
+            cli_overrides={
+                "mesh_mode": args.mesh_mode,
+                "fr_order": args.fr_order,
+                "turb_model": args.turb_model,
+                "residual_interval": args.residual_interval,
+            },
+            backend=args.backend,
+        )
         h_res = dict(
             run_hybrid_cfd(
                 surf,
@@ -851,8 +650,8 @@ def main(argv=None):
         "--fr-order",
         type=int,
         choices=(2, 3, 4),
-        default=2,
-        help="FR polynomial order p >= 2 for fr_hp / fr_overset",
+        default=None,
+        help="FR polynomial order p >= 2 for fr_hp / fr_overset (defaults to YAML or 2)",
     )
     parser.add_argument(
         "--solver-backend",
@@ -948,6 +747,10 @@ def main(argv=None):
         TypeError,
         OverflowError,
         FloatingPointError,
+        ImportError,
+        AttributeError,
+        KeyError,
+        NotImplementedError,
         yaml.YAMLError,
     ) as exc:
         code = (
@@ -959,9 +762,13 @@ def main(argv=None):
         if not data.get("compat"):
             data = {}
     status = 2 if errors else 0
+    args_obj = locals().get("args")
+    cmd_name = getattr(args_obj, "command", None)
+    if cmd_name is None and argv:
+        cmd_name = next((tok for tok in argv if not str(tok).startswith("-")), argv[0])
     report = dict(
         schema_version="fsae-aero.cli/1",
-        command=argv[0] if argv else None,
+        command=cmd_name,
         ok=not errors,
         exit_code=status,
         elapsed_ms=round(1000 * (time.perf_counter() - start), 3),
@@ -969,7 +776,6 @@ def main(argv=None):
         warnings=[],
         errors=errors,
     )
-    args_obj = locals().get("args")
     if not getattr(args_obj, "mpi", False) or (
         __import__("fsae_aero.parallel.comm", fromlist=["get_mpi_comm"])
         .get_mpi_comm()

@@ -66,6 +66,8 @@ class BucketedOctreeLTS:
     ) -> None:
         if solver.mode != "octree":
             raise ValueError("BucketedOctreeLTS requires mode='octree'")
+        if solver.n_elem <= 0:
+            raise ValueError("Empty octree mesh (n_elem == 0) cannot initialize BucketedOctreeLTS")
         if int(order) not in (2, 3):
             raise ValueError(f"BucketedOctreeLTS supports order 2 or 3, got {order}")
         self.solver = solver
@@ -350,6 +352,7 @@ class BucketedOctreeLTS:
                 + dy_inv * np.einsum("ja,viak->vijk", D, vy)
                 + dz_inv * np.einsum("ka,vija->vijk", D, vz)
             )
+        slv._apply_element_volume_sources(e, u, rhs, nu=nu)
         return rhs, (Fx, Fy, Fz), vgrads, (nu_eff if use_les else None), grads
 
     def _eval_bucket_rhs(

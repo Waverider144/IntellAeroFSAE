@@ -259,7 +259,15 @@ def decimate_triangles(triangles: np.ndarray, max_triangles: int) -> np.ndarray:
     return best
 
 
-def _read(path: Path) -> tuple[np.ndarray | list, str | list[str]]:
+_MAX_CAD_FILE_BYTES = 512 * 1024 * 1024
+
+
+def _read(path: Path, *, max_file_bytes: int = _MAX_CAD_FILE_BYTES) -> tuple[np.ndarray | list, str | list[str]]:
+    file_size = int(path.stat().st_size)
+    if file_size > int(max_file_bytes):
+        raise ValueError(
+            f"CAD file {path.name!r} exceeds size budget ({file_size} > {int(max_file_bytes)} bytes)"
+        )
     data = path.read_bytes()
     default = _tag(path.stem)
     suffix = path.suffix.lower()
@@ -354,9 +362,29 @@ def from_triangles(
     if not len(t):
         raise ValueError("no nondegenerate triangles")
     if max_triangles is not None and len(t) > max_triangles:
-        default_label = str(labels[0]) if len(labels) else "body"
-        t = decimate_triangles(t, max_triangles)
-        labels = np.full(len(t), default_label, dtype=object)
+        uniq_tags = np.unique(labels)
+        if len(uniq_tags) <= 1:
+            default_label = str(labels[0]) if len(labels) else "body"
+            t = decimate_triangles(t, max_triangles)
+            labels = np.full(len(t), default_label, dtype=object)
+        else:
+            t_parts: list[np.ndarray] = []
+            lbl_parts: list[np.ndarray] = []
+            rem_quota = int(max_triangles)
+            n_total = len(t)
+            for idx_u, tag_val in enumerate(uniq_tags):
+                mask_k = labels == tag_val
+                t_k = t[mask_k]
+                if idx_u == len(uniq_tags) - 1:
+                    q_k = max(1, rem_quota)
+                else:
+                    q_k = max(1, min(rem_quota - (len(uniq_tags) - 1 - idx_u), int(round(max_triangles * len(t_k) / n_total))))
+                dec_k = decimate_triangles(t_k, q_k) if len(t_k) > q_k else t_k
+                t_parts.append(dec_k)
+                lbl_parts.append(np.full(len(dec_k), str(tag_val), dtype=object))
+                rem_quota = max(1, rem_quota - len(dec_k))
+            t = np.concatenate(t_parts, axis=0)
+            labels = np.concatenate(lbl_parts, axis=0)
         keep = np.arange(len(t))
         if orient and len(t) <= 50_000:
             _, ids = np.unique(t.reshape(-1, 3), axis=0, return_inverse=True)

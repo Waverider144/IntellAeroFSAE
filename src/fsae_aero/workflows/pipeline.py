@@ -15,6 +15,7 @@ from scipy.spatial import cKDTree
 
 from .. import compat, post
 from ..budget import BudgetManager
+from ..config_schema import export_ui_property_schema, validate_finite_float
 from ..geometry import ingest
 from . import cad_optimize, dynamic_sim, optimization, report as report_mod, tolerance as tolerance_mod
 
@@ -213,15 +214,17 @@ class EngineeringPipeline:
         if stage_id not in self.stages:
             raise ValueError(f"unknown stage_id: {stage_id}")
         if key == "speed":
-            val = float(value)
-            if val <= 0:
-                raise ValueError("speed must be positive")
+            val = validate_finite_float("speed", value, positive_only=True)
             self.cfg["speed"] = val
             self.cfg["ground_speed"] = val
+        elif key == "ground_bc":
+            sval = str(value).strip().lower()
+            if sval not in ("moving_wall", "stationary_wall", "slip"):
+                raise ValueError("ground_bc must be moving_wall, stationary_wall, or slip")
+            self.cfg["ground_bc"] = sval
+            self.cfg["moving_ground"] = sval == "moving_wall"
         elif key == "clearance":
-            val = float(value)
-            if val <= 0:
-                raise ValueError("clearance must be positive")
+            val = validate_finite_float("clearance", value, positive_only=True)
             self.cfg.setdefault("fsi", {})["clearance"] = val
         elif key == "level":
             lvl = int(value)
@@ -238,9 +241,7 @@ class EngineeringPipeline:
                 raise ValueError("fr_order must be in 2..4 (high-order FR requires p >= 2)")
             self.cfg["fr_order"] = p_ord
         elif key == "E0":
-            e0 = float(value)
-            if e0 <= 0:
-                raise ValueError("E0 must be positive")
+            e0 = validate_finite_float("E0", value, positive_only=True)
             self.cfg.setdefault("fsi", {}).setdefault("structure", {})["E0"] = e0
         elif key == "diff_mode":
             if value not in ("off", "adjoint"):
@@ -275,34 +276,22 @@ class EngineeringPipeline:
 
             self.cfg["turb_model"] = normalize_turb_model(str(value))
         elif key == "wheel_radius":
-            wr = float(value)
-            if wr <= 0.0:
-                raise ValueError("wheel_radius must be positive")
+            wr = validate_finite_float("wheel_radius", value, positive_only=True)
             self.cfg.setdefault("wheel_cfg", {})["radius"] = wr
         elif key == "wheel_width":
-            ww = float(value)
-            if ww <= 0.0:
-                raise ValueError("wheel_width must be positive")
+            ww = validate_finite_float("wheel_width", value, positive_only=True)
             self.cfg.setdefault("wheel_cfg", {})["width"] = ww
         elif key == "ags_opening":
-            ags = float(value)
-            if not 0.0 <= ags <= 1.0:
-                raise ValueError("ags_opening must be in [0.0, 1.0]")
+            ags = validate_finite_float("ags_opening", value, min_val=0.0, max_val=1.0)
             self.cfg.setdefault("cooling_cfg", {})["ags_opening"] = ags
         elif key == "fan_rpm":
-            rpm = float(value)
-            if rpm < 0.0:
-                raise ValueError("fan_rpm must be >= 0")
+            rpm = validate_finite_float("fan_rpm", value, min_val=0.0)
             self.cfg.setdefault("cooling_cfg", {})["fan_rpm"] = rpm
         elif key == "radiator_D":
-            d_val = float(value)
-            if d_val < 0.0:
-                raise ValueError("radiator_D must be >= 0")
+            d_val = validate_finite_float("radiator_D", value, min_val=0.0)
             self.cfg.setdefault("radiator", {})["D"] = d_val
         elif key == "radiator_F":
-            f_val = float(value)
-            if f_val < 0.0:
-                raise ValueError("radiator_F must be >= 0")
+            f_val = validate_finite_float("radiator_F", value, min_val=0.0)
             self.cfg.setdefault("radiator", {})["F"] = f_val
         elif key == "residual_interval":
             sval = str(value).strip().lower()
@@ -332,12 +321,11 @@ class EngineeringPipeline:
     def _plan(self) -> dict[str, Any]:
         manager = BudgetManager("cpu" if self.backend == "native_cpu" else "auto")
         level = int(self.cfg.get("fsi", {}).get("level", 3))
-        return manager.plan(
-            p=int(self.cfg["mesh"]["p"]),
-            level=0,
-            n_cells=max(960, 8**level),
+        p_fr = max(2, int(self.cfg.get("fr_order", max(2, int(self.cfg["mesh"]["p"])))))
+        return manager.plan_fr(
+            n_cells=max(960, 8**min(level, 5)),
+            p=p_fr,
             steps=int(self.cfg["steps"]),
-            dimension=3,
         )
 
     def _run_stage(
@@ -991,46 +979,7 @@ class EngineeringPipeline:
 
     def node_properties(self) -> dict[str, Any]:
         """Return editable property schema + values keyed by stage_id."""
-        return {
-            "import_cad": [
-                {"key": "clearance", "label": "Front Ride Height", "unit": "m", "type": "number", "step": 0.002, "value": self.cfg["fsi"]["clearance"]},
-            ],
-            "cutcell_mesh": [
-                {"key": "mesh_mode", "label": "Discretization Mode", "unit": "mode", "type": "select", "options": ["fr_hp", "fr_overset"], "value": self.cfg.get("mesh_mode", "fr_hp")},
-                {"key": "fr_order", "label": "FR Polynomial Order", "unit": "p", "type": "int", "min": 2, "max": 4, "value": int(self.cfg.get("fr_order", 2))},
-                {"key": "level", "label": "Octree Refinement Level", "unit": "lvl", "type": "int", "min": 2, "max": 6, "value": self.cfg["fsi"]["level"]},
-            ],
-            "physics_fsi": [
-                {"key": "speed", "label": "Freestream & Ground Speed", "unit": "m/s", "type": "number", "step": 1.0, "value": self.cfg["speed"]},
-                {"key": "turb_model", "label": "Turbulence Model", "unit": "model", "type": "select", "options": ["mixing_length", "none", "wale", "sa", "sst", "sst_2003", "sst_1994", "sst_wf", "sst_ddes", "sst_iddes"], "value": self.cfg.get("turb_model", "mixing_length")},
-                {"key": "E0", "label": "Effective CFRP Modulus", "unit": "Pa", "type": "number", "step": 500000.0, "value": self.cfg["fsi"]["structure"]["E0"]},
-                {"key": "wheel_model", "label": "Wheel Rotation Model", "unit": "mode", "type": "select", "options": ["off", "rwbc", "mrf", "wm_ibm", "rotor_disk"], "value": self.cfg.get("wheel_cfg", {}).get("model", "rwbc")},
-                {"key": "wheel_radius", "label": "Wheel Outer Radius", "unit": "m", "type": "number", "step": 0.005, "value": self.cfg.get("wheel_cfg", {}).get("radius", 0.228)},
-                {"key": "wheel_width", "label": "Wheel Tire Width", "unit": "m", "type": "number", "step": 0.005, "value": self.cfg.get("wheel_cfg", {}).get("width", 0.185)},
-                {"key": "ags_opening", "label": "AGS Shutter Opening", "unit": "0-1", "type": "number", "step": 0.1, "value": self.cfg.get("cooling_cfg", {}).get("ags_opening", 1.0)},
-                {"key": "fan_rpm", "label": "Cooling Fan Speed", "unit": "rpm", "type": "number", "step": 200.0, "value": self.cfg.get("cooling_cfg", {}).get("fan_rpm", 3200.0)},
-                {"key": "radiator_D", "label": "Radiator Darcy D", "unit": "1/m2", "type": "number", "step": 5000.0, "value": self.cfg.get("radiator", {}).get("D", 100000.0)},
-                {"key": "radiator_F", "label": "Radiator Forchheimer F", "unit": "1/m", "type": "number", "step": 1.0, "value": self.cfg.get("radiator", {}).get("F", 10.0)},
-            ],
-            "solve": [
-                {"key": "diff_mode", "label": "Differentiation Switch", "unit": "mode", "type": "select", "options": ["off", "adjoint"], "value": "adjoint" if self.cfg["differentiation"]["enabled"] else "off"},
-                {"key": "max_steps", "label": "Max Solver Steps", "unit": "steps", "type": "int", "min": 1, "max": 50000, "value": int(self.cfg.get("steps", 60))},
-                {"key": "residual_interval", "label": "Residual Check Interval", "unit": "steps", "type": "select", "options": ["auto", "1", "5", "10", "20"], "value": str(self.cfg.get("residual_interval", "auto"))},
-            ],
-            "aeromap_tolerance": [
-                {"key": "diff_mode", "label": "Adjoint Tolerance Mode", "unit": "mode", "type": "select", "options": ["off", "adjoint"], "value": "adjoint" if self.cfg["differentiation"]["enabled"] else "off"},
-            ],
-            "fsi_ad_optimize": [
-                {"key": "diff_mode", "label": "AD Mode (--diff)", "unit": "mode", "type": "select", "options": ["off", "adjoint"], "value": "adjoint" if self.cfg["differentiation"]["enabled"] else "off"},
-                {"key": "cad_region", "label": "CAD Target Region", "unit": "box", "type": "select", "options": ["front_wing", "rear_wing", "diffuser", "sidepod", "all"], "value": self.cfg.get("cad_opt", {}).get("region", "front_wing")},
-                {"key": "cad_opt_mode", "label": "CAD Param Mode", "unit": "type", "type": "select", "options": ["ffd", "rigid_rig"], "value": self.cfg.get("cad_opt", {}).get("mode", "ffd")},
-                {"key": "linear_solver", "label": "Adjoint Linear Solver", "unit": "solver", "type": "select", "options": ["auto", "direct", "gmres", "bicgstab"], "value": self.cfg.get("cad_opt", {}).get("linear_solver", "auto")},
-                {"key": "maxiter", "label": "Optimizer Max Iterations", "unit": "iter", "type": "int", "min": 1, "max": 50, "value": self.cfg["optimization"]["maxiter"]},
-            ],
-            "report": [
-                {"key": "speed", "label": "Reference Speed", "unit": "m/s", "type": "number", "step": 1.0, "value": self.cfg["speed"]},
-            ],
-        }
+        return export_ui_property_schema(self.cfg)
 
     def clear_solution(self) -> dict[str, Any]:
         """Reset solution, tolerance, optimization, and report stages cleanly."""
@@ -1496,7 +1445,7 @@ class EngineeringPipeline:
                     "wall_time": float(self._solve_result.get("solve_s", 0.0)),
                 }
             )
-        return {
+        return deepcopy({
             "backend": self.backend,
             "stages": [self.stages[sid].to_dict() for sid, _, _ in STAGE_ORDER],
             "tree": self.build_tree(),
@@ -1516,4 +1465,4 @@ class EngineeringPipeline:
             "blind_hardware": self._blind_hardware,
             "cooling_summary": self._cooling_summary(),
             "report_files": self._report_files,
-        }
+        })

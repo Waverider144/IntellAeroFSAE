@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import threading
 from typing import Any
 
 import numpy as np
@@ -32,7 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ... import cli
+from ...config_schema import case_config
 from ...workflows.pipeline import EngineeringPipeline
 from ...workflows.showcase import load_showcase_case, load_showcase_catalog
 from .gl_viewport import GLCFDViewport
@@ -189,7 +190,7 @@ class StudioMainWindow(QMainWindow):
         self.preset_path = str(preset_path)
         self.backend = backend
         self.output_dir = Path(output_dir)
-        cfg = cli.case_config(self.preset_path, "adjoint")
+        cfg = case_config(self.preset_path, "adjoint")
         self.pipeline = EngineeringPipeline(
             cfg,
             backend=backend,
@@ -521,15 +522,38 @@ class StudioMainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _run_async(self, op_name: str, fn: Any) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._is_busy():
+            self.lbl_status.setText("Busy: waiting for active task to finish")
             return
+        self._job_seq = getattr(self, "_job_seq", 0) + 1
+        job_id = self._job_seq
+        self._cancel_event = threading.Event()
         self.lbl_status.setText(f"Running {op_name}...")
-        self._worker = PipelineWorker(op_name, fn, self)
-        self._worker.completed.connect(self._on_worker_done)
-        self._worker.failed.connect(self._on_worker_failed)
-        self._worker.start()
+        worker = PipelineWorker(op_name, fn, self)
+        self._worker = worker
+        worker.completed.connect(lambda op, snap, jid=job_id: self._on_worker_done(op, snap, jid))
+        worker.failed.connect(lambda op, err, jid=job_id: self._on_worker_failed(op, err, jid))
+        worker.finished.connect(lambda w=worker: self._on_worker_finished(w))
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
 
-    def _on_worker_done(self, op_name: str, snap: dict[str, Any]) -> None:
+    def _on_worker_finished(self, worker: PipelineWorker) -> None:
+        if self._worker is worker:
+            self._worker = None
+
+    def _is_busy(self) -> bool:
+        w = self._worker
+        if w is None:
+            return False
+        try:
+            return bool(w.isRunning())
+        except RuntimeError:
+            self._worker = None
+            return False
+
+    def _on_worker_done(self, op_name: str, snap: dict[str, Any], job_id: int | None = None) -> None:
+        if job_id is not None and job_id != getattr(self, "_job_seq", job_id):
+            return
         self._active_case_id = "live_pipeline"
         self.cmb_case.blockSignals(True)
         self.cmb_case.setCurrentIndex(0)
@@ -538,7 +562,9 @@ class StudioMainWindow(QMainWindow):
         self.lbl_status.setText(f"Done: {op_name}")
         self.operationCompleted.emit(op_name, snap)
 
-    def _on_worker_failed(self, op_name: str, err: str) -> None:
+    def _on_worker_failed(self, op_name: str, err: str, job_id: int | None = None) -> None:
+        if job_id is not None and job_id != getattr(self, "_job_seq", job_id):
+            return
         self.lbl_status.setText(f"Error ({op_name}): {err}")
         self.console.appendPlainText(f"[ERROR] {op_name}: {err}")
         if op_name in ("coastdown", "delta"):
@@ -613,6 +639,9 @@ class StudioMainWindow(QMainWindow):
             _walk(self.sim_tree.topLevelItem(i))
 
     def _on_param_edited(self, stage_id: str, key: str, value: Any) -> None:
+        if self._is_busy():
+            self.prop_editor.show_error_and_revert("Cannot edit parameters while solver task is running")
+            return
         try:
             self.prop_editor.clear_error()
             snap = self.pipeline.update_param(stage_id, key, value)
@@ -631,11 +660,20 @@ class StudioMainWindow(QMainWindow):
             self._run_async("import_cad", lambda: self.pipeline.load_cad(fn))
 
     def clear_solution(self) -> None:
+        if self._is_busy():
+            self.lbl_status.setText("Cannot clear solution while solver task is running")
+            return
         self.macro.record_clear()
         self.refresh_all(self.pipeline.clear_solution())
 
     def reset_pipeline(self) -> None:
-        cfg = cli.case_config(self.preset_path, "adjoint")
+        if self._is_busy():
+            self.lbl_status.setText("Cannot reset pipeline while solver task is running")
+            return
+        old_fr = getattr(self.pipeline, "_fr_solver", None)
+        if old_fr is not None and hasattr(old_fr, "close"):
+            old_fr.close()
+        cfg = case_config(self.preset_path, "adjoint")
         self.pipeline = EngineeringPipeline(cfg, backend=self.backend, output_dir=self.output_dir)
         self.refresh_all(self.pipeline.snapshot())
 
@@ -753,8 +791,21 @@ class StudioMainWindow(QMainWindow):
         s = self._settings()
         s.setValue("geometry", self.saveGeometry())
         s.setValue("windowState_v2", self.saveState())
-        if self._worker is not None and self._worker.isRunning():
-            self._worker.wait(2000)
+        cancel_ev = getattr(self, "_cancel_event", None)
+        if cancel_ev is not None:
+            cancel_ev.set()
+        w = self._worker
+        if w is not None:
+            try:
+                if w.isRunning():
+                    w.wait(5000)
+            except RuntimeError:
+                pass
+            self._worker = None
+        old_fr = getattr(self.pipeline, "_fr_solver", None)
+        if old_fr is not None and hasattr(old_fr, "close"):
+            old_fr.close()
+        self.gl_viewport.cleanup_gl()
         if self._detached_post_win is not None:
             self._detached_post_win.close()
         super().closeEvent(event)

@@ -11,6 +11,7 @@ from ..geometry.ingest import Surface
 from ..geometry.sdf_field import SignedDistanceField
 from ..overset.fr_overset import HighOrderOversetFRCoupler, make_curved_hex_collar_mesh
 from ..physics import HPACFRConfig, HPAdaptiveACFRSolver
+from ..physics.fr_factory import build_fr_config
 
 
 def _domain_from_surface(surface: Surface) -> tuple[float, tuple[float, float, float]]:
@@ -41,9 +42,10 @@ def run_hybrid_cfd(
         raise ValueError(f"Unsupported mesh_mode {mesh_mode!r}; expected one of {valid_modes}")
     level = int(cfg.get("fsi", {}).get("level", 4))
     length, origin = _domain_from_surface(surface)
+    steps_req = int(cfg.get("steps", 12))
+    preview_cap = bool(cfg.get("preview_mode", True))
     flow_cfg = dict(
         cfg,
-        steps=min(int(cfg.get("steps", 40)), 60),
         farfield=bool(cfg.get("farfield", True)),
         cfl=float(cfg.get("cfl", 0.6)),
         tolerance=float(cfg.get("tolerance", 1e-6)),
@@ -52,57 +54,31 @@ def run_hybrid_cfd(
     files: dict[str, str] = {}
     sdf = SignedDistanceField(surface)
     p_init = max(2, int(cfg.get("fr_order", 2)))
-    rho = float(flow_cfg.get("rho", 1.225))
     speed = max(float(flow_cfg["speed"]), 1e-6)
-    nu = float(flow_cfg.get("nu", float(flow_cfg.get("mu", 1.8e-5)) / rho))
-
-    if str(backend).lower() == "cuda" and p_init < 3:
-        raise ValueError(
-            f"GPU octree FR strictly requires fr_order >= 3 (got fr_order={p_init}; p < 3 is disabled on GPU)"
-        )
     backend_req = str(backend).strip().lower()
-    p_min_eff = 3 if backend_req == "cuda" else 2
-    turb_model = str(flow_cfg.get("turb_model", "none"))
-    turb_norm = turb_model.strip().lower()
-    # Octree WALE/Smagorinsky compute subgrid viscosity inside the 4-var solver; only 2-eq SST uses 6 vars.
-    n_var_eff = 6 if turb_norm in ("sst", "sst_2003", "sst_1994", "sst_wf", "sst_ddes", "sst_iddes") else 4
     fallback_reason: str | None = None
 
     if mesh_mode == "fr_hp":
         init_lvl = max(1, min(int(cfg.get("fr_init_level", max(1, level - 2))), 2))
-        max_lvl = max(init_lvl, min(level, 4))
+        max_lvl = max(init_lvl, min(level, 6)) if not preview_cap else max(init_lvl, min(level, 4))
         h_min = length / float(1 << max_lvl)
-        fr_cfg = HPACFRConfig(
-            p_init=p_init,
-            p_min=p_min_eff,
-            p_max=max(p_init, 4),
-            node_type="gauss",
-            flux_type="bassi_exact",
-            init_level=init_lvl,
-            max_level=max_lvl,
-            nu=max(nu, 0.01 * speed * h_min),
-            rho=rho,
-            zeta=float(flow_cfg.get("zeta", max(4.0, 0.1 * speed * speed))),
-            u_ref=speed,
-            ref_area=1.0,
-            bc_types=("inlet", "outlet", "slip", "slip", "slip", "slip"),
-            inlet_vel=(speed, 0.0, 0.0),
+        fr_cfg, phys_meta = build_fr_config(
+            flow_cfg,
             domain_origin=origin,
             domain_size=(length, length, length),
+            init_level=init_lvl,
+            max_level=max_lvl,
+            backend=backend_req,
+            p_init=p_init,
             ibm_eta=float(flow_cfg.get("ibm_eta", 0.02 * h_min / speed)),
             ibm_eps=float(flow_cfg.get("ibm_eps", 0.65 * h_min)),
-            ground_speed=float(flow_cfg.get("ground_speed", speed)),
-            turb_model=turb_model,
-            n_var=n_var_eff,
-            local_timestep=True,
-            backend=backend_req,
         )
         solver = HPAdaptiveACFRSolver(fr_cfg, mode="octree")
         if max_lvl > init_lvl:
             solver.refine_near_surface(sdf, max_lvl, attach=True)
         else:
             solver.attach_sdf(sdf, eps=fr_cfg.ibm_eps)
-        n_steps = max(2, min(int(flow_cfg.get("steps", 12)), 20))
+        n_steps = max(2, min(steps_req, 20)) if preview_cap else max(1, steps_req)
         rtol_eff = float(flow_cfg["tolerance"])
         res_f = solver.forward(n_steps=n_steps, rtol=rtol_eff)
         total_steps = int(res_f["steps"])
@@ -135,31 +111,24 @@ def run_hybrid_cfd(
             "max_level": solver.max_level,
             "watertight": sdf.is_watertight,
             "conservation_error": None if adapt_rep is None else float(adapt_rep.conservation_error),
+            "physics_sources": phys_meta,
+            "steps_requested": steps_req,
+            "preview_cap": preview_cap,
         }
     else:
         init_lvl = max(1, min(int(cfg.get("fr_init_level", 2)), 2))
         h_box = length / float(1 << init_lvl)
-        bg_cfg = HPACFRConfig(
-            p_init=p_init,
-            p_min=p_min_eff,
-            p_max=max(p_init, 4),
-            node_type="gauss",
-            flux_type="bassi_exact",
-            init_level=init_lvl,
-            max_level=init_lvl,
-            nu=max(nu, 0.02 * speed * h_box),
-            rho=rho,
-            zeta=float(flow_cfg.get("zeta", max(4.0, 0.1 * speed * speed))),
-            u_ref=speed,
-            bc_types=("farfield",) * 6,
-            inlet_vel=(speed, 0.0, 0.0),
+        bg_cfg, phys_meta = build_fr_config(
+            flow_cfg,
             domain_origin=origin,
             domain_size=(length, length, length),
+            init_level=init_lvl,
+            max_level=init_lvl,
+            backend=backend_req,
+            base_bc_types=("farfield",) * 6,
+            p_init=p_init,
             ibm_eta=0.05 * h_box / speed,
             ibm_eps=0.75 * h_box,
-            turb_model=turb_model,
-            n_var=n_var_eff,
-            backend=backend_req,
         )
         bg = HPAdaptiveACFRSolver(bg_cfg, mode="octree")
         bg.attach_sdf(sdf, eps=bg_cfg.ibm_eps)
@@ -185,7 +154,7 @@ def run_hybrid_cfd(
             p_min=2,
             p_max=p_init,
             nu=bg_cfg.nu,
-            rho=rho,
+            rho=bg_cfg.rho,
             zeta=bg_cfg.zeta,
             u_ref=speed,
             bc_types=("farfield",) * 6,
@@ -194,7 +163,7 @@ def run_hybrid_cfd(
         )
         fg = HPAdaptiveACFRSolver(fg_cfg, mode="curved_hex", dg_mesh=fg_mesh)
         coupler = HighOrderOversetFRCoupler(bg, [fg], hole_margin=0.0)
-        n_steps = max(2, min(int(flow_cfg.get("steps", 6)), 10))
+        n_steps = max(2, min(steps_req, 10)) if preview_cap else max(1, steps_req)
         c_res = coupler.forward(n_steps=n_steps)
         f_dict = bg.compute_brinkman_forces()
         force = np.array([f_dict["Fx"], f_dict["Fy"], f_dict["Fz"]], dtype=float)
@@ -216,7 +185,14 @@ def run_hybrid_cfd(
         backend_used = str(bg.cfg.backend).lower()
         if backend_req == "cuda":
             fallback_reason = "overset_curved_hex_collar_cpu_coupled"
-        qa = {"n_hole_elems": int(c_res["n_hole_elems"]), "total_dofs": total_dofs, "p_order": p_init}
+        qa = {
+            "n_hole_elems": int(c_res["n_hole_elems"]),
+            "total_dofs": total_dofs,
+            "p_order": p_init,
+            "physics_sources": phys_meta,
+            "steps_requested": steps_req,
+            "preview_cap": preview_cap,
+        }
 
     # Compute real %Front aerodynamic balance only when wheelbase is configured
     front_pct: float | None = None

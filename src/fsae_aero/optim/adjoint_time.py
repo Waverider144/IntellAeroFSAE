@@ -24,7 +24,7 @@ def _gmres_f64(
     n = b_vec.size
     x = np.zeros(n, dtype=np.float64) if x0 is None else np.asarray(x0, dtype=np.float64).ravel().copy()
     b_norm = float(np.linalg.norm(b_vec))
-    tol = max(float(atol), float(rtol) * max(b_norm, 1.0))
+    tol = max(float(atol), float(rtol) * b_norm)
 
     r0 = b_vec - np.asarray(matvec(x), dtype=np.float64).ravel()
     beta = float(np.linalg.norm(r0))
@@ -173,8 +173,13 @@ class IFTAdjointSolver:
         else:
             if residual_fn is None:
                 raise ValueError("Provide either vjp_u_fn or residual_fn")
-            # Build matrix-free finite-difference transpose action J_u^T v cleanly for small/moderate sizes
-            # or compute exact columns once for small verification systems
+            max_fd_dofs = 2048
+            if n_u > max_fd_dofs:
+                raise MemoryError(
+                    f"Dense FD Jacobian fallback aborted: n_u={n_u} exceeds max_fd_dofs={max_fd_dofs} "
+                    f"(would allocate {(n_u * n_u * 8) / (1024**3):.2f} GiB); supply matrix-free vjp_u_fn"
+                )
+            # Build finite-difference transpose action only for small verification systems
             eps = self.fd_eps
             J_cols = np.empty((n_u, n_u), dtype=np.float64)
             for i in range(n_u):
@@ -370,6 +375,33 @@ class RevolveCheckpointer:
                 del slots[start_idx]
             else:
                 _reverse_segment(start_idx, u_left, m, c_avail, start_pinned=True)
+
+        if self.n_checkpoints >= N:
+            # Capacity covers all N step start states directly: zero recomputations needed
+            u_cur = u_init
+            for k in range(N):
+                _store(k, u_cur)
+                u_cur = _step(u_cur, k)
+            _apply_final_loss_once(u_cur)
+            for k in range(N - 1, -1, -1):
+                u_b_new, g_th_step = vjp_step_fn(slots[k], th, k, u_bar_holder[0])
+                stats["vjp"] += 1
+                u_bar_holder[0] = np.asarray(u_b_new, dtype=np.float64).copy()
+                g_th_acc[:] += np.asarray(g_th_step, dtype=np.float64)
+            u_fin = stats["u_final"] if stats["u_final"] is not None else u_init
+            return (
+                u_fin,
+                u_bar_holder[0],
+                g_th_acc,
+                RevolveStats(
+                    n_steps=N,
+                    n_checkpoints=self.n_checkpoints,
+                    peak_checkpoints=int(stats["peak"]),
+                    forward_evals=int(stats["fwd"]),
+                    n_recomputes=0,
+                    vjp_evals=int(stats["vjp"]),
+                ),
+            )
 
         _reverse_segment(0, u_init, N, self.n_checkpoints, start_pinned=False)
         u_fin = stats["u_final"] if stats["u_final"] is not None else u_init

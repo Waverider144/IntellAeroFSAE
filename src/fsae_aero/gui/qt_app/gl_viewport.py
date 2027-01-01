@@ -439,11 +439,43 @@ class GLCFDViewport(QOpenGLWidget):
         self._pts_vao = int(GL.glGenVertexArrays(1))
         self._pts_vbo = int(GL.glGenBuffers(1))
         self._gl_ready = True
+        ctx = self.context()
+        if ctx is not None:
+            ctx.aboutToBeDestroyed.connect(self.cleanup_gl)
 
         if self._pending_vbo_data is not None:
             self._upload_pending_vbo()
         if self._pending_pts_data is not None:
             self._upload_pending_pts()
+
+    def cleanup_gl(self) -> None:
+        """Deterministically release OpenGL VAOs/VBOs/shaders while context is valid."""
+        if not self._gl_ready:
+            return
+        try:
+            self.makeCurrent()
+        except Exception:
+            self._gl_ready = False
+            return
+        try:
+            vbos = [v for v in (self._vbo, self._pts_vbo) if v]
+            if vbos:
+                GL.glDeleteBuffers(len(vbos), vbos)
+            vaos = [v for v in (self._vao, self._pts_vao) if v]
+            if vaos:
+                GL.glDeleteVertexArrays(len(vaos), vaos)
+            self._vbo = 0
+            self._pts_vbo = 0
+            self._vao = 0
+            self._pts_vao = 0
+            self._surf_prog = None
+            self._pts_prog = None
+            self._gl_ready = False
+        finally:
+            try:
+                self.doneCurrent()
+            except Exception:
+                pass
 
     def resizeGL(self, w: int, h: int) -> None:  # noqa: N802
         GL.glViewport(0, 0, max(w, 1), max(h, 1))
