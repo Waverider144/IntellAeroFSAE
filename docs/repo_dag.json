@@ -2,10 +2,10 @@
   "schema_version": "intellaero-fsae.repo-dag/1",
   "meta": {
     "project": "IntellAero-FSAE",
-    "python_module_count": 86,
-    "internal_edge_count": 224,
-    "cycle_count": 2,
-    "test_file_count": 38,
+    "python_module_count": 90,
+    "internal_edge_count": 235,
+    "cycle_count": 3,
+    "test_file_count": 39,
     "hard_invariants": [
       "Approach 2A boundary: ONLY src/fsae_aero/compat.py may import intellfoam (enforced by tests/test_repo_hygiene_2a.py).",
       "Zero-overhead AD switch: --diff off bypasses adjoint allocations and solves completely.",
@@ -60,6 +60,7 @@
     ],
     "L4_optim_post_validation": [
       "fsae_aero.optim",
+      "fsae_aero.optim.adjoint_time",
       "fsae_aero.optim.driver",
       "fsae_aero.optim.fsi_adjoint",
       "fsae_aero.optim.parameterization",
@@ -97,10 +98,13 @@
       "fsae_aero.physics.hp_ac_fr_solver",
       "fsae_aero.physics.kernels",
       "fsae_aero.physics.octree_fr_cuda",
+      "fsae_aero.physics.octree_lts",
+      "fsae_aero.physics.octree_pmg",
       "fsae_aero.physics.porous_cooling",
       "fsae_aero.physics.rotating_wheel",
       "fsae_aero.physics.struct_wing_fem",
-      "fsae_aero.physics.tble_wall_model"
+      "fsae_aero.physics.tble_wall_model",
+      "fsae_aero.physics.wafr_mass"
     ],
     "L5_workflows": [
       "fsae_aero.workflows",
@@ -132,6 +136,10 @@
     [
       "fsae_aero.geometry.sensitivity",
       "fsae_aero.physics.kernels"
+    ],
+    [
+      "fsae_aero.physics.hp_ac_fr_solver",
+      "fsae_aero.physics.octree_pmg"
     ]
   ],
   "edges": [
@@ -501,6 +509,10 @@
     },
     {
       "from": "fsae_aero.optim",
+      "to": "fsae_aero.optim.adjoint_time"
+    },
+    {
+      "from": "fsae_aero.optim",
       "to": "fsae_aero.optim.driver"
     },
     {
@@ -656,6 +668,18 @@
       "to": "fsae_aero.physics.hp_ac_fr_solver"
     },
     {
+      "from": "fsae_aero.physics",
+      "to": "fsae_aero.physics.octree_lts"
+    },
+    {
+      "from": "fsae_aero.physics",
+      "to": "fsae_aero.physics.octree_pmg"
+    },
+    {
+      "from": "fsae_aero.physics",
+      "to": "fsae_aero.physics.wafr_mass"
+    },
+    {
       "from": "fsae_aero.physics.aero_kpis",
       "to": "fsae_aero.compat"
     },
@@ -728,6 +752,10 @@
       "to": "fsae_aero.physics.octree_fr_cuda"
     },
     {
+      "from": "fsae_aero.physics.hp_ac_fr_solver",
+      "to": "fsae_aero.physics.octree_pmg"
+    },
+    {
       "from": "fsae_aero.physics.kernels",
       "to": "fsae_aero.compat"
     },
@@ -740,12 +768,36 @@
       "to": "fsae_aero.compat"
     },
     {
+      "from": "fsae_aero.physics.octree_lts",
+      "to": "fsae_aero.compat"
+    },
+    {
+      "from": "fsae_aero.physics.octree_lts",
+      "to": "fsae_aero.physics.hp_ac_fr_solver"
+    },
+    {
+      "from": "fsae_aero.physics.octree_pmg",
+      "to": "fsae_aero.compat"
+    },
+    {
+      "from": "fsae_aero.physics.octree_pmg",
+      "to": "fsae_aero.physics.hp_ac_fr_solver"
+    },
+    {
       "from": "fsae_aero.physics.rotating_wheel",
       "to": "fsae_aero.overset.assembly"
     },
     {
       "from": "fsae_aero.physics.struct_wing_fem",
       "to": "fsae_aero.compat"
+    },
+    {
+      "from": "fsae_aero.physics.wafr_mass",
+      "to": "fsae_aero.compat"
+    },
+    {
+      "from": "fsae_aero.physics.wafr_mass",
+      "to": "fsae_aero.physics.octree_fr_cuda"
     },
     {
       "from": "fsae_aero.post",
@@ -1058,6 +1110,7 @@
         "tests/test_hp_ac_fr_solver.py",
         "tests/test_pipeline_gui_showcase.py",
         "tests/test_postprocessing_suite.py",
+        "tests/test_time_integrators_t1_t4.py",
         "tests/test_tolerance_sensitivity.py",
         "tests/test_windows_compat.py",
         "tests/test_windows_packaging.py"
@@ -1261,7 +1314,10 @@
         "fsae_aero.physics.hp_ac_fr_solver",
         "fsae_aero.physics.kernels",
         "fsae_aero.physics.octree_fr_cuda",
+        "fsae_aero.physics.octree_lts",
+        "fsae_aero.physics.octree_pmg",
         "fsae_aero.physics.struct_wing_fem",
+        "fsae_aero.physics.wafr_mass",
         "fsae_aero.post.suite",
         "fsae_aero.workflows.pipeline"
       ],
@@ -1273,6 +1329,7 @@
         "tests/test_gate3_fsi_adjoint_opt.py",
         "tests/test_gate3_optim_units.py",
         "tests/test_hp_ac_fr_solver.py",
+        "tests/test_time_integrators_t1_t4.py",
         "tests/test_windows_compat.py"
       ]
     },
@@ -1316,7 +1373,8 @@
         "tests/test_hex_bl_strand.py",
         "tests/test_hp_ac_fr_solver.py",
         "tests/test_qt_gl_viewport.py",
-        "tests/test_r1_rotating_wheel.py"
+        "tests/test_r1_rotating_wheel.py",
+        "tests/test_time_integrators_t1_t4.py"
       ]
     },
     {
@@ -1532,7 +1590,8 @@
         "tests/test_gate3_fsi_adjoint_opt.py",
         "tests/test_hex_bl_strand.py",
         "tests/test_hp_ac_fr_solver.py",
-        "tests/test_r1_rotating_wheel.py"
+        "tests/test_r1_rotating_wheel.py",
+        "tests/test_time_integrators_t1_t4.py"
       ]
     },
     {
@@ -1565,7 +1624,8 @@
         "tests/test_fr_adjoint.py",
         "tests/test_fr_phase_f3.py",
         "tests/test_fsae_front_wing_geometry.py",
-        "tests/test_hp_ac_fr_solver.py"
+        "tests/test_hp_ac_fr_solver.py",
+        "tests/test_time_integrators_t1_t4.py"
       ]
     },
     {
@@ -1908,11 +1968,12 @@
       "id": "fsae_aero.optim",
       "path": "src/fsae_aero/optim/__init__.py",
       "layer": "L4_optim_post_validation",
-      "lines": 30,
+      "lines": 40,
       "docstring": "Independent shape maps and constrained aerostructural optimization.",
       "classes": [],
       "public_functions": [],
       "imports_internal": [
+        "fsae_aero.optim.adjoint_time",
         "fsae_aero.optim.driver",
         "fsae_aero.optim.fsi_adjoint",
         "fsae_aero.optim.parameterization"
@@ -1926,8 +1987,28 @@
         "tests/test_camber_thickness_cst.py",
         "tests/test_fr_adjoint.py",
         "tests/test_gate3_optim_units.py",
+        "tests/test_time_integrators_t1_t4.py",
         "tests/test_tolerance_sensitivity.py"
       ]
+    },
+    {
+      "id": "fsae_aero.optim.adjoint_time",
+      "path": "src/fsae_aero/optim/adjoint_time.py",
+      "layer": "L4_optim_post_validation",
+      "lines": 384,
+      "docstring": "Phase T4: Zero-trajectory-VRAM IFT steady/dual-time adjoint and Revolve binomial checkpointing.",
+      "classes": [
+        "IFTAdjointResult",
+        "IFTAdjointSolver",
+        "RevolveStats",
+        "RevolveCheckpointer"
+      ],
+      "public_functions": [],
+      "imports_internal": [],
+      "imported_by": [
+        "fsae_aero.optim"
+      ],
+      "related_tests": []
     },
     {
       "id": "fsae_aero.optim.driver",
@@ -2272,13 +2353,16 @@
       "id": "fsae_aero.physics",
       "path": "src/fsae_aero/physics/__init__.py",
       "layer": "L2_physics",
-      "lines": 25,
+      "lines": 45,
       "docstring": "IntellAero FSAE physics solvers (high-order AC-FR, h/p-AMR, smooth SDF adjoint).",
       "classes": [],
       "public_functions": [],
       "imports_internal": [
         "fsae_aero.physics.fr_adjoint",
-        "fsae_aero.physics.hp_ac_fr_solver"
+        "fsae_aero.physics.hp_ac_fr_solver",
+        "fsae_aero.physics.octree_lts",
+        "fsae_aero.physics.octree_pmg",
+        "fsae_aero.physics.wafr_mass"
       ],
       "imported_by": [
         "fsae_aero.cli",
@@ -2294,7 +2378,8 @@
         "tests/test_fr_adjoint.py",
         "tests/test_fr_phase_f3.py",
         "tests/test_fr_phase_f4.py",
-        "tests/test_gate3_fsi_adjoint_opt.py"
+        "tests/test_gate3_fsi_adjoint_opt.py",
+        "tests/test_time_integrators_t1_t4.py"
       ]
     },
     {
@@ -2398,7 +2483,7 @@
       "id": "fsae_aero.physics.hp_ac_fr_solver",
       "path": "src/fsae_aero/physics/hp_ac_fr_solver.py",
       "layer": "L2_physics",
-      "lines": 2730,
+      "lines": 2771,
       "docstring": "High-order VCJH/ESFR Artificial Compressibility solver with genuine h/p-AMR.",
       "classes": [
         "ZeroOverheadADSwitch",
@@ -2417,7 +2502,8 @@
         "fsae_aero.compat",
         "fsae_aero.physics.aero_kpis",
         "fsae_aero.physics.kernels",
-        "fsae_aero.physics.octree_fr_cuda"
+        "fsae_aero.physics.octree_fr_cuda",
+        "fsae_aero.physics.octree_pmg"
       ],
       "imported_by": [
         "fsae_aero.cli",
@@ -2427,6 +2513,8 @@
         "fsae_aero.physics",
         "fsae_aero.physics.coupled_fsi",
         "fsae_aero.physics.fr_adjoint",
+        "fsae_aero.physics.octree_lts",
+        "fsae_aero.physics.octree_pmg",
         "fsae_aero.workflows.pipeline"
       ],
       "related_tests": [
@@ -2478,7 +2566,7 @@
       "id": "fsae_aero.physics.octree_fr_cuda",
       "path": "src/fsae_aero/physics/octree_fr_cuda.py",
       "layer": "L2_physics",
-      "lines": 390,
+      "lines": 482,
       "docstring": "Resident-VRAM FP32 CUDA wrapper for high-order (p >= 3) octree h/p-FR.",
       "classes": [
         "OctreeFRCudaHandle"
@@ -2490,11 +2578,58 @@
         "fsae_aero.compat"
       ],
       "imported_by": [
-        "fsae_aero.physics.hp_ac_fr_solver"
+        "fsae_aero.physics.hp_ac_fr_solver",
+        "fsae_aero.physics.wafr_mass"
       ],
       "related_tests": [
         "tests/test_hp_ac_fr_solver.py"
       ]
+    },
+    {
+      "id": "fsae_aero.physics.octree_lts",
+      "path": "src/fsae_aero/physics/octree_lts.py",
+      "layer": "L2_physics",
+      "lines": 631,
+      "docstring": "Phase T2: Power-of-2 bucketed flux-conservative Local Time-Stepping (LTS-RK2/RK3).",
+      "classes": [
+        "LTSStats",
+        "BucketedOctreeLTS"
+      ],
+      "public_functions": [],
+      "imports_internal": [
+        "fsae_aero.compat",
+        "fsae_aero.physics.hp_ac_fr_solver"
+      ],
+      "imported_by": [
+        "fsae_aero.physics"
+      ],
+      "related_tests": []
+    },
+    {
+      "id": "fsae_aero.physics.octree_pmg",
+      "path": "src/fsae_aero/physics/octree_pmg.py",
+      "layer": "L2_physics",
+      "lines": 543,
+      "docstring": "Phase T1: Low-storage smoothers (RK3(2)4, RKC2), Dual-Time BDF2, and Octree FAS p-Multigrid.",
+      "classes": [
+        "OctreePMGReport",
+        "OctreePMGSolver",
+        "DualTimeBDF2Report",
+        "DualTimeBDF2Solver"
+      ],
+      "public_functions": [
+        "rk324_step_octree",
+        "rkc2_step_octree"
+      ],
+      "imports_internal": [
+        "fsae_aero.compat",
+        "fsae_aero.physics.hp_ac_fr_solver"
+      ],
+      "imported_by": [
+        "fsae_aero.physics",
+        "fsae_aero.physics.hp_ac_fr_solver"
+      ],
+      "related_tests": []
     },
     {
       "id": "fsae_aero.physics.porous_cooling",
@@ -2590,6 +2725,28 @@
       ],
       "imports_internal": [],
       "imported_by": [],
+      "related_tests": []
+    },
+    {
+      "id": "fsae_aero.physics.wafr_mass",
+      "path": "src/fsae_aero/physics/wafr_mass.py",
+      "layer": "L2_physics",
+      "lines": 192,
+      "docstring": "Phase T3: Matrix-free Weight-Adjusted FR (WAFR/WADG) operator & exact analytical VJP.",
+      "classes": [
+        "WAFRMassOperator"
+      ],
+      "public_functions": [
+        "curved_brinkman_weights",
+        "math_factorial_ratio"
+      ],
+      "imports_internal": [
+        "fsae_aero.compat",
+        "fsae_aero.physics.octree_fr_cuda"
+      ],
+      "imported_by": [
+        "fsae_aero.physics"
+      ],
       "related_tests": []
     },
     {
@@ -3312,15 +3469,15 @@
   "oversized_files": [
     {
       "path": "src/fsae_aero/physics/hp_ac_fr_solver.py",
-      "lines": 2730
+      "lines": 2771
+    },
+    {
+      "path": "native/fsae_octree_fr.cu",
+      "lines": 2300
     },
     {
       "path": "src/fsae_aero/gui/static/app.js",
       "lines": 1675
-    },
-    {
-      "path": "native/fsae_octree_fr.cu",
-      "lines": 1626
     },
     {
       "path": "src/fsae_aero/workflows/pipeline.py",
@@ -3357,6 +3514,10 @@
     {
       "path": "src/fsae_aero/gui/qt_app/gl_viewport.py",
       "lines": 647
+    },
+    {
+      "path": "src/fsae_aero/physics/octree_lts.py",
+      "lines": 631
     }
   ],
   "tests": [
@@ -3395,6 +3556,7 @@
     "tests/test_r4_coastdown_energy_lts.py",
     "tests/test_repo_dag_and_security.py",
     "tests/test_repo_hygiene_2a.py",
+    "tests/test_time_integrators_t1_t4.py",
     "tests/test_tolerance_sensitivity.py",
     "tests/test_windows_compat.py",
     "tests/test_windows_packaging.py"

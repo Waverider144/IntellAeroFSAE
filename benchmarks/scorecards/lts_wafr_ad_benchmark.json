@@ -1,0 +1,90 @@
+{
+  "gpu_device": "NVIDIA GeForce RTX 4090",
+  "t1_gpu": {
+    "n_elem": 5636,
+    "total_dofs": 1442816,
+    "schemes": {
+      "ssprk3": {
+        "steps": 200,
+        "wall_s": 0.1053,
+        "ms_per_step": 0.527,
+        "vram_mb": 49.04,
+        "residual": 1773.4870241851327
+      },
+      "rk324": {
+        "steps": 200,
+        "wall_s": 0.1376,
+        "ms_per_step": 0.688,
+        "vram_mb": 54.54,
+        "residual": 1521.5458890588593
+      },
+      "rkc2_s4": {
+        "steps": 150,
+        "wall_s": 0.1109,
+        "ms_per_step": 0.74,
+        "vram_mb": 60.04,
+        "residual": 2342.825145941539
+      }
+    },
+    "dual_time_bdf2_rk324": {
+      "phys_steps": 3,
+      "inner_iters": 60,
+      "wall_s": 0.312,
+      "final_pseudo_res": 1814.0999810023832
+    },
+    "pmg_p3_2_1_l6": {
+      "n_elem": 918,
+      "cycles": 4,
+      "rel_drop": 0.5576
+    }
+  },
+  "t2_lts": {
+    "n_elem": 1814,
+    "n_buckets": 6,
+    "bucket_counts": {
+      "0": 1072,
+      "1": 250,
+      "2": 192,
+      "3": 130,
+      "4": 124,
+      "5": 46
+    },
+    "dt_ratio": 32.0,
+    "elem_rhs_evals": 81308,
+    "equiv_global_evals": 116096,
+    "algorithmic_speedup": 1.428,
+    "wall_s": 56.507,
+    "discrete_cons_rel_err": 3.665820930395694e-18
+  },
+  "t3_wafr": {
+    "p3": {
+      "n_elem": 8000,
+      "dofs": 512000,
+      "apply_ms": 1.76,
+      "vjp_ms": 2.924,
+      "dense_minv_mb": 125.0,
+      "wafr_weights_mb": 1.95,
+      "vram_savings_x": 64.0
+    },
+    "p4": {
+      "n_elem": 8000,
+      "dofs": 1000000,
+      "apply_ms": 2.782,
+      "vjp_ms": 6.792,
+      "dense_minv_mb": 476.84,
+      "wafr_weights_mb": 3.81,
+      "vram_savings_x": 125.0
+    }
+  },
+  "t4_ad": {
+    "revolve": {
+      "n_steps": 200,
+      "c_slots": 6,
+      "peak_checkpoints": 5,
+      "tape_memory_reduction_x": 40.0,
+      "recompute_factor_x": 4.74,
+      "grad_norm": 2.196804
+    },
+    "ift_stored_states": 0
+  }
+}

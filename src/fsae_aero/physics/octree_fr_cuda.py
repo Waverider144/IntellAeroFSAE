@@ -63,6 +63,18 @@ def _configure_ext(lib: Any) -> Any:
         lib.fsae_octree_fr_pack_halo.restype = c_i
         lib.fsae_octree_fr_unpack_halo.argtypes = [c_vp, c_i, c_ip, c_fp, c_i]
         lib.fsae_octree_fr_unpack_halo.restype = c_i
+        lib.fsae_octree_fr_set_bdf_source.argtypes = [c_vp, c_f, c_fp]
+        lib.fsae_octree_fr_set_bdf_source.restype = c_i
+        lib.fsae_octree_fr_step_lsrk_n.argtypes = [c_vp, c_i, c_i, c_i, c_dp]
+        lib.fsae_octree_fr_step_lsrk_n.restype = c_i
+        lib.fsae_octree_fr_eval_rhs_subset.argtypes = [
+            c_vp, c_i, c_i, c_ip, c_i, c_ip, c_i, c_ip, c_i, c_ip, c_fp
+        ]
+        lib.fsae_octree_fr_eval_rhs_subset.restype = c_i
+        lib.fsae_wafr_apply_f32.argtypes = [c_i, c_i, c_fp, c_fp, c_fp, c_fp, c_fp, c_fp]
+        lib.fsae_wafr_apply_f32.restype = c_i
+        lib.fsae_wafr_vjp_f32.argtypes = [c_i, c_i, c_fp, c_fp, c_fp, c_fp, c_fp, c_fp, c_fp, c_fp]
+        lib.fsae_wafr_vjp_f32.restype = c_i
 
     _SIGS_CONFIGURED = True
     return lib
@@ -339,6 +351,44 @@ class OctreeFRCudaHandle:
             self.download_states()
         return val
 
+    def set_bdf_source(self, inv_dt_b0: float, src_states: list[np.ndarray] | None = None) -> None:
+        if src_states is None:
+            ptr = ct.POINTER(ct.c_float)()
+        else:
+            flat = np.ascontiguousarray(
+                np.concatenate([s.astype(np.float32, copy=False).ravel() for s in src_states]),
+                dtype=np.float32,
+            )
+            ptr = flat.ctypes.data_as(ct.POINTER(ct.c_float))
+        rc = self.lib.fsae_octree_fr_set_bdf_source(self.ctx, ct.c_float(float(inv_dt_b0)), ptr)
+        if rc != 0:
+            raise RuntimeError(f"fsae_octree_fr_set_bdf_source failed with code {rc}")
+
+    def step_lsrk_n(
+        self,
+        n_steps: int = 1,
+        *,
+        scheme: str = "rk324",
+        rkc_stages: int = 6,
+        sync_to_host: bool = False,
+    ) -> float:
+        norm = str(scheme).strip().lower()
+        scheme_map = {"ssprk3": 0, "rk3": 0, "rk324": 1, "rkc2": 2, "rkc": 2}
+        if norm not in scheme_map:
+            raise ValueError(f"Unsupported LSRK scheme {scheme!r}; expected one of {tuple(scheme_map)}")
+        res = ct.c_double(0.0)
+        rc = self.lib.fsae_octree_fr_step_lsrk_n(
+            self.ctx, int(n_steps), int(scheme_map[norm]), int(rkc_stages), ct.byref(res)
+        )
+        if rc != 0:
+            raise RuntimeError(f"fsae_octree_fr_step_lsrk_n({n_steps}, {scheme!r}) failed with code {rc}")
+        val = float(res.value)
+        if not math.isfinite(val):
+            raise ValueError(f"Octree FR CUDA {norm} solver diverged")
+        if sync_to_host:
+            self.download_states()
+        return val
+
     def compute_brinkman_forces(self) -> tuple[float, float, float]:
         f3 = (ct.c_double * 3)()
         rc = self.lib.fsae_octree_fr_brinkman_forces(self.ctx, f3)
@@ -376,6 +426,48 @@ class OctreeFRCudaHandle:
         )
         if rc != 0:
             raise RuntimeError(f"fsae_octree_fr_unpack_halo failed with code {rc}")
+
+    def eval_rhs_subset(
+        self,
+        elem_ids: np.ndarray,
+        n_write_rhs: int,
+        conf_ids: np.ndarray,
+        bnd_ids: np.ndarray,
+        mortar_ids: np.ndarray,
+        *,
+        return_host: bool = True,
+    ) -> list[np.ndarray] | None:
+        e_arr = np.ascontiguousarray(elem_ids, dtype=np.int32)
+        c_arr = np.ascontiguousarray(conf_ids, dtype=np.int32)
+        b_arr = np.ascontiguousarray(bnd_ids, dtype=np.int32)
+        m_arr = np.ascontiguousarray(mortar_ids, dtype=np.int32)
+        p_i = lambda a: a.ctypes.data_as(ct.POINTER(ct.c_int)) if a.size else ct.POINTER(ct.c_int)()
+        flat = np.empty(4 * self.total_nodes, dtype=np.float32) if return_host else None
+        p_out = flat.ctypes.data_as(ct.POINTER(ct.c_float)) if flat is not None else ct.POINTER(ct.c_float)()
+        rc = self.lib.fsae_octree_fr_eval_rhs_subset(
+            self.ctx,
+            int(e_arr.size),
+            int(n_write_rhs),
+            p_i(e_arr),
+            int(c_arr.size),
+            p_i(c_arr),
+            int(b_arr.size),
+            p_i(b_arr),
+            int(m_arr.size),
+            p_i(m_arr),
+            p_out,
+        )
+        if rc != 0:
+            raise RuntimeError(f"fsae_octree_fr_eval_rhs_subset failed with code {rc}")
+        if flat is None:
+            return None
+        offs = self.node_offsets
+        out: list[np.ndarray] = []
+        for e in range(self.n_elem):
+            m = int(self.orders[e]) + 1
+            a, b = 4 * int(offs[e]), 4 * int(offs[e + 1])
+            out.append(flat[a:b].reshape(4, m, m, m).astype(np.float64, copy=True))
+        return out
 
     def close(self) -> None:
         ctx = getattr(self, "ctx", None)

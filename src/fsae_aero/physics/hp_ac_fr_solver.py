@@ -2274,6 +2274,47 @@ class HPAdaptiveACFRSolver:
             res = self.step(dt=dt)
         return res
 
+    def step_lsrk_n(
+        self,
+        n_steps: int = 1,
+        *,
+        scheme: str = "rk324",
+        rkc_stages: int = 6,
+        dt: float | None = None,
+    ) -> float:
+        """Advance ``n_steps`` using low-storage RK3(2)4 or Chebyshev-stabilized RKC2(s)."""
+        n_s = int(n_steps)
+        if n_s <= 0:
+            return self.last_residual
+        if self.mode == "octree" and str(self.cfg.backend).lower() == "cuda":
+            dt_eff = self.estimate_dt() if dt is None else float(dt)
+            res = self._ensure_cuda_handle(dt).step_lsrk_n(
+                n_s, scheme=scheme, rkc_stages=rkc_stages, sync_to_host=False
+            )
+            self.step_count += n_s
+            self.time_s += n_s * dt_eff
+            self.last_residual = res
+            return res
+        from .octree_pmg import rkc2_step_octree, rk324_step_octree
+
+        dt_vec = (
+            self._elem_dt_array()
+            if (self.mode == "octree" and dt is None and self.cfg.local_timestep)
+            else np.full(max(self.n_elem, 1), self.estimate_dt() if dt is None else float(dt), dtype=np.float64)
+        )
+        norm = str(scheme).strip().lower()
+        res = self.last_residual
+        for _ in range(n_s):
+            if norm in ("ssprk3", "rk3"):
+                res = self.step(dt=dt)
+            elif norm == "rk324":
+                res = rk324_step_octree(self, dt_vec)
+            elif norm in ("rkc2", "rkc"):
+                res = rkc2_step_octree(self, dt_vec, s=rkc_stages)
+            else:
+                raise ValueError(f"Unknown LSRK scheme {scheme!r}")
+        return res
+
     def compute_forces(self) -> dict[str, float]:
         """Integrate wall boundary & Brinkman SDF forces to return ``CD``, ``CL``, ``Fx..Fz``."""
         if self.mode == "octree":

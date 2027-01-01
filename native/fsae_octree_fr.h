@@ -73,6 +73,31 @@ FSAE_API int fsae_octree_fr_pack_halo(void *ctx, int n_ids, const int *h_elem_id
                                       float *h_buf, int buf_floats);
 FSAE_API int fsae_octree_fr_unpack_halo(void *ctx, int n_ids, const int *h_elem_ids,
                                         const float *h_buf, int buf_floats);
+
+/* Phase T1: Dual-time BDF source & low-storage RK3(2)4 / Chebyshev RKC2(s) */
+FSAE_API int fsae_octree_fr_set_bdf_source(void *ctx, float inv_dt_b0,
+                                           const float *h_src_rhs);
+FSAE_API int fsae_octree_fr_step_lsrk_n(void *ctx, int n_steps, int scheme_id,
+                                        int rkc_stages, double *out_res);
+
+/* Phase T2: Active-subset RHS evaluation for power-of-2 bucketed LTS */
+FSAE_API int fsae_octree_fr_eval_rhs_subset(
+    void *ctx, int n_elem_eval, int n_write_rhs, const int *h_elem_ids,
+    int n_active_conf, const int *h_conf_ids,
+    int n_active_bnd, const int *h_bnd_ids,
+    int n_active_mortar, const int *h_mortar_ids,
+    float *h_rhs_opt);
+
+/* Phase T3: Matrix-free Weight-Adjusted FR (WAFR) apply & analytical VJP (3 <= p <= 4) */
+FSAE_API int fsae_wafr_apply_f32(
+    int n_elem, int p,
+    const float *h_P1d, const float *h_V1d, const float *h_Minv1d,
+    const float *h_inv_w, const float *h_r, float *h_y);
+FSAE_API int fsae_wafr_vjp_f32(
+    int n_elem, int p,
+    const float *h_P1d, const float *h_V1d, const float *h_Minv1d,
+    const float *h_inv_w, const float *h_r, const float *h_ybar,
+    float *h_rbar, float *h_wbar);
 #endif
 
 #ifdef __cplusplus

@@ -1,0 +1,631 @@
+"""Phase T2: Power-of-2 bucketed flux-conservative Local Time-Stepping (LTS-RK2/RK3)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+from typing import Any
+
+import numpy as np
+
+from .. import compat
+from .hp_ac_fr_solver import (
+    HPAdaptiveACFRSolver,
+    _ac_phys_flux_3d,
+    _ac_point_flux_sJ,
+    _add_face_lift,
+    _bc_ghost_state_batch,
+    _extract_face,
+    _interp_face,
+    _wale_eddy_viscosity_batch,
+)
+
+
+@dataclass
+class LTSStats:
+    macro_steps: int
+    n_buckets: int
+    bucket_counts: dict[int, int]
+    dt_min: float
+    dt_macro: float
+    elem_rhs_evals: int
+    equiv_global_evals: int
+    algorithmic_speedup: float
+
+
+class BucketedOctreeLTS:
+    """Flux-conservative power-of-2 bucketed multirate LTS-RK2/RK3 on 2:1 octrees.
+
+    Assigns element classes ``b_e = floor(log2(dt_e / dt_min))`` with 1-level neighbor grading
+    (``|b_e - b_nbr| <= 1``) and advances fine buckets by 2 substeps per coarse bucket step while
+    accumulating exact cross-bucket numerical fluxes so discrete mass/momentum remain conserved.
+    """
+
+    def __init__(
+        self,
+        solver: HPAdaptiveACFRSolver,
+        *,
+        order: int = 2,
+        max_buckets: int = 8,
+        cfl: float | None = None,
+    ) -> None:
+        if solver.mode != "octree":
+            raise ValueError("BucketedOctreeLTS requires mode='octree'")
+        if int(order) not in (2, 3):
+            raise ValueError(f"BucketedOctreeLTS supports order 2 or 3, got {order}")
+        self.solver = solver
+        self.order = int(order)
+        self.max_buckets = max(1, int(max_buckets))
+        self.cfl = solver.cfg.cfl if cfl is None else float(cfl)
+
+        dts = solver._elem_dt_array(self.cfl)
+        dt0 = max(float(np.min(dts)), 1e-12)
+        raw_b = np.floor(np.log2(np.maximum(dts / dt0, 1.0))).astype(np.int32)
+        raw_b = np.clip(raw_b, 0, self.max_buckets - 1)
+
+        # Enforce 1-level grading across all face neighbors (|b_u - b_v| <= 1)
+        adj: list[list[int]] = [[] for _ in range(solver.n_elem)]
+        for el, _, er, _ in solver._conforming_pairs:
+            adj[el].append(er)
+            adj[er].append(el)
+        for ec, _, ef, _, _, _, _ in solver._mortar_pairs:
+            adj[ec].append(ef)
+            adj[ef].append(ec)
+
+        b_arr = raw_b.copy()
+        changed = True
+        while changed:
+            changed = False
+            for u in range(solver.n_elem):
+                for v in adj[u]:
+                    if b_arr[u] > b_arr[v] + 1:
+                        b_arr[u] = b_arr[v] + 1
+                        changed = True
+
+        self.dt_min = dt0
+        self.elem_bucket = b_arr
+        self.max_b = int(np.max(b_arr))
+        self.n_buckets = self.max_b + 1
+        self.dt_bucket = [dt0 * float(1 << b) for b in range(self.n_buckets)]
+        self.dt_macro = self.dt_bucket[self.max_b]
+
+        self.bucket_elems: list[np.ndarray] = [
+            np.flatnonzero(b_arr == b).astype(np.int32) for b in range(self.n_buckets)
+        ]
+        self.bucket_set: list[set[int]] = [set(arr.tolist()) for arr in self.bucket_elems]
+
+        # Partition faces per bucket: intra-bucket + fine-to-(b+1) cross-bucket interfaces
+        self.intra_conf: list[list[tuple[int, int, int, int]]] = [[] for _ in range(self.n_buckets)]
+        self.cross_conf: list[list[tuple[int, int, int, int, bool]]] = [[] for _ in range(self.n_buckets)]
+        self.cross_conf_coarse: list[list[tuple[int, int, int, int, bool]]] = [[] for _ in range(self.n_buckets)]
+        for el, fl, er, fr in solver._conforming_pairs:
+            bl, br = int(b_arr[el]), int(b_arr[er])
+            if bl == br:
+                self.intra_conf[bl].append((el, fl, er, fr))
+            elif bl < br:
+                # el is fine side (True = el is fine)
+                self.cross_conf[bl].append((el, fl, er, fr, True))
+                self.cross_conf_coarse[br].append((el, fl, er, fr, True))
+            else:
+                # er is fine side (False = er is fine)
+                self.cross_conf[br].append((el, fl, er, fr, False))
+                self.cross_conf_coarse[bl].append((el, fl, er, fr, False))
+
+        self.intra_bnd: list[list[tuple[int, int, int]]] = [[] for _ in range(self.n_buckets)]
+        for e, f, bc_id in solver._boundary_faces:
+            self.intra_bnd[int(b_arr[e])].append((e, f, bc_id))
+
+        self.intra_mortar: list[list[tuple[int, int, int, int, int, int, bool]]] = [[] for _ in range(self.n_buckets)]
+        self.cross_mortar: list[list[tuple[int, int, int, int, int, int, bool, bool]]] = [[] for _ in range(self.n_buckets)]
+        self.cross_mortar_coarse: list[list[tuple[int, int, int, int, int, int, bool, bool]]] = [[] for _ in range(self.n_buckets)]
+        for ec, fc, ef, ff, sa, sb, is_h in solver._mortar_pairs:
+            bc, bf = int(b_arr[ec]), int(b_arr[ef])
+            if bc == bf:
+                self.intra_mortar[bc].append((ec, fc, ef, ff, sa, sb, is_h))
+            elif bf < bc:
+                # ef is fine
+                self.cross_mortar[bf].append((ec, fc, ef, ff, sa, sb, is_h, False))
+                self.cross_mortar_coarse[bc].append((ec, fc, ef, ff, sa, sb, is_h, False))
+            else:
+                # ec is fine
+                self.cross_mortar[bc].append((ec, fc, ef, ff, sa, sb, is_h, True))
+                self.cross_mortar_coarse[bf].append((ec, fc, ef, ff, sa, sb, is_h, True))
+
+        # Precompute 1-ring neighbor sets and global face indices for GPU subset launch
+        conf_idx_map = {pair: idx for idx, pair in enumerate(solver._conforming_pairs)}
+        bnd_idx_map = {face: idx for idx, face in enumerate(solver._boundary_faces)}
+        mort_idx_map = {pair: idx for idx, pair in enumerate(solver._mortar_pairs)}
+
+        self.gpu_subset_meta: list[tuple[np.ndarray, int, np.ndarray, np.ndarray, np.ndarray]] = []
+        for b in range(self.n_buckets):
+            act = self.bucket_elems[b].tolist()
+            act_s = set(act)
+            nbr_s: set[int] = set()
+            c_ids = [conf_idx_map[p] for p in self.intra_conf[b]]
+            for el, _, er, _, is_el_fine in self.cross_conf[b]:
+                c_ids.append(conf_idx_map[(el, _, er, _)] if False else -1)
+            # Cleanly rebuild c_ids for intra + cross_conf
+            c_ids = [conf_idx_map[p] for p in self.intra_conf[b]]
+            for el, fl, er, fr, is_el_fine in self.cross_conf[b]:
+                c_ids.append(conf_idx_map[(el, fl, er, fr)])
+                nbr_s.add(er if is_el_fine else el)
+            b_ids = [bnd_idx_map[f] for f in self.intra_bnd[b]]
+            m_ids = [mort_idx_map[p] for p in self.intra_mortar[b]]
+            for ec, fc, ef, ff, sa, sb, is_h, is_ec_fine in self.cross_mortar[b]:
+                m_ids.append(mort_idx_map[(ec, fc, ef, ff, sa, sb, is_h)])
+                nbr_s.add(ef if is_ec_fine else ec)
+            nbr_list = sorted(nbr_s - act_s)
+            e_eval = np.asarray(act + nbr_list, dtype=np.int32)
+            self.gpu_subset_meta.append(
+                (
+                    e_eval,
+                    len(act),
+                    np.asarray(c_ids, dtype=np.int32),
+                    np.asarray(b_ids, dtype=np.int32),
+                    np.asarray(m_ids, dtype=np.int32),
+                )
+            )
+
+        self.elem_rhs_evals = 0
+        self.macro_steps = 0
+
+    def _compute_elem_fields(
+        self,
+        e: int,
+        u: np.ndarray,
+        *,
+        use_visc: bool,
+        use_les: bool,
+        turb_mode: str,
+        nu: float,
+        zeta: float,
+    ) -> tuple[np.ndarray, tuple[np.ndarray, np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray, np.ndarray] | None, np.ndarray | None, np.ndarray | None]:
+        slv = self.solver
+        p = int(slv.orders[e])
+        line, _, _, _ = slv._ops(p)
+        D = line.D
+        dx, dy, dz = (float(x) for x in slv._elem_dxyz[e])
+        dx_inv, dy_inv, dz_inv = 2.0 / dx, 2.0 / dy, 2.0 / dz
+        Fx, Fy, Fz = _ac_phys_flux_3d(u, zeta)
+        div_x = dx_inv * np.einsum("ia,vajk->vijk", D, Fx)
+        div_y = dy_inv * np.einsum("ja,viak->vijk", D, Fy)
+        div_z = dz_inv * np.einsum("ka,vija->vijk", D, Fz)
+        rhs = -(div_x + div_y + div_z)
+        vgrads = None
+        grads = None
+        nu_eff = None
+        if use_visc:
+            ux = dx_inv * np.einsum("ia,vajk->vijk", D, u[1:4])
+            uy = dy_inv * np.einsum("ja,viak->vijk", D, u[1:4])
+            uz = dz_inv * np.einsum("ka,vija->vijk", D, u[1:4])
+            grads = (ux, uy, uz)
+            if use_les:
+                delta_e = np.array([((dx * dy * dz) ** (1.0 / 3.0)) / float(p + 1)], dtype=np.float64)
+                cw = 0.325 if turb_mode == "wale" else 0.17
+                nu_eff = nu + _wale_eddy_viscosity_batch(ux[None], uy[None], uz[None], delta_e, c_w=cw, nu_mol=max(nu, 1e-6))[0]
+                vx = nu_eff[None] * ux
+                vy = nu_eff[None] * uy
+                vz = nu_eff[None] * uz
+            else:
+                vx, vy, vz = nu * ux, nu * uy, nu * uz
+            vgrads = (vx, vy, vz)
+            rhs[1:4] += (
+                dx_inv * np.einsum("ia,vajk->vijk", D, vx)
+                + dy_inv * np.einsum("ja,viak->vijk", D, vy)
+                + dz_inv * np.einsum("ka,vija->vijk", D, vz)
+            )
+        return rhs, (Fx, Fy, Fz), vgrads, (nu_eff if use_les else None), grads
+
+    def _eval_bucket_rhs(
+        self,
+        b: int,
+        states: list[np.ndarray],
+        phi_accum: dict[int, np.ndarray],
+        stage_wt_dt: float,
+    ) -> dict[int, np.ndarray]:
+        """Evaluate RHS for bucket ``b``, separating cross-bucket Riemann flux for exact conservation."""
+        slv = self.solver
+        zeta = slv.cfg.zeta
+        nu = slv.cfg.nu
+        flux_type = slv.cfg.flux_type
+        is_gll = slv.cfg.node_type == "lobatto"
+        turb_mode = str(slv.cfg.turb_model).strip().lower()
+        use_les = turb_mode in ("wale", "smagorinsky", "mixing_length")
+        use_visc = (nu > 0.0) or use_les
+
+        act = self.bucket_elems[b].tolist()
+        self.elem_rhs_evals += len(act)
+        if not act:
+            return {}
+
+        # Active + 1-ring cross-neighbors needed for interface fluxes
+        needed: set[int] = set(act)
+        for el, _, er, _, is_el_fine in self.cross_conf[b]:
+            needed.add(er if is_el_fine else el)
+        for ec, _, ef, _, _, _, _, is_ec_fine in self.cross_mortar[b]:
+            needed.add(ef if is_ec_fine else ec)
+        for el, _, er, _, is_el_fine in self.cross_conf_coarse[b]:
+            needed.add(er if is_el_fine else el)
+        for ec, _, ef, _, _, _, _, is_ec_fine in self.cross_mortar_coarse[b]:
+            needed.add(ef if is_ec_fine else ec)
+
+        rhs_map: dict[int, np.ndarray] = {}
+        flux_map: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+        vg_map: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray] | None] = {}
+        nu_map: dict[int, np.ndarray | None] = {}
+        for e in needed:
+            r_e, fl_e, vg_e, nu_e, _ = self._compute_elem_fields(
+                e, states[e], use_visc=use_visc, use_les=use_les, turb_mode=turb_mode, nu=nu, zeta=zeta
+            )
+            flux_map[e] = fl_e
+            vg_map[e] = vg_e
+            nu_map[e] = nu_e
+            if e in self.bucket_set[b]:
+                rhs_map[e] = r_e
+
+        # 1. Intra-bucket conforming faces
+        for el, fl, er, fr in self.intra_conf[b]:
+            p = int(slv.orders[el])
+            line, lL, lR, _ = slv._ops(p)
+            ul, ur = states[el], states[er]
+            ql = _extract_face(ul, fl) if is_gll else _interp_face(ul, fl, line.rL, line.rR)
+            qr = _extract_face(ur, fr) if is_gll else _interp_face(ur, fr, line.rL, line.rR)
+            n_sJ = slv._face_n_sJ(el, fl)
+            psi = _ac_point_flux_sJ(ql, qr, n_sJ, zeta, flux_type)
+            ax = fl // 2
+            Fcl = flux_map[el][ax]
+            Fcr = flux_map[er][fr // 2]
+            fvol_l = _extract_face(Fcl, fl) if is_gll else _interp_face(Fcl, fl, line.rL, line.rR)
+            fvol_r = _extract_face(Fcr, fr) if is_gll else _interp_face(Fcr, fr, line.rL, line.rR)
+            ns_l = n_sJ[ax]
+            ns_r = slv._face_n_sJ(er, fr)[fr // 2]
+            fvol_l_sJ = fvol_l * ns_l[None]
+            fvol_r_sJ = fvol_r * ns_r[None]
+            if use_visc and vg_map[el] is not None and vg_map[er] is not None:
+                gl_f = _extract_face(vg_map[el][ax], fl) if is_gll else _interp_face(vg_map[el][ax], fl, line.rL, line.rR)
+                gr_f = _extract_face(vg_map[er][fr // 2], fr) if is_gll else _interp_face(vg_map[er][fr // 2], fr, line.rL, line.rR)
+                sJ = np.maximum(np.abs(ns_l), 1e-30)
+                if use_les and nu_map[el] is not None and nu_map[er] is not None:
+                    nl_f = _extract_face(nu_map[el][None], fl)[0] if is_gll else _interp_face(nu_map[el][None], fl, line.rL, line.rR)[0]
+                    nr_f = _extract_face(nu_map[er][None], fr)[0] if is_gll else _interp_face(nu_map[er][None], fr, line.rL, line.rR)[0]
+                    nu_face = 0.5 * (nl_f + nr_f)
+                else:
+                    nu_face = nu
+                tau_v = nu_face * float((p + 1) ** 2) / max(float(slv._elem_dxyz[el, ax]), 1e-12)
+                psi[1:4] += -0.5 * (gl_f + gr_f) * ns_l[None] + tau_v * (ql[1:4] - qr[1:4]) * sJ[None]
+                fvol_l_sJ[1:4] += -gl_f * ns_l[None]
+                fvol_r_sJ[1:4] += -gr_f * ns_r[None]
+            _add_face_lift(rhs_map[el], fl, psi - fvol_l_sJ, lL if fl % 2 == 0 else lR, float(slv._elem_inv_J[el]))
+            _add_face_lift(rhs_map[er], fr, (-psi) - fvol_r_sJ, lL if fr % 2 == 0 else lR, float(slv._elem_inv_J[er]))
+
+        # 2. Boundary faces of bucket b
+        for e, f, bc_id in self.intra_bnd[b]:
+            p = int(slv.orders[e])
+            line, lL, lR, _ = slv._ops(p)
+            ql = _extract_face(states[e], f) if is_gll else _interp_face(states[e], f, line.rL, line.rR)
+            n_sJ = slv._face_n_sJ(e, f)
+            sJ = np.maximum(np.linalg.norm(n_sJ, axis=0), 1e-30)
+            n_hat = n_sJ / sJ[None]
+            wall_v_eff = (
+                (float(slv.cfg.ground_speed), 0.0, 0.0)
+                if (f == 4 and bc_id == 2 and slv.cfg.ground_speed != 0.0)
+                else slv.cfg.wall_vel
+            )
+            qr = _bc_ghost_state_batch(
+                ql[None],
+                n_hat[None],
+                bc_id,
+                inlet_vel=slv.cfg.inlet_vel,
+                wall_vel=wall_v_eff,
+                p_out=slv.cfg.p_out,
+            )[0]
+            psi = _ac_point_flux_sJ(ql, qr, n_sJ, zeta, flux_type)
+            ax = f // 2
+            Fc = flux_map[e][ax]
+            fvol = _extract_face(Fc, f) if is_gll else _interp_face(Fc, f, line.rL, line.rR)
+            ns = n_sJ[ax]
+            fvol_sJ = fvol * ns[None]
+            if use_visc and vg_map[e] is not None:
+                g_f = _extract_face(vg_map[e][ax], f) if is_gll else _interp_face(vg_map[e][ax], f, line.rL, line.rR)
+                if use_les and nu_map[e] is not None:
+                    nu_f = _extract_face(nu_map[e][None], f)[0] if is_gll else _interp_face(nu_map[e][None], f, line.rL, line.rR)[0]
+                else:
+                    nu_f = nu
+                tau_v = nu_f * float((p + 1) ** 2) / max(float(slv._elem_dxyz[e, ax]), 1e-12)
+                psi[1:4] += -g_f * ns[None] + tau_v * (ql[1:4] - qr[1:4]) * sJ[None]
+                fvol_sJ[1:4] += -g_f * ns[None]
+            _add_face_lift(rhs_map[e], f, psi - fvol_sJ, lL if f % 2 == 0 else lR, float(slv._elem_inv_J[e]))
+
+        # 3. Intra-bucket mortar faces
+        for ec, fc, ef, ff, sa, sb, is_h in self.intra_mortar[b]:
+            self._eval_mortar_pair(ec, fc, ef, ff, sa, sb, is_h, states, flux_map, vg_map, nu_map, rhs_map)
+
+        # 4. Cross-bucket faces where b is the FINE side: update fine RHS & deposit Riemann flux into coarse phi_accum
+        for el, fl, er, fr, is_el_fine in self.cross_conf[b]:
+            p = int(slv.orders[el])
+            line, lL, lR, _ = slv._ops(p)
+            ul, ur = states[el], states[er]
+            ql = _extract_face(ul, fl) if is_gll else _interp_face(ul, fl, line.rL, line.rR)
+            qr = _extract_face(ur, fr) if is_gll else _interp_face(ur, fr, line.rL, line.rR)
+            n_sJ = slv._face_n_sJ(el, fl)
+            psi = _ac_point_flux_sJ(ql, qr, n_sJ, zeta, flux_type)
+            ax = fl // 2
+            ns_l = n_sJ[ax]
+            if use_visc and vg_map[el] is not None and vg_map[er] is not None:
+                gl_f = _extract_face(vg_map[el][ax], fl) if is_gll else _interp_face(vg_map[el][ax], fl, line.rL, line.rR)
+                gr_f = _extract_face(vg_map[er][fr // 2], fr) if is_gll else _interp_face(vg_map[er][fr // 2], fr, line.rL, line.rR)
+                sJ = np.maximum(np.abs(ns_l), 1e-30)
+                if use_les and nu_map[el] is not None and nu_map[er] is not None:
+                    nl_f = _extract_face(nu_map[el][None], fl)[0] if is_gll else _interp_face(nu_map[el][None], fl, line.rL, line.rR)[0]
+                    nr_f = _extract_face(nu_map[er][None], fr)[0] if is_gll else _interp_face(nu_map[er][None], fr, line.rL, line.rR)[0]
+                    nu_face = 0.5 * (nl_f + nr_f)
+                else:
+                    nu_face = nu
+                tau_v = nu_face * float((p + 1) ** 2) / max(float(slv._elem_dxyz[el, ax]), 1e-12)
+                psi[1:4] += -0.5 * (gl_f + gr_f) * ns_l[None] + tau_v * (ql[1:4] - qr[1:4]) * sJ[None]
+
+            e_f, f_f, e_c, f_c = (el, fl, er, fr) if is_el_fine else (er, fr, el, fl)
+            Fc_f = flux_map[e_f][f_f // 2]
+            fvol_f = _extract_face(Fc_f, f_f) if is_gll else _interp_face(Fc_f, f_f, line.rL, line.rR)
+            ns_f = slv._face_n_sJ(e_f, f_f)[f_f // 2]
+            fvol_f_sJ = fvol_f * ns_f[None]
+            if use_visc and vg_map[e_f] is not None:
+                gf_v = _extract_face(vg_map[e_f][f_f // 2], f_f) if is_gll else _interp_face(vg_map[e_f][f_f // 2], f_f, line.rL, line.rR)
+                fvol_f_sJ[1:4] += -gf_v * ns_f[None]
+            psi_f = psi if is_el_fine else (-psi)
+            psi_c = (-psi) if is_el_fine else psi
+            _add_face_lift(rhs_map[e_f], f_f, psi_f - fvol_f_sJ, lL if f_f % 2 == 0 else lR, float(slv._elem_inv_J[e_f]))
+            _add_face_lift(phi_accum[e_c], f_c, stage_wt_dt * psi_c, lL if f_c % 2 == 0 else lR, float(slv._elem_inv_J[e_c]))
+
+        for ec, fc, ef, ff, sa, sb, is_h, is_ec_fine in self.cross_mortar[b]:
+            self._eval_cross_mortar_pair(
+                ec, fc, ef, ff, sa, sb, is_h, is_ec_fine,
+                states, flux_map, vg_map, nu_map, rhs_map, phi_accum, stage_wt_dt
+            )
+
+        # 5. Cross-bucket faces where b is the COARSE side: subtract own volume flux so div cancels identically
+        for el, fl, er, fr, is_el_fine in self.cross_conf_coarse[b]:
+            e_c, f_c = (er, fr) if is_el_fine else (el, fl)
+            p = int(slv.orders[e_c])
+            line, lL, lR, _ = slv._ops(p)
+            Fc_c = flux_map[e_c][f_c // 2]
+            fvol_c = _extract_face(Fc_c, f_c) if is_gll else _interp_face(Fc_c, f_c, line.rL, line.rR)
+            ns_c = slv._face_n_sJ(e_c, f_c)[f_c // 2]
+            fvol_c_sJ = fvol_c * ns_c[None]
+            if use_visc and vg_map[e_c] is not None:
+                gc_v = _extract_face(vg_map[e_c][f_c // 2], f_c) if is_gll else _interp_face(vg_map[e_c][f_c // 2], f_c, line.rL, line.rR)
+                fvol_c_sJ[1:4] += -gc_v * ns_c[None]
+            _add_face_lift(rhs_map[e_c], f_c, -fvol_c_sJ, lL if f_c % 2 == 0 else lR, float(slv._elem_inv_J[e_c]))
+
+        for ec, fc, ef, ff, sa, sb, is_h, is_ec_fine in self.cross_mortar_coarse[b]:
+            e_c, f_c = (ef, ff) if is_ec_fine else (ec, fc)
+            pc, pf = int(slv.orders[ec]), int(slv.orders[ef])
+            lc, lLc, lRc, _ = slv._ops(pc)
+            lf, lLf, lRf, _ = slv._ops(pf)
+            opa_c, opa_f = slv._h_mortar(pc, pf, sa) if is_h else slv._p_mortar(pc, pf)
+            opb_c, opb_f = slv._h_mortar(pc, pf, sb) if is_h else (opa_c, opa_f)
+            if e_c == ec:
+                l_c, lL_c, lR_c, opa, opb = lc, lLc, lRc, opa_c, opb_c
+            else:
+                l_c, lL_c, lR_c, opa, opb = lf, lLf, lRf, opa_f, opb_f
+            Fc_c = flux_map[e_c][f_c // 2]
+            fvol_c = _extract_face(Fc_c, f_c) if is_gll else _interp_face(Fc_c, f_c, l_c.rL, l_c.rR)
+            ns_c = slv._face_n_sJ(e_c, f_c)[f_c // 2]
+            fvol_c_sJ = fvol_c * ns_c[None]
+            if use_visc and vg_map[e_c] is not None:
+                gc_v = _extract_face(vg_map[e_c][f_c // 2], f_c) if is_gll else _interp_face(vg_map[e_c][f_c // 2], f_c, l_c.rL, l_c.rR)
+                fvol_c_sJ[1:4] += -gc_v * ns_c[None]
+            if is_ec_fine:
+                fvol_c_sub = fvol_c_sJ
+            else:
+                fvol_c_sub = compat.amr_mortar.apply_mortar_2d(
+                    opa.P_m2e, opb.P_m2e, compat.amr_mortar.apply_mortar_2d(opa.P_e2m, opb.P_e2m, fvol_c_sJ)
+                )
+            _add_face_lift(rhs_map[e_c], f_c, -fvol_c_sub, lL_c if f_c % 2 == 0 else lR_c, float(slv._elem_inv_J[e_c]))
+
+        return rhs_map
+
+    def _mortar_fluxes(
+        self,
+        ec: int, fc: int, ef: int, ff: int, sa: int, sb: int, is_h: bool,
+        states: list[np.ndarray],
+        flux_map: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]],
+        vg_map: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray] | None],
+        nu_map: dict[int, np.ndarray | None],
+    ):
+        slv = self.solver
+        zeta, nu, flux_type = slv.cfg.zeta, slv.cfg.nu, slv.cfg.flux_type
+        is_gll = slv.cfg.node_type == "lobatto"
+        use_visc = (nu > 0.0) or (vg_map[ec] is not None)
+        use_les = (nu_map[ec] is not None)
+        pc, pf = int(slv.orders[ec]), int(slv.orders[ef])
+        lc, lLc, lRc, _ = slv._ops(pc)
+        lf, lLf, lRf, _ = slv._ops(pf)
+        opa_c, opa_f = slv._h_mortar(pc, pf, sa) if is_h else slv._p_mortar(pc, pf)
+        opb_c, opb_f = slv._h_mortar(pc, pf, sb) if is_h else (opa_c, opa_f)
+        ql = _extract_face(states[ec], fc) if is_gll else _interp_face(states[ec], fc, lc.rL, lc.rR)
+        qr = _extract_face(states[ef], ff) if is_gll else _interp_face(states[ef], ff, lf.rL, lf.rR)
+        ns_c = slv._face_n_sJ(ec, fc)
+        qm_l = compat.amr_mortar.apply_mortar_2d(opa_c.P_e2m, opb_c.P_e2m, ql)
+        qm_r = compat.amr_mortar.apply_mortar_2d(opa_f.P_e2m, opb_f.P_e2m, qr)
+        ns_m = compat.amr_mortar.apply_mortar_2d(opa_c.P_e2m, opb_c.P_e2m, ns_c)
+        psi_m = _ac_point_flux_sJ(qm_l, qm_r, ns_m, zeta, flux_type)
+        if use_visc and vg_map[ec] is not None and vg_map[ef] is not None:
+            ax = fc // 2
+            gc_f = _extract_face(vg_map[ec][ax], fc) if is_gll else _interp_face(vg_map[ec][ax], fc, lc.rL, lc.rR)
+            gf_f = _extract_face(vg_map[ef][ff // 2], ff) if is_gll else _interp_face(vg_map[ef][ff // 2], ff, lf.rL, lf.rR)
+            gc_m = compat.amr_mortar.apply_mortar_2d(opa_c.P_e2m, opb_c.P_e2m, gc_f)
+            gf_m = compat.amr_mortar.apply_mortar_2d(opa_f.P_e2m, opb_f.P_e2m, gf_f)
+            ns_m_s = ns_m[ax]
+            sJ_m = np.maximum(np.abs(ns_m_s), 1e-30)
+            h_n = min(float(slv._elem_dxyz[ec, ax]), float(slv._elem_dxyz[ef, ax]))
+            if use_les and nu_map[ec] is not None and nu_map[ef] is not None:
+                nc_f = _extract_face(nu_map[ec][None], fc)[0] if is_gll else _interp_face(nu_map[ec][None], fc, lc.rL, lc.rR)[0]
+                nf_f = _extract_face(nu_map[ef][None], ff)[0] if is_gll else _interp_face(nu_map[ef][None], ff, lf.rL, lf.rR)[0]
+                nu_m = 0.5 * (float(np.mean(nc_f)) + float(np.mean(nf_f)))
+            else:
+                nu_m = nu
+            tau_v = nu_m * float((max(pc, pf) + 1) ** 2) / max(h_n, 1e-12)
+            psi_m[1:4] += -0.5 * (gc_m + gf_m) * ns_m_s[None] + tau_v * (qm_l[1:4] - qm_r[1:4]) * sJ_m[None]
+
+        fl_proj = compat.amr_mortar.apply_mortar_2d(opa_c.P_m2e, opb_c.P_m2e, psi_m)
+        fr_proj = compat.amr_mortar.apply_mortar_2d(opa_f.P_m2e, opb_f.P_m2e, psi_m)
+        return fl_proj, fr_proj, lc, lLc, lRc, lf, lLf, lRf, opa_c, opb_c, opa_f, opb_f
+
+    def _eval_mortar_pair(self, ec, fc, ef, ff, sa, sb, is_h, states, flux_map, vg_map, nu_map, rhs_map) -> None:
+        slv = self.solver
+        is_gll = slv.cfg.node_type == "lobatto"
+        fl_proj, fr_proj, lc, lLc, lRc, lf, lLf, lRf, opa_c, opb_c, opa_f, opb_f = self._mortar_fluxes(
+            ec, fc, ef, ff, sa, sb, is_h, states, flux_map, vg_map, nu_map
+        )
+        for e, f, proj, line, lL, lR, opa, opb, sgn, use_sub in (
+            (ec, fc, fl_proj, lc, lLc, lRc, opa_c, opb_c, 1.0, True),
+            (ef, ff, -fr_proj, lf, lLf, lRf, opa_f, opb_f, 1.0, False),
+        ):
+            ax = f // 2
+            fvol = _extract_face(flux_map[e][ax], f) if is_gll else _interp_face(flux_map[e][ax], f, line.rL, line.rR)
+            ns = slv._face_n_sJ(e, f)[ax]
+            fvol_sJ = fvol * ns[None]
+            if vg_map[e] is not None:
+                g_v = _extract_face(vg_map[e][ax], f) if is_gll else _interp_face(vg_map[e][ax], f, line.rL, line.rR)
+                fvol_sJ[1:4] += -g_v * ns[None]
+            fvol_out = (
+                compat.amr_mortar.apply_mortar_2d(
+                    opa.P_m2e, opb.P_m2e, compat.amr_mortar.apply_mortar_2d(opa.P_e2m, opb.P_e2m, fvol_sJ)
+                )
+                if use_sub
+                else fvol_sJ
+            )
+            _add_face_lift(rhs_map[e], f, sgn * proj - fvol_out, lL if f % 2 == 0 else lR, float(slv._elem_inv_J[e]))
+
+    def _eval_cross_mortar_pair(
+        self, ec, fc, ef, ff, sa, sb, is_h, is_ec_fine,
+        states, flux_map, vg_map, nu_map, rhs_map, phi_accum, stage_wt_dt
+    ) -> None:
+        slv = self.solver
+        is_gll = slv.cfg.node_type == "lobatto"
+        fl_proj, fr_proj, lc, lLc, lRc, lf, lLf, lRf, opa_c, opb_c, opa_f, opb_f = self._mortar_fluxes(
+            ec, fc, ef, ff, sa, sb, is_h, states, flux_map, vg_map, nu_map
+        )
+        if is_ec_fine:
+            e_f, f_f, proj_f, line_f, lL_f, lR_f, opa_fine, opb_fine = ec, fc, fl_proj, lc, lLc, lRc, opa_c, opb_c
+            e_c, f_c, proj_c, lL_c, lR_c = ef, ff, -fr_proj, lLf, lRf
+        else:
+            e_f, f_f, proj_f, line_f, lL_f, lR_f, opa_fine, opb_fine = ef, ff, -fr_proj, lf, lLf, lRf, opa_f, opb_f
+            e_c, f_c, proj_c, lL_c, lR_c = ec, fc, fl_proj, lLc, lRc
+
+        ax = f_f // 2
+        fvol = _extract_face(flux_map[e_f][ax], f_f) if is_gll else _interp_face(flux_map[e_f][ax], f_f, line_f.rL, line_f.rR)
+        ns = slv._face_n_sJ(e_f, f_f)[ax]
+        fvol_sJ = fvol * ns[None]
+        if vg_map[e_f] is not None:
+            g_v = _extract_face(vg_map[e_f][ax], f_f) if is_gll else _interp_face(vg_map[e_f][ax], f_f, line_f.rL, line_f.rR)
+            fvol_sJ[1:4] += -g_v * ns[None]
+        fvol_out = (
+            compat.amr_mortar.apply_mortar_2d(
+                opa_fine.P_m2e, opb_fine.P_m2e, compat.amr_mortar.apply_mortar_2d(opa_fine.P_e2m, opb_fine.P_e2m, fvol_sJ)
+            )
+            if is_ec_fine
+            else fvol_sJ
+        )
+        _add_face_lift(rhs_map[e_f], f_f, proj_f - fvol_out, lL_f if f_f % 2 == 0 else lR_f, float(slv._elem_inv_J[e_f]))
+        _add_face_lift(phi_accum[e_c], f_c, stage_wt_dt * proj_c, lL_c if f_c % 2 == 0 else lR_c, float(slv._elem_inv_J[e_c]))
+
+    def _step_single_bucket(self, b: int, states: list[np.ndarray], phi_accum: dict[int, np.ndarray]) -> None:
+        slv = self.solver
+        dt_b = self.dt_bucket[b]
+        act = self.bucket_elems[b].tolist()
+        if not act:
+            return
+
+        # Incoming time-integrated Riemann flux from finer level (b-1), already integrated over dt_b
+        phi_in = {e: phi_accum[e] / dt_b for e in act if e in phi_accum}
+        u0 = {e: states[e].copy() for e in act}
+
+        def _apply_brink(e: int, u_cand: np.ndarray) -> np.ndarray:
+            if not slv._has_brinkman or slv._elem_sigma[e] is None:
+                return u_cand
+            sig = slv._elem_sigma[e]
+            ds = dt_b * sig
+            out = u_cand.copy()
+            out[1:4] = (out[1:4] + ds[None] * slv._elem_solid_vel[e]) / (1.0 + ds[None])
+            return out
+
+        if self.order == 2:
+            # Stage 1 (weight 0.5 * dt_b into coarser bucket)
+            r1 = self._eval_bucket_rhs(b, states, phi_accum, 0.5 * dt_b)
+            for e in act:
+                rhs_tot = r1[e] + phi_in.get(e, 0.0)
+                states[e] = _apply_brink(e, u0[e] + dt_b * rhs_tot)
+            # Stage 2 (weight 0.5 * dt_b into coarser bucket)
+            r2 = self._eval_bucket_rhs(b, states, phi_accum, 0.5 * dt_b)
+            for e in act:
+                rhs_tot = r2[e] + phi_in.get(e, 0.0)
+                states[e] = _apply_brink(e, 0.5 * u0[e] + 0.5 * (states[e] + dt_b * rhs_tot))
+        else:
+            # SSP-RK3 weights: 1/6, 1/6, 2/3
+            r1 = self._eval_bucket_rhs(b, states, phi_accum, (1.0 / 6.0) * dt_b)
+            for e in act:
+                states[e] = _apply_brink(e, u0[e] + dt_b * (r1[e] + phi_in.get(e, 0.0)))
+            r2 = self._eval_bucket_rhs(b, states, phi_accum, (1.0 / 6.0) * dt_b)
+            for e in act:
+                states[e] = _apply_brink(e, 0.75 * u0[e] + 0.25 * (states[e] + dt_b * (r2[e] + phi_in.get(e, 0.0))))
+            r3 = self._eval_bucket_rhs(b, states, phi_accum, (2.0 / 3.0) * dt_b)
+            for e in act:
+                states[e] = _apply_brink(
+                    e, (1.0 / 3.0) * u0[e] + (2.0 / 3.0) * (states[e] + dt_b * (r3[e] + phi_in.get(e, 0.0)))
+                )
+
+        for e in act:
+            if e in phi_accum:
+                phi_accum[e].fill(0.0)
+
+    def _advance_level(self, lvl: int, states: list[np.ndarray], phi_accum: dict[int, np.ndarray]) -> None:
+        if lvl > 0:
+            self._advance_level(lvl - 1, states, phi_accum)
+            self._advance_level(lvl - 1, states, phi_accum)
+        self._step_single_bucket(lvl, states, phi_accum)
+
+    def step_macro(self, n_macro: int = 1) -> LTSStats:
+        """Advance ``n_macro`` macro steps of size ``dt_macro = 2^(B_max) * dt_min``."""
+        slv = self.solver
+        slv.sync_cuda_to_host()
+        phi_accum: dict[int, np.ndarray] = {
+            e: np.zeros_like(slv.states[e]) for e in range(slv.n_elem) if int(self.elem_bucket[e]) > 0
+        }
+        for _ in range(int(n_macro)):
+            self._advance_level(self.max_b, slv.states, phi_accum)
+            self.macro_steps += 1
+            slv.time_s += self.dt_macro
+            slv.step_count += 1
+        if str(slv.cfg.backend).lower() == "cuda":
+            slv._ensure_cuda_handle().upload_states()
+        return self.stats()
+
+    def total_conserved(self) -> np.ndarray:
+        """Compute exact discrete conserved integral ``sum_e J_e sum w_ijk U_e``."""
+        slv = self.solver
+        slv.sync_cuda_to_host()
+        tot = np.zeros(slv.cfg.n_var, dtype=np.float64)
+        for e in range(slv.n_elem):
+            p = int(slv.orders[e])
+            line, _, _, _ = slv._ops(p)
+            w = line.weights
+            w3 = w[:, None, None] * w[None, :, None] * w[None, None, :]
+            J_e = 1.0 / max(float(slv._elem_inv_J[e]), 1e-30)
+            tot += J_e * np.einsum("ijk,vijk->v", w3, slv.states[e])
+        return tot
+
+    def stats(self) -> LTSStats:
+        stages = 2 if self.order == 2 else 3
+        equiv = int(self.macro_steps) * (1 << self.max_b) * stages * int(self.solver.n_elem)
+        return LTSStats(
+            macro_steps=int(self.macro_steps),
+            n_buckets=int(self.n_buckets),
+            bucket_counts={b: int(len(arr)) for b, arr in enumerate(self.bucket_elems)},
+            dt_min=float(self.dt_min),
+            dt_macro=float(self.dt_macro),
+            elem_rhs_evals=int(self.elem_rhs_evals),
+            equiv_global_evals=equiv,
+            algorithmic_speedup=round(float(equiv) / max(float(self.elem_rhs_evals), 1.0), 3),
+        )

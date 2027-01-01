@@ -74,6 +74,15 @@ struct OctreeFRContext {
   float *d_ibm_sigma = nullptr;
   float *d_ibm_solid_vel = nullptr;
 
+  // Explicit LTS / Dual-time BDF2 auxiliary state
+  float bdf_inv_dt_b0 = 0.0f;
+  int has_bdf_src = 0;
+  float *d_bdf_src = nullptr;
+  float *d_U_aux = nullptr;
+  float *d_F0 = nullptr;
+  int *d_sub_ids = nullptr;
+  size_t sub_ids_cap = 0;
+
   // Reduction & halo staging
   int *h_orders = nullptr;
   double *d_res_accum = nullptr;
@@ -278,14 +287,17 @@ ac_riemann_sJ(const float ql[4], const float qr[4], const float n_sJ[3],
 
 __global__ void __launch_bounds__(128)
 octree_fr_volume_wale_kernel(
-    int n_elem, const int *__restrict__ orders,
+    int n_elem, const int *__restrict__ active_elems, int n_write_rhs,
+    const int *__restrict__ orders,
     const int *__restrict__ node_offsets, const float *__restrict__ dxyz,
     int turb_model, float zeta, float nu, const float *__restrict__ d_U,
     float *__restrict__ d_RHS, float *__restrict__ d_flux,
     float *__restrict__ d_vgrad, float *__restrict__ d_nu_eff) {
-  const int e = (int)blockIdx.x;
-  if (e >= n_elem)
+  const int bid = (int)blockIdx.x;
+  if (bid >= n_elem)
     return;
+  const int e = active_elems ? active_elems[bid] : bid;
+  const bool store_rhs = (!active_elems) || (bid < n_write_rhs);
   const int p = orders[e];
   const int oi = p - kMinGPUOrder;
   const int m = p + 1;
@@ -483,7 +495,7 @@ octree_fr_volume_wale_kernel(
     }
   }
 
-  if (tid < m3) {
+  if (tid < m3 && store_rhs) {
     for (int v = 0; v < 4; ++v)
       d_RHS[4 * n0 + v * m3 + tid] = rhs[v];
   }
@@ -491,16 +503,18 @@ octree_fr_volume_wale_kernel(
 
 __global__ void __launch_bounds__(32)
 octree_fr_conf_face_kernel(
-    int n_conf, const int *__restrict__ conf_faces,
+    int n_conf, const int *__restrict__ active_conf_ids,
+    const int *__restrict__ conf_faces,
     const int *__restrict__ orders, const int *__restrict__ node_offsets,
     const float *__restrict__ dxyz, const float *__restrict__ inv_J,
     int node_type, int flux_type, int turb_model, float zeta, float nu,
     const float *__restrict__ d_U, const float *__restrict__ d_flux,
     const float *__restrict__ d_vgrad, const float *__restrict__ d_nu_eff,
     float *__restrict__ d_RHS) {
-  const int fid = (int)blockIdx.x;
-  if (fid >= n_conf)
+  const int bid = (int)blockIdx.x;
+  if (bid >= n_conf)
     return;
+  const int fid = active_conf_ids ? active_conf_ids[bid] : bid;
   const int el = conf_faces[4 * fid + 0];
   const int fl = conf_faces[4 * fid + 1];
   const int er = conf_faces[4 * fid + 2];
@@ -630,7 +644,8 @@ octree_fr_conf_face_kernel(
 
 __global__ void __launch_bounds__(32)
 octree_fr_bnd_face_kernel(
-    int n_bnd, const int *__restrict__ bnd_faces,
+    int n_bnd, const int *__restrict__ active_bnd_ids,
+    const int *__restrict__ bnd_faces,
     const int *__restrict__ orders, const int *__restrict__ node_offsets,
     const float *__restrict__ dxyz, const float *__restrict__ inv_J,
     int node_type, int flux_type, int turb_model, float zeta, float nu, float in_vx,
@@ -638,9 +653,10 @@ octree_fr_bnd_face_kernel(
     float ground_speed, float p_out, const float *__restrict__ d_U,
     const float *__restrict__ d_flux, const float *__restrict__ d_vgrad,
     const float *__restrict__ d_nu_eff, float *__restrict__ d_RHS) {
-  const int fid = (int)blockIdx.x;
-  if (fid >= n_bnd)
+  const int bid = (int)blockIdx.x;
+  if (bid >= n_bnd)
     return;
+  const int fid = active_bnd_ids ? active_bnd_ids[bid] : bid;
   const int e = bnd_faces[3 * fid + 0];
   const int f = bnd_faces[3 * fid + 1];
   const int bc_id = bnd_faces[3 * fid + 2];
@@ -760,7 +776,8 @@ octree_fr_bnd_face_kernel(
 
 __global__ void __launch_bounds__(32)
 octree_fr_mortar_face_kernel(
-    int n_mortar, const int *__restrict__ mortar_meta,
+    int n_mortar, const int *__restrict__ active_mortar_ids,
+    const int *__restrict__ mortar_meta,
     const float *__restrict__ mortar_e2m, const float *__restrict__ mortar_m2e,
     const int *__restrict__ orders, const int *__restrict__ node_offsets,
     const float *__restrict__ dxyz, const float *__restrict__ inv_J,
@@ -768,9 +785,10 @@ octree_fr_mortar_face_kernel(
     const float *__restrict__ d_U, const float *__restrict__ d_flux,
     const float *__restrict__ d_vgrad, const float *__restrict__ d_nu_eff,
     float *__restrict__ d_RHS) {
-  const int mid = (int)blockIdx.x;
-  if (mid >= n_mortar)
+  const int bid = (int)blockIdx.x;
+  if (bid >= n_mortar)
     return;
+  const int mid = active_mortar_ids ? active_mortar_ids[bid] : bid;
 
   const int ec = mortar_meta[8 * mid + 0];
   const int fc = mortar_meta[8 * mid + 1];
@@ -1112,6 +1130,180 @@ octree_fr_rk3_stage_kernel(
 }
 
 __global__ void __launch_bounds__(128)
+octree_fr_bdf_adjust_rhs_kernel(
+    int n_elem, float inv_dt_b0, int has_src,
+    const int *__restrict__ orders, const int *__restrict__ node_offsets,
+    const float *__restrict__ d_U, const float *__restrict__ d_src,
+    float *__restrict__ d_RHS) {
+  const int e = (int)blockIdx.x;
+  if (e >= n_elem)
+    return;
+  const int m = orders[e] + 1;
+  const int m3 = m * m * m;
+  const int n0 = node_offsets[e];
+  const int tid = (int)threadIdx.x;
+  if (tid >= m3)
+    return;
+  for (int v = 0; v < 4; ++v) {
+    const int fidx = 4 * n0 + v * m3 + tid;
+    float adj = has_src ? d_src[fidx] : 0.0f;
+    if (v > 0 && inv_dt_b0 > 0.0f)
+      adj -= inv_dt_b0 * d_U[fidx];
+    d_RHS[fidx] += adj;
+  }
+}
+
+__global__ void __launch_bounds__(128)
+octree_fr_rk324_stage_kernel(
+    int owned_count, int stage, int has_brinkman, float a_cur, float a_acc,
+    const int *__restrict__ orders, const int *__restrict__ node_offsets,
+    const float *__restrict__ dt_elem, const int *__restrict__ elem_ibm_idx,
+    const int *__restrict__ ibm_node_offsets, const float *__restrict__ ibm_sigma,
+    const float *__restrict__ ibm_solid_vel, float *__restrict__ d_U,
+    float *__restrict__ d_U0, float *__restrict__ d_U_aux,
+    const float *__restrict__ d_RHS, double *__restrict__ d_res_accum) {
+  const int e = (int)blockIdx.x;
+  if (e >= owned_count)
+    return;
+  const int m = orders[e] + 1;
+  const int m3 = m * m * m;
+  const int n0 = node_offsets[e];
+  const float dt = dt_elem[e];
+  const int ibm_id = has_brinkman ? elem_ibm_idx[e] : -1;
+  const int ibm_n0 = (ibm_id >= 0) ? ibm_node_offsets[ibm_id] : 0;
+  const int tid = (int)threadIdx.x;
+
+  __shared__ double s_sum[128];
+  double loc_sq = 0.0;
+
+  if (tid < m3) {
+    const float sig = (ibm_id >= 0) ? ibm_sigma[ibm_n0 + tid] : 0.0f;
+    const float ds = dt * sig;
+    const float inv_1pds = (sig > 0.0f) ? (1.0f / (1.0f + ds)) : 1.0f;
+
+    for (int v = 0; v < 4; ++v) {
+      const int fidx = 4 * n0 + v * m3 + tid;
+      const float r = d_RHS[fidx];
+      float u0;
+      if (stage == 0) {
+        u0 = d_U[fidx];
+        d_U0[fidx] = u0;
+      } else {
+        u0 = d_U0[fidx];
+      }
+      const float acc_prev = (stage == 0) ? 0.0f : d_U_aux[fidx];
+      float u_next = u0 + dt * (acc_prev + a_cur * r);
+      if (stage < 3)
+        d_U_aux[fidx] = acc_prev + a_acc * r;
+
+      if (v > 0 && sig > 0.0f) {
+        const float sv = ibm_solid_vel[3 * (ibm_n0 + tid) + (v - 1)];
+        u_next = (u_next + ds * sv) * inv_1pds;
+      }
+      d_U[fidx] = u_next;
+
+      if (stage == 3 && d_res_accum != nullptr) {
+        double diff =
+            has_brinkman ? ((double)(u_next - u0) / fmax((double)dt, 1e-30))
+                         : (double)r;
+        loc_sq += diff * diff;
+      }
+    }
+  }
+
+  if (stage == 3 && d_res_accum != nullptr) {
+    s_sum[tid] = loc_sq;
+    __syncthreads();
+    for (int stride = 64; stride > 0; stride >>= 1) {
+      if (tid < stride)
+        s_sum[tid] += s_sum[tid + stride];
+      __syncthreads();
+    }
+    if (tid == 0)
+      atomicAdd_f64(d_res_accum, s_sum[0]);
+  }
+}
+
+__global__ void __launch_bounds__(128)
+octree_fr_rkc2_stage_kernel(
+    int owned_count, int stage, int is_last, int has_brinkman, float mu_j,
+    float nu_j, float mu_tilde_j, float gamma_j,
+    const int *__restrict__ orders, const int *__restrict__ node_offsets,
+    const float *__restrict__ dt_elem, const int *__restrict__ elem_ibm_idx,
+    const int *__restrict__ ibm_node_offsets, const float *__restrict__ ibm_sigma,
+    const float *__restrict__ ibm_solid_vel, float *__restrict__ d_U,
+    float *__restrict__ d_U0, float *__restrict__ d_Yprev,
+    float *__restrict__ d_F0, const float *__restrict__ d_RHS,
+    double *__restrict__ d_res_accum) {
+  const int e = (int)blockIdx.x;
+  if (e >= owned_count)
+    return;
+  const int m = orders[e] + 1;
+  const int m3 = m * m * m;
+  const int n0 = node_offsets[e];
+  const float dt = dt_elem[e];
+  const int ibm_id = has_brinkman ? elem_ibm_idx[e] : -1;
+  const int ibm_n0 = (ibm_id >= 0) ? ibm_node_offsets[ibm_id] : 0;
+  const int tid = (int)threadIdx.x;
+
+  __shared__ double s_sum[128];
+  double loc_sq = 0.0;
+
+  if (tid < m3) {
+    const float sig = (ibm_id >= 0) ? ibm_sigma[ibm_n0 + tid] : 0.0f;
+    const float ds = dt * sig;
+    const float inv_1pds = (sig > 0.0f) ? (1.0f / (1.0f + ds)) : 1.0f;
+
+    for (int v = 0; v < 4; ++v) {
+      const int fidx = 4 * n0 + v * m3 + tid;
+      const float r = d_RHS[fidx];
+      float y0, u_next, f0_val;
+      if (stage == 1) {
+        y0 = d_U[fidx];
+        d_U0[fidx] = y0;
+        d_Yprev[fidx] = y0;
+        d_F0[fidx] = r;
+        f0_val = r;
+        u_next = y0 + dt * mu_tilde_j * r;
+      } else {
+        y0 = d_U0[fidx];
+        const float y_jm1 = d_U[fidx];
+        const float y_jm2 = d_Yprev[fidx];
+        f0_val = d_F0[fidx];
+        u_next = (1.0f - mu_j - nu_j) * y0 + mu_j * y_jm1 + nu_j * y_jm2 +
+                 dt * (mu_tilde_j * r + gamma_j * f0_val);
+        d_Yprev[fidx] = y_jm1;
+      }
+
+      if (v > 0 && sig > 0.0f) {
+        const float sv = ibm_solid_vel[3 * (ibm_n0 + tid) + (v - 1)];
+        u_next = (u_next + ds * sv) * inv_1pds;
+      }
+      d_U[fidx] = u_next;
+
+      if (is_last && d_res_accum != nullptr) {
+        double diff =
+            has_brinkman ? ((double)(u_next - y0) / fmax((double)dt, 1e-30))
+                         : (double)f0_val;
+        loc_sq += diff * diff;
+      }
+    }
+  }
+
+  if (is_last && d_res_accum != nullptr) {
+    s_sum[tid] = loc_sq;
+    __syncthreads();
+    for (int stride = 64; stride > 0; stride >>= 1) {
+      if (tid < stride)
+        s_sum[tid] += s_sum[tid + stride];
+      __syncthreads();
+    }
+    if (tid == 0)
+      atomicAdd_f64(d_res_accum, s_sum[0]);
+  }
+}
+
+__global__ void __launch_bounds__(128)
 octree_fr_brinkman_force_kernel(
     int n_ibm, int owned_count, const int *__restrict__ ibm_elems,
     const int *__restrict__ ibm_node_offsets, const int *__restrict__ orders,
@@ -1213,35 +1405,184 @@ static int run_eval_rhs_internal(OctreeFRContext *ctx) {
     return (int)rc;
 
   octree_fr_volume_wale_kernel<<<ctx->n_elem, 128>>>(
-      ctx->n_elem, ctx->d_orders, ctx->d_node_offsets, ctx->d_dxyz,
-      ctx->turb_model, ctx->zeta, ctx->nu, ctx->d_U, ctx->d_RHS, ctx->d_flux,
-      ctx->d_vgrad, ctx->d_nu_eff);
+      ctx->n_elem, nullptr, ctx->n_elem, ctx->d_orders, ctx->d_node_offsets,
+      ctx->d_dxyz, ctx->turb_model, ctx->zeta, ctx->nu, ctx->d_U, ctx->d_RHS,
+      ctx->d_flux, ctx->d_vgrad, ctx->d_nu_eff);
 
   if (ctx->n_conf > 0) {
     octree_fr_conf_face_kernel<<<ctx->n_conf, 32>>>(
-        ctx->n_conf, ctx->d_conf_faces, ctx->d_orders, ctx->d_node_offsets,
-        ctx->d_dxyz, ctx->d_inv_J, ctx->node_type, ctx->flux_type, ctx->turb_model,
-        ctx->zeta, ctx->nu, ctx->d_U, ctx->d_flux, ctx->d_vgrad, ctx->d_nu_eff,
-        ctx->d_RHS);
+        ctx->n_conf, nullptr, ctx->d_conf_faces, ctx->d_orders,
+        ctx->d_node_offsets, ctx->d_dxyz, ctx->d_inv_J, ctx->node_type,
+        ctx->flux_type, ctx->turb_model, ctx->zeta, ctx->nu, ctx->d_U,
+        ctx->d_flux, ctx->d_vgrad, ctx->d_nu_eff, ctx->d_RHS);
   }
   if (ctx->n_bnd > 0) {
     octree_fr_bnd_face_kernel<<<ctx->n_bnd, 32>>>(
-        ctx->n_bnd, ctx->d_bnd_faces, ctx->d_orders, ctx->d_node_offsets,
-        ctx->d_dxyz, ctx->d_inv_J, ctx->node_type, ctx->flux_type, ctx->turb_model,
-        ctx->zeta, ctx->nu, ctx->inlet_vel[0], ctx->inlet_vel[1], ctx->inlet_vel[2],
+        ctx->n_bnd, nullptr, ctx->d_bnd_faces, ctx->d_orders,
+        ctx->d_node_offsets, ctx->d_dxyz, ctx->d_inv_J, ctx->node_type,
+        ctx->flux_type, ctx->turb_model, ctx->zeta, ctx->nu,
+        ctx->inlet_vel[0], ctx->inlet_vel[1], ctx->inlet_vel[2],
         ctx->wall_vel[0], ctx->wall_vel[1], ctx->wall_vel[2], ctx->ground_speed,
         ctx->p_out, ctx->d_U, ctx->d_flux, ctx->d_vgrad, ctx->d_nu_eff,
         ctx->d_RHS);
   }
   if (ctx->n_mortar > 0) {
     octree_fr_mortar_face_kernel<<<ctx->n_mortar, 32>>>(
-        ctx->n_mortar, ctx->d_mortar_meta, ctx->d_mortar_e2m, ctx->d_mortar_m2e,
-        ctx->d_orders, ctx->d_node_offsets, ctx->d_dxyz, ctx->d_inv_J,
-        ctx->node_type, ctx->flux_type, ctx->turb_model, ctx->zeta, ctx->nu,
-        ctx->d_U, ctx->d_flux, ctx->d_vgrad, ctx->d_nu_eff, ctx->d_RHS);
+        ctx->n_mortar, nullptr, ctx->d_mortar_meta, ctx->d_mortar_e2m,
+        ctx->d_mortar_m2e, ctx->d_orders, ctx->d_node_offsets, ctx->d_dxyz,
+        ctx->d_inv_J, ctx->node_type, ctx->flux_type, ctx->turb_model,
+        ctx->zeta, ctx->nu, ctx->d_U, ctx->d_flux, ctx->d_vgrad, ctx->d_nu_eff,
+        ctx->d_RHS);
+  }
+  if (ctx->bdf_inv_dt_b0 > 0.0f || ctx->has_bdf_src) {
+    octree_fr_bdf_adjust_rhs_kernel<<<ctx->n_elem, 128>>>(
+        ctx->n_elem, ctx->bdf_inv_dt_b0, ctx->has_bdf_src, ctx->d_orders,
+        ctx->d_node_offsets, ctx->d_U, ctx->d_bdf_src, ctx->d_RHS);
   }
   rc = cudaGetLastError();
   return (int)rc;
+}
+
+static int ensure_lsrk_buffers(OctreeFRContext *ctx, int need_f0) {
+  cudaError_t rc = cudaSetDevice(ctx->device_id);
+  if (rc != cudaSuccess)
+    return (int)rc;
+  const size_t n4 = 4ULL * (size_t)ctx->total_nodes;
+  if (!ctx->d_U_aux) {
+    rc = dev_alloc(&ctx->d_U_aux, n4, &ctx->vram_bytes);
+    if (rc != cudaSuccess)
+      return (int)rc;
+  }
+  if (need_f0 && !ctx->d_F0) {
+    rc = dev_alloc(&ctx->d_F0, n4, &ctx->vram_bytes);
+    if (rc != cudaSuccess)
+      return (int)rc;
+  }
+  return 0;
+}
+
+static int run_rk324_step_internal(OctreeFRContext *ctx, int want_res,
+                                   double *out_res_sq) {
+  // Exact Loppi (2019) Table 1 RK3(2)4[2R+] rationals
+  static constexpr double kA21 = 11847461282814.0 / 36547543011857.0;
+  static constexpr double kA31 = 1017324711453.0 / 9774461848756.0;
+  static constexpr double kA32 = 3943225443063.0 / 7078155732230.0;
+  static constexpr double kA42 = 8237718856693.0 / 13685301971492.0;
+  static constexpr double kA43 = -346793006927.0 / 4029903576067.0;
+  static constexpr double kB32 = 57731312506979.0 / 19404895981398.0;
+  static constexpr double kB33 = -101169746363290.0 / 37734290219643.0;
+
+  static const float kCur[4] = {(float)kA21, (float)kA32, (float)kA43, (float)kB33};
+  static const float kAcc[4] = {(float)kA31, (float)kA42, (float)kB32, 0.0f};
+
+  int rc = ensure_lsrk_buffers(ctx, 0);
+  if (rc)
+    return rc;
+  if (want_res && out_res_sq) {
+    cudaError_t crc = cudaMemset(ctx->d_res_accum, 0, sizeof(double));
+    if (crc != cudaSuccess)
+      return (int)crc;
+  }
+  for (int st = 0; st < 4; ++st) {
+    rc = run_eval_rhs_internal(ctx);
+    if (rc)
+      return rc;
+    if (ctx->owned_count > 0) {
+      octree_fr_rk324_stage_kernel<<<ctx->owned_count, 128>>>(
+          ctx->owned_count, st, (ctx->n_ibm > 0) ? 1 : 0, kCur[st], kAcc[st],
+          ctx->d_orders, ctx->d_node_offsets, ctx->d_dt_elem,
+          ctx->d_elem_ibm_idx, ctx->d_ibm_node_offsets, ctx->d_ibm_sigma,
+          ctx->d_ibm_solid_vel, ctx->d_U, ctx->d_U0, ctx->d_U_aux, ctx->d_RHS,
+          (st == 3 && want_res && out_res_sq) ? ctx->d_res_accum : nullptr);
+      cudaError_t crc = cudaGetLastError();
+      if (crc != cudaSuccess)
+        return (int)crc;
+    }
+  }
+  if (want_res && out_res_sq) {
+    double res_sq = 0.0;
+    cudaError_t crc = cudaMemcpy(&res_sq, ctx->d_res_accum, sizeof(double),
+                                 cudaMemcpyDeviceToHost);
+    if (crc != cudaSuccess)
+      return (int)crc;
+    *out_res_sq = res_sq;
+  }
+  return 0;
+}
+
+static int run_rkc2_step_internal(OctreeFRContext *ctx, int s_stages,
+                                  int want_res, double *out_res_sq) {
+  const int s = (s_stages < 2) ? 2 : s_stages;
+  int rc = ensure_lsrk_buffers(ctx, 1);
+  if (rc)
+    return rc;
+  if (want_res && out_res_sq) {
+    cudaError_t crc = cudaMemset(ctx->d_res_accum, 0, sizeof(double));
+    if (crc != cudaSuccess)
+      return (int)crc;
+  }
+
+  // Sommeijer-Shampine-Verwer (1998) RKC2(s) with damping eps = 2/13
+  const double eps = 2.0 / 13.0;
+  const double w0 = 1.0 + eps / ((double)s * (double)s);
+  double *T = (double *)malloc((size_t)(s + 1) * sizeof(double));
+  double *Tp = (double *)malloc((size_t)(s + 1) * sizeof(double));
+  double *Tpp = (double *)malloc((size_t)(s + 1) * sizeof(double));
+  double *b = (double *)malloc((size_t)(s + 1) * sizeof(double));
+  T[0] = 1.0;  Tp[0] = 0.0; Tpp[0] = 0.0;
+  T[1] = w0;   Tp[1] = 1.0; Tpp[1] = 0.0;
+  for (int j = 2; j <= s; ++j) {
+    T[j] = 2.0 * w0 * T[j - 1] - T[j - 2];
+    Tp[j] = 2.0 * T[j - 1] + 2.0 * w0 * Tp[j - 1] - Tp[j - 2];
+    Tpp[j] = 4.0 * Tp[j - 1] + 2.0 * w0 * Tpp[j - 1] - Tpp[j - 2];
+    b[j] = Tpp[j] / (Tp[j] * Tp[j]);
+  }
+  b[0] = b[2];
+  b[1] = b[2];
+  const double w1 = Tp[s] / Tpp[s];
+
+  for (int j = 1; j <= s; ++j) {
+    rc = run_eval_rhs_internal(ctx);
+    if (rc) {
+      free(T); free(Tp); free(Tpp); free(b);
+      return rc;
+    }
+    float mu_j = 0.0f, nu_j = 0.0f, mu_tilde_j = 0.0f, gamma_j = 0.0f;
+    if (j == 1) {
+      mu_tilde_j = (float)(b[1] * w1);
+    } else {
+      mu_j = (float)(2.0 * w0 * b[j] / b[j - 1]);
+      nu_j = (float)(-b[j] / b[j - 2]);
+      mu_tilde_j = (float)(2.0 * w1 * b[j] / b[j - 1]);
+      gamma_j = (float)(-(1.0 - b[j - 1] * T[j - 1]) * (2.0 * w1 * b[j] / b[j - 1]));
+    }
+    const int is_last = (j == s) ? 1 : 0;
+    if (ctx->owned_count > 0) {
+      octree_fr_rkc2_stage_kernel<<<ctx->owned_count, 128>>>(
+          ctx->owned_count, j, is_last, (ctx->n_ibm > 0) ? 1 : 0, mu_j, nu_j,
+          mu_tilde_j, gamma_j, ctx->d_orders, ctx->d_node_offsets,
+          ctx->d_dt_elem, ctx->d_elem_ibm_idx, ctx->d_ibm_node_offsets,
+          ctx->d_ibm_sigma, ctx->d_ibm_solid_vel, ctx->d_U, ctx->d_U0,
+          ctx->d_U_aux, ctx->d_F0, ctx->d_RHS,
+          (is_last && want_res && out_res_sq) ? ctx->d_res_accum : nullptr);
+      cudaError_t crc = cudaGetLastError();
+      if (crc != cudaSuccess) {
+        free(T); free(Tp); free(Tpp); free(b);
+        return (int)crc;
+      }
+    }
+  }
+  free(T); free(Tp); free(Tpp); free(b);
+
+  if (want_res && out_res_sq) {
+    double res_sq = 0.0;
+    cudaError_t crc = cudaMemcpy(&res_sq, ctx->d_res_accum, sizeof(double),
+                                 cudaMemcpyDeviceToHost);
+    if (crc != cudaSuccess)
+      return (int)crc;
+    *out_res_sq = res_sq;
+  }
+  return 0;
 }
 
 static int run_rk3_stage_internal(OctreeFRContext *ctx, int stage,
@@ -1450,6 +1791,10 @@ extern "C" void fsae_octree_fr_destroy(void *raw) {
   cudaFree(ctx->d_ibm_solid_vel);
   cudaFree(ctx->d_res_accum);
   cudaFree(ctx->d_force_accum);
+  cudaFree(ctx->d_bdf_src);
+  cudaFree(ctx->d_U_aux);
+  cudaFree(ctx->d_F0);
+  cudaFree(ctx->d_sub_ids);
   cudaFree(ctx->d_halo_ids);
   cudaFree(ctx->d_halo_offsets);
   cudaFree(ctx->d_halo_buf);
@@ -1525,6 +1870,59 @@ extern "C" int fsae_octree_fr_step_n(void *raw, int n_steps, double *out_res) {
       if (rc)
         return rc;
     }
+  }
+  if (out_res) {
+    double denom = (ctx->owned_dofs > 0) ? (double)ctx->owned_dofs : 1.0;
+    *out_res = sqrt(res_sq / denom);
+  }
+  return 0;
+}
+
+extern "C" int fsae_octree_fr_set_bdf_source(void *raw, float inv_dt_b0,
+                                             const float *h_src_rhs) {
+  if (!raw)
+    return -1;
+  OctreeFRContext *ctx = static_cast<OctreeFRContext *>(raw);
+  cudaError_t rc = cudaSetDevice(ctx->device_id);
+  if (rc != cudaSuccess)
+    return (int)rc;
+  ctx->bdf_inv_dt_b0 = inv_dt_b0;
+  if (h_src_rhs != nullptr) {
+    const size_t n4 = 4ULL * (size_t)ctx->total_nodes;
+    if (!ctx->d_bdf_src) {
+      rc = dev_alloc(&ctx->d_bdf_src, n4, &ctx->vram_bytes);
+      if (rc != cudaSuccess)
+        return (int)rc;
+    }
+    rc = cudaMemcpy(ctx->d_bdf_src, h_src_rhs, n4 * sizeof(float),
+                    cudaMemcpyHostToDevice);
+    if (rc != cudaSuccess)
+      return (int)rc;
+    ctx->has_bdf_src = 1;
+  } else {
+    ctx->has_bdf_src = 0;
+  }
+  return 0;
+}
+
+extern "C" int fsae_octree_fr_step_lsrk_n(void *raw, int n_steps, int scheme_id,
+                                          int rkc_stages, double *out_res) {
+  if (!raw || n_steps < 0)
+    return -1;
+  if (scheme_id == 0)
+    return fsae_octree_fr_step_n(raw, n_steps, out_res);
+  if (scheme_id != 1 && scheme_id != 2)
+    return -1;
+
+  OctreeFRContext *ctx = static_cast<OctreeFRContext *>(raw);
+  double res_sq = 0.0;
+  for (int s = 0; s < n_steps; ++s) {
+    const int want_res = (s == n_steps - 1) && (out_res != nullptr);
+    int rc = (scheme_id == 1)
+                 ? run_rk324_step_internal(ctx, want_res, want_res ? &res_sq : nullptr)
+                 : run_rkc2_step_internal(ctx, rkc_stages, want_res, want_res ? &res_sq : nullptr);
+    if (rc)
+      return rc;
   }
   if (out_res) {
     double denom = (ctx->owned_dofs > 0) ? (double)ctx->owned_dofs : 1.0;
@@ -1623,4 +2021,280 @@ extern "C" int fsae_octree_fr_unpack_halo(void *raw, int n_ids,
       n_ids, ctx->d_halo_ids, ctx->d_halo_offsets, ctx->d_orders,
       ctx->d_node_offsets, ctx->d_halo_buf, ctx->d_U);
   return (int)cudaGetLastError();
+}
+
+namespace {
+
+static __device__ __forceinline__ void contract_3d_f32(
+    int tid, int m, int m2, int m3, const float s_M[25], int transpose,
+    const float *s_in, float *s_buf, float *s_out) {
+  const int k = tid % m;
+  const int j = (tid / m) % m;
+  const int i = tid / m2;
+
+  if (tid < m3) {
+    float acc = 0.0f;
+    for (int a = 0; a < m; ++a) {
+      float w = transpose ? s_M[a * m + i] : s_M[i * m + a];
+      acc += w * s_in[(a * m + j) * m + k];
+    }
+    s_out[tid] = acc;
+  }
+  __syncthreads();
+  if (tid < m3) {
+    float acc = 0.0f;
+    for (int a = 0; a < m; ++a) {
+      float w = transpose ? s_M[a * m + j] : s_M[j * m + a];
+      acc += w * s_out[(i * m + a) * m + k];
+    }
+    s_buf[tid] = acc;
+  }
+  __syncthreads();
+  if (tid < m3) {
+    float acc = 0.0f;
+    for (int a = 0; a < m; ++a) {
+      float w = transpose ? s_M[a * m + k] : s_M[k * m + a];
+      acc += w * s_buf[(i * m + j) * m + a];
+    }
+    s_out[tid] = acc;
+  }
+  __syncthreads();
+}
+
+__global__ void __launch_bounds__(128)
+octree_wafr_apply_kernel(
+    int n_elem, int m, const float *__restrict__ d_P1d,
+    const float *__restrict__ d_V1d, const float *__restrict__ d_Minv1d,
+    const float *__restrict__ d_inv_w, const float *__restrict__ d_r,
+    float *__restrict__ d_y) {
+  const int e = (int)blockIdx.x;
+  if (e >= n_elem)
+    return;
+  const int m2 = m * m;
+  const int m3 = m2 * m;
+  const int tid = (int)threadIdx.x;
+
+  __shared__ float s_P[25], s_V[25], s_Minv[25];
+  __shared__ float s_0[125], s_1[125], s_2[125];
+
+  if (tid < m2) {
+    s_P[tid] = d_P1d[tid];
+    s_V[tid] = d_V1d[tid];
+    s_Minv[tid] = d_Minv1d[tid];
+  }
+  if (tid < m3)
+    s_0[tid] = d_r[e * m3 + tid];
+  __syncthreads();
+
+  contract_3d_f32(tid, m, m2, m3, s_Minv, 0, s_0, s_2, s_1);
+  contract_3d_f32(tid, m, m2, m3, s_V, 0, s_1, s_2, s_0);
+  if (tid < m3)
+    s_0[tid] *= d_inv_w[e * m3 + tid];
+  __syncthreads();
+  contract_3d_f32(tid, m, m2, m3, s_P, 0, s_0, s_2, s_1);
+
+  if (tid < m3)
+    d_y[e * m3 + tid] = s_1[tid];
+}
+
+__global__ void __launch_bounds__(128)
+octree_wafr_vjp_kernel(
+    int n_elem, int m, const float *__restrict__ d_P1d,
+    const float *__restrict__ d_V1d, const float *__restrict__ d_Minv1d,
+    const float *__restrict__ d_inv_w, const float *__restrict__ d_r,
+    const float *__restrict__ d_ybar, float *__restrict__ d_rbar,
+    float *__restrict__ d_wbar) {
+  const int e = (int)blockIdx.x;
+  if (e >= n_elem)
+    return;
+  const int m2 = m * m;
+  const int m3 = m2 * m;
+  const int tid = (int)threadIdx.x;
+
+  __shared__ float s_P[25], s_V[25], s_Minv[25];
+  __shared__ float s_0[125], s_1[125], s_2[125], s_b[125];
+
+  if (tid < m2) {
+    s_P[tid] = d_P1d[tid];
+    s_V[tid] = d_V1d[tid];
+    s_Minv[tid] = d_Minv1d[tid];
+  }
+  if (tid < m3)
+    s_0[tid] = d_r[e * m3 + tid];
+  __syncthreads();
+
+  // a = V_3d(Minv_3d(r)) saved in s_0
+  contract_3d_f32(tid, m, m2, m3, s_Minv, 0, s_0, s_2, s_1);
+  contract_3d_f32(tid, m, m2, m3, s_V, 0, s_1, s_2, s_0);
+
+  // b = P^T_3d(y_bar)
+  if (tid < m3)
+    s_1[tid] = d_ybar[e * m3 + tid];
+  __syncthreads();
+  contract_3d_f32(tid, m, m2, m3, s_P, 1, s_1, s_2, s_b);
+
+  if (tid < m3) {
+    const float iw = d_inv_w[e * m3 + tid];
+    d_wbar[e * m3 + tid] = -(iw * iw) * s_0[tid] * s_b[tid];
+    s_0[tid] = iw * s_b[tid];
+  }
+  __syncthreads();
+
+  // r_bar = Minv^T_3d(V^T_3d(inv_w * b))
+  contract_3d_f32(tid, m, m2, m3, s_V, 1, s_0, s_2, s_1);
+  contract_3d_f32(tid, m, m2, m3, s_Minv, 1, s_1, s_2, s_0);
+  if (tid < m3)
+    d_rbar[e * m3 + tid] = s_0[tid];
+}
+
+} // namespace
+
+extern "C" int fsae_octree_fr_eval_rhs_subset(
+    void *raw, int n_elem_eval, int n_write_rhs, const int *h_elem_ids,
+    int n_active_conf, const int *h_conf_ids, int n_active_bnd,
+    const int *h_bnd_ids, int n_active_mortar, const int *h_mortar_ids,
+    float *h_rhs_opt) {
+  if (!raw || n_elem_eval < 0 || n_write_rhs < 0 || n_active_conf < 0 ||
+      n_active_bnd < 0 || n_active_mortar < 0)
+    return -1;
+  OctreeFRContext *ctx = static_cast<OctreeFRContext *>(raw);
+  cudaError_t rc = cudaSetDevice(ctx->device_id);
+  if (rc != cudaSuccess)
+    return (int)rc;
+
+  rc = cudaMemset(ctx->d_RHS, 0, 4ULL * (size_t)ctx->total_nodes * sizeof(float));
+  if (rc != cudaSuccess)
+    return (int)rc;
+
+  const size_t need = (size_t)n_elem_eval + (size_t)n_active_conf +
+                      (size_t)n_active_bnd + (size_t)n_active_mortar;
+  if (need > 0 && need > ctx->sub_ids_cap) {
+    if (ctx->d_sub_ids)
+      cudaFree(ctx->d_sub_ids);
+    ctx->sub_ids_cap = need * 2 + 64;
+    rc = cudaMalloc((void **)&ctx->d_sub_ids, ctx->sub_ids_cap * sizeof(int));
+    if (rc != cudaSuccess)
+      return (int)rc;
+  }
+
+  int *d_elem_sub = ctx->d_sub_ids;
+  int *d_conf_sub = d_elem_sub + n_elem_eval;
+  int *d_bnd_sub = d_conf_sub + n_active_conf;
+  int *d_mortar_sub = d_bnd_sub + n_active_bnd;
+
+  if (n_elem_eval > 0)
+    cudaMemcpy(d_elem_sub, h_elem_ids, (size_t)n_elem_eval * sizeof(int), cudaMemcpyHostToDevice);
+  if (n_active_conf > 0)
+    cudaMemcpy(d_conf_sub, h_conf_ids, (size_t)n_active_conf * sizeof(int), cudaMemcpyHostToDevice);
+  if (n_active_bnd > 0)
+    cudaMemcpy(d_bnd_sub, h_bnd_ids, (size_t)n_active_bnd * sizeof(int), cudaMemcpyHostToDevice);
+  if (n_active_mortar > 0)
+    cudaMemcpy(d_mortar_sub, h_mortar_ids, (size_t)n_active_mortar * sizeof(int), cudaMemcpyHostToDevice);
+
+  if (n_elem_eval > 0) {
+    octree_fr_volume_wale_kernel<<<n_elem_eval, 128>>>(
+        n_elem_eval, d_elem_sub, n_write_rhs, ctx->d_orders,
+        ctx->d_node_offsets, ctx->d_dxyz, ctx->turb_model, ctx->zeta, ctx->nu,
+        ctx->d_U, ctx->d_RHS, ctx->d_flux, ctx->d_vgrad, ctx->d_nu_eff);
+  }
+  if (n_active_conf > 0) {
+    octree_fr_conf_face_kernel<<<n_active_conf, 32>>>(
+        n_active_conf, d_conf_sub, ctx->d_conf_faces, ctx->d_orders,
+        ctx->d_node_offsets, ctx->d_dxyz, ctx->d_inv_J, ctx->node_type,
+        ctx->flux_type, ctx->turb_model, ctx->zeta, ctx->nu, ctx->d_U,
+        ctx->d_flux, ctx->d_vgrad, ctx->d_nu_eff, ctx->d_RHS);
+  }
+  if (n_active_bnd > 0) {
+    octree_fr_bnd_face_kernel<<<n_active_bnd, 32>>>(
+        n_active_bnd, d_bnd_sub, ctx->d_bnd_faces, ctx->d_orders,
+        ctx->d_node_offsets, ctx->d_dxyz, ctx->d_inv_J, ctx->node_type,
+        ctx->flux_type, ctx->turb_model, ctx->zeta, ctx->nu,
+        ctx->inlet_vel[0], ctx->inlet_vel[1], ctx->inlet_vel[2],
+        ctx->wall_vel[0], ctx->wall_vel[1], ctx->wall_vel[2], ctx->ground_speed,
+        ctx->p_out, ctx->d_U, ctx->d_flux, ctx->d_vgrad, ctx->d_nu_eff,
+        ctx->d_RHS);
+  }
+  if (n_active_mortar > 0) {
+    octree_fr_mortar_face_kernel<<<n_active_mortar, 32>>>(
+        n_active_mortar, d_mortar_sub, ctx->d_mortar_meta, ctx->d_mortar_e2m,
+        ctx->d_mortar_m2e, ctx->d_orders, ctx->d_node_offsets, ctx->d_dxyz,
+        ctx->d_inv_J, ctx->node_type, ctx->flux_type, ctx->turb_model,
+        ctx->zeta, ctx->nu, ctx->d_U, ctx->d_flux, ctx->d_vgrad, ctx->d_nu_eff,
+        ctx->d_RHS);
+  }
+  rc = cudaGetLastError();
+  if (rc != cudaSuccess)
+    return (int)rc;
+  if (h_rhs_opt) {
+    return (int)cudaMemcpy(h_rhs_opt, ctx->d_RHS,
+                           4ULL * (size_t)ctx->total_nodes * sizeof(float),
+                           cudaMemcpyDeviceToHost);
+  }
+  return 0;
+}
+
+extern "C" int fsae_wafr_apply_f32(
+    int n_elem, int p, const float *h_P1d, const float *h_V1d,
+    const float *h_Minv1d, const float *h_inv_w, const float *h_r, float *h_y) {
+  if (n_elem <= 0 || !h_P1d || !h_V1d || !h_Minv1d || !h_inv_w || !h_r || !h_y)
+    return -1;
+  if (p < kMinGPUOrder || p > kMaxGPUOrder)
+    return -2;
+  const int m = p + 1;
+  const size_t m2 = (size_t)m * (size_t)m;
+  const size_t tot = (size_t)n_elem * m2 * (size_t)m;
+
+  float *d_P = nullptr, *d_V = nullptr, *d_Minv = nullptr;
+  float *d_iw = nullptr, *d_r = nullptr, *d_y = nullptr;
+  size_t dummy = 0;
+  cudaError_t rc = dev_upload(&d_P, h_P1d, m2, &dummy);
+  if (!rc) rc = dev_upload(&d_V, h_V1d, m2, &dummy);
+  if (!rc) rc = dev_upload(&d_Minv, h_Minv1d, m2, &dummy);
+  if (!rc) rc = dev_upload(&d_iw, h_inv_w, tot, &dummy);
+  if (!rc) rc = dev_upload(&d_r, h_r, tot, &dummy);
+  if (!rc) rc = dev_alloc(&d_y, tot, &dummy);
+  if (!rc) {
+    octree_wafr_apply_kernel<<<n_elem, 128>>>(n_elem, m, d_P, d_V, d_Minv, d_iw, d_r, d_y);
+    rc = cudaGetLastError();
+  }
+  if (!rc) rc = cudaMemcpy(h_y, d_y, tot * sizeof(float), cudaMemcpyDeviceToHost);
+  cudaFree(d_P); cudaFree(d_V); cudaFree(d_Minv);
+  cudaFree(d_iw); cudaFree(d_r); cudaFree(d_y);
+  return (int)rc;
+}
+
+extern "C" int fsae_wafr_vjp_f32(
+    int n_elem, int p, const float *h_P1d, const float *h_V1d,
+    const float *h_Minv1d, const float *h_inv_w, const float *h_r,
+    const float *h_ybar, float *h_rbar, float *h_wbar) {
+  if (n_elem <= 0 || !h_P1d || !h_V1d || !h_Minv1d || !h_inv_w || !h_r ||
+      !h_ybar || !h_rbar || !h_wbar)
+    return -1;
+  if (p < kMinGPUOrder || p > kMaxGPUOrder)
+    return -2;
+  const int m = p + 1;
+  const size_t m2 = (size_t)m * (size_t)m;
+  const size_t tot = (size_t)n_elem * m2 * (size_t)m;
+
+  float *d_P = nullptr, *d_V = nullptr, *d_Minv = nullptr;
+  float *d_iw = nullptr, *d_r = nullptr, *d_yb = nullptr, *d_rb = nullptr, *d_wb = nullptr;
+  size_t dummy = 0;
+  cudaError_t rc = dev_upload(&d_P, h_P1d, m2, &dummy);
+  if (!rc) rc = dev_upload(&d_V, h_V1d, m2, &dummy);
+  if (!rc) rc = dev_upload(&d_Minv, h_Minv1d, m2, &dummy);
+  if (!rc) rc = dev_upload(&d_iw, h_inv_w, tot, &dummy);
+  if (!rc) rc = dev_upload(&d_r, h_r, tot, &dummy);
+  if (!rc) rc = dev_upload(&d_yb, h_ybar, tot, &dummy);
+  if (!rc) rc = dev_alloc(&d_rb, tot, &dummy);
+  if (!rc) rc = dev_alloc(&d_wb, tot, &dummy);
+  if (!rc) {
+    octree_wafr_vjp_kernel<<<n_elem, 128>>>(
+        n_elem, m, d_P, d_V, d_Minv, d_iw, d_r, d_yb, d_rb, d_wb);
+    rc = cudaGetLastError();
+  }
+  if (!rc) rc = cudaMemcpy(h_rbar, d_rb, tot * sizeof(float), cudaMemcpyDeviceToHost);
+  if (!rc) rc = cudaMemcpy(h_wbar, d_wb, tot * sizeof(float), cudaMemcpyDeviceToHost);
+  cudaFree(d_P); cudaFree(d_V); cudaFree(d_Minv);
+  cudaFree(d_iw); cudaFree(d_r); cudaFree(d_yb); cudaFree(d_rb); cudaFree(d_wb);
+  return (int)rc;
 }

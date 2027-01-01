@@ -1,5 +1,11 @@
 """Independent shape maps and constrained aerostructural optimization."""
 
+from .adjoint_time import (
+    IFTAdjointResult,
+    IFTAdjointSolver,
+    RevolveCheckpointer,
+    RevolveStats,
+)
 from .fsi_adjoint import (
     CoupledFSIAdjoint,
     FRCoupledFSIAdjoint,
@@ -20,6 +26,10 @@ __all__ = [
     "CoupledFSIAdjoint",
     "FRCoupledFSIAdjoint",
     "FRRigidAeroAdjoint",
+    "IFTAdjointResult",
+    "IFTAdjointSolver",
+    "RevolveCheckpointer",
+    "RevolveStats",
     "RigidAeroAdjoint",
     "CompositeAeroStructParam",
     "CSTAirfoil",
