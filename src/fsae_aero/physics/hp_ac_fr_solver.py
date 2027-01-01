@@ -20,6 +20,7 @@ Provides two unified modes backed exclusively by upstream IntellFOAM via
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import Enum
 from itertools import product
 import math
 import sys
@@ -31,6 +32,15 @@ import numpy as np
 from .. import compat
 from ..budget import BudgetExceededError
 from . import aero_kpis, kernels
+
+
+class RunStatus(str, Enum):
+    CONVERGED = "converged"
+    MAX_STEPS_REACHED = "max_steps_reached"
+    TIME_HORIZON_REACHED = "time_horizon_reached"
+    DIVERGED = "diverged"
+    CANCELLED = "cancelled"
+    FAILED = "failed"
 
 TURB_MODELS: tuple[str, ...] = (
     "mixing_length",
@@ -587,6 +597,9 @@ class HPAdaptiveACFRSolver:
         self._has_brinkman: bool = False
         self._cuda_handle: Any | None = None
         self._cuda_dt_key: Any | None = None
+        self.topology_version: int = 0
+        self._host_dirty: bool = False
+        self._device_dirty: bool = False
 
         if self.mode == "curved_hex":
             self._init_curved_hex(dg_mesh=dg_mesh, xs=xs, ys=ys, zs=zs)
@@ -597,25 +610,48 @@ class HPAdaptiveACFRSolver:
                 )
             self._init_octree(octants=octants, orders=orders, balance_octants=balance_octants)
 
+    def mark_host_dirty(self) -> None:
+        """Record that host ``self.states`` is newer than device VRAM."""
+        self._host_dirty = True
+        self._device_dirty = False
+
+    def mark_device_dirty(self) -> None:
+        """Record that device VRAM holds newer state than host ``self.states``."""
+        self._device_dirty = True
+        self._host_dirty = False
+
     def _invalidate_cuda(self) -> None:
         handle = getattr(self, "_cuda_handle", None)
         if handle is not None:
             handle.close()
             self._cuda_handle = None
             self._cuda_dt_key = None
+        self._device_dirty = False
 
-    def sync_cuda_to_host(self) -> None:
-        """Download resident VRAM state back into ``self.states`` when using CUDA."""
-        if self._cuda_handle is not None:
+    def sync_cuda_to_host(self, *, force: bool = False) -> None:
+        """Download resident VRAM state back into ``self.states`` only when device is newer."""
+        if self._cuda_handle is not None and (force or self._device_dirty):
             self._cuda_handle.download_states()
+            self._device_dirty = False
+            self._host_dirty = False
+
+    def sync_host_to_cuda(self, *, force: bool = False) -> None:
+        """Upload host ``self.states`` to VRAM only when host is newer."""
+        if self._cuda_handle is not None and (force or self._host_dirty):
+            self._cuda_handle.upload_states()
+            self._host_dirty = False
+            self._device_dirty = False
 
     def _ensure_cuda_handle(self, dt: float | None = None) -> Any:
         from .octree_fr_cuda import OctreeFRCudaHandle
 
         dt_key = ("fixed", float(dt)) if dt is not None else ("auto", bool(self.cfg.local_timestep), float(self.cfg.cfl))
         if self._cuda_handle is not None and self._cuda_dt_key == dt_key:
+            self.sync_host_to_cuda()
             return self._cuda_handle
-        self._invalidate_cuda()
+        if self._cuda_handle is not None:
+            self.sync_cuda_to_host()
+            self._invalidate_cuda()
         dt_vec = (
             self._elem_dt_array()
             if (dt is None and self.cfg.local_timestep)
@@ -623,6 +659,8 @@ class HPAdaptiveACFRSolver:
         )
         self._cuda_handle = OctreeFRCudaHandle(self, dt_vec, owned_count=self._owned_count)
         self._cuda_dt_key = dt_key
+        self._host_dirty = False
+        self._device_dirty = False
         return self._cuda_handle
 
     def __del__(self) -> None:
@@ -1089,6 +1127,7 @@ class HPAdaptiveACFRSolver:
                     )
                 self.states[e] = val.copy()
             self._invalidate_cuda()
+            self.mark_host_dirty()
 
     def total_integral(self) -> np.ndarray:
         """Compute exact domain integral ``integral(U dV)`` of shape ``(n_var,)``."""
@@ -1125,7 +1164,10 @@ class HPAdaptiveACFRSolver:
         """Rebuild 2:1 face neighbor tables, OrderBucket[p], and mortar pairs."""
         if self.mode != "octree":
             return
+        self.sync_cuda_to_host()
         self._invalidate_cuda()
+        self.topology_version += 1
+        self._host_dirty = True
         keys = [o.morton_key for o in self.octants]
         self._oct_keys = keys
         ne = self.n_elem
@@ -2242,6 +2284,7 @@ class HPAdaptiveACFRSolver:
             self.state = new_u
         elif str(self.cfg.backend).lower() == "cuda":
             res = self._ensure_cuda_handle(dt).step_n(1, sync_to_host=False)
+            self.mark_device_dirty()
         else:
             dt_vec = (
                 self._elem_dt_array()
@@ -2281,6 +2324,7 @@ class HPAdaptiveACFRSolver:
             if not math.isfinite(res):
                 raise ValueError("HPAdaptiveACFRSolver diverged in octree mode")
             self.states = u_new
+            self.mark_host_dirty()
 
         self.step_count += 1
         self.time_s += dt_eff
@@ -2295,6 +2339,7 @@ class HPAdaptiveACFRSolver:
         if self.mode == "octree" and str(self.cfg.backend).lower() == "cuda":
             dt_eff = self.estimate_dt() if dt is None else float(dt)
             res = self._ensure_cuda_handle(dt).step_n(n_s, sync_to_host=False)
+            self.mark_device_dirty()
             self.step_count += n_s
             self.time_s += n_s * dt_eff
             self.last_residual = res
@@ -2321,6 +2366,7 @@ class HPAdaptiveACFRSolver:
             res = self._ensure_cuda_handle(dt).step_lsrk_n(
                 n_s, scheme=scheme, rkc_stages=rkc_stages, sync_to_host=False
             )
+            self.mark_device_dirty()
             self.step_count += n_s
             self.time_s += n_s * dt_eff
             self.last_residual = res
@@ -2516,17 +2562,53 @@ class HPAdaptiveACFRSolver:
         q_dyn = max(0.5 * (self.cfg.u_ref ** 2), 1e-30)
         return (p_vals - float(self.cfg.p_out)) / q_dyn
 
+    def compute_equation_residuals(
+        self, rhs_list: list[np.ndarray] | None = None
+    ) -> dict[str, dict[str, float]]:
+        """Compute per-equation L2 (RMS) and Linf residuals without synthetic scaling."""
+        var_names = ["continuity", "x_mom", "y_mom", "z_mom"]
+        if self.cfg.n_var > 4:
+            var_names.extend(f"scalar_{v - 4}" for v in range(4, self.cfg.n_var))
+        if self.mode == "curved_hex":
+            r_arr = self.eval_rhs(self.state)
+            l2: dict[str, float] = {}
+            linf: dict[str, float] = {}
+            for vi, name in enumerate(var_names[: r_arr.shape[1]]):
+                comp = r_arr[:, vi]
+                l2[name] = float(np.sqrt(np.mean(comp * comp)))
+                linf[name] = float(np.max(np.abs(comp)))
+            return {"l2": l2, "linf": linf}
+
+        if rhs_list is None:
+            self.sync_cuda_to_host()
+            rhs_eval = self._eval_rhs_octree(self.states)
+        else:
+            rhs_eval = rhs_list
+        n_scalar = max(sum(int(self.orders[e] + 1) ** 3 for e in range(self.n_elem)), 1)
+        sq_acc = np.zeros(self.cfg.n_var, dtype=np.float64)
+        inf_acc = np.zeros(self.cfg.n_var, dtype=np.float64)
+        for r_e in rhs_eval:
+            for vi in range(min(self.cfg.n_var, r_e.shape[0])):
+                comp = r_e[vi]
+                sq_acc[vi] += float(np.sum(comp * comp))
+                inf_acc[vi] = max(inf_acc[vi], float(np.max(np.abs(comp))))
+        l2 = {name: float(math.sqrt(sq_acc[vi] / n_scalar)) for vi, name in enumerate(var_names)}
+        linf = {name: float(inf_acc[vi]) for vi, name in enumerate(var_names)}
+        return {"l2": l2, "linf": linf}
+
     def forward(
         self,
         n_steps: int = 10,
         *,
         dt: float | None = None,
         rtol: float | None = None,
+        atol: float | None = None,
     ) -> dict[str, Any]:
-        """Run ``n_steps`` pseudo-time steps and return residuals, forces, and bucket stats."""
+        """Run ``n_steps`` pseudo-time steps and return honest status, residuals, forces, and bucket stats."""
         t0 = time.perf_counter()
         residuals: list[float] = []
         converged = False
+        steps_executed = 0
         if self.mode == "curved_hex" and self.cfg.use_pmg and self.pmg_solvers is not None:
             dt_eff = self.estimate_dt() if dt is None else float(dt)
             res_pmg = compat.dual_time_pmg.solve_ac_dual_time(
@@ -2541,39 +2623,49 @@ class HPAdaptiveACFRSolver:
             )
             self.state = res_pmg.U
             residuals = list(res_pmg.res_history)
-            self.step_count += res_pmg.n_iters
+            steps_executed = int(res_pmg.n_iters)
+            self.step_count += steps_executed
             self.last_residual = res_pmg.final_res
-            converged = res_pmg.converged
+            converged = bool(res_pmg.converged)
         else:
             if str(self.cfg.backend).lower() == "cuda" and rtol is None:
-                dt_eff = self.estimate_dt() if dt is None else float(dt)
                 res_f = self.step_n(int(n_steps), dt=dt)
+                steps_executed = int(n_steps)
                 residuals.append(res_f)
                 self.sync_cuda_to_host()
             else:
                 r0: float | None = None
                 for _ in range(int(n_steps)):
                     r = self.step(dt=dt)
+                    steps_executed += 1
                     residuals.append(r)
                     if r0 is None:
                         r0 = max(r, 1e-30)
-                    if rtol is not None and r / r0 <= float(rtol):
+                    tol_rel_ok = rtol is not None and (r / r0 <= float(rtol))
+                    tol_abs_ok = atol is not None and (r <= float(atol))
+                    if tol_rel_ok or tol_abs_ok:
                         converged = True
                         break
                 self.sync_cuda_to_host()
 
         forces = self.compute_forces()
+        eq_res = self.compute_equation_residuals()
         div_l2 = (
             float(self.ac_solver.velocity_divergence_l2(self.state))
             if self.mode == "curved_hex"
-            else 0.0
+            else float(eq_res["l2"].get("continuity", 0.0))
         )
+        status = RunStatus.CONVERGED.value if converged else RunStatus.MAX_STEPS_REACHED.value
         return {
             "mode": self.mode,
-            "steps": len(residuals),
+            "status": status,
+            "steps": steps_executed,
+            "residual_samples": len(residuals),
             "residual": residuals[-1] if residuals else self.last_residual,
             "residuals": residuals,
             "converged": converged,
+            "equation_residuals": eq_res,
+            "backend_used": str(self.cfg.backend).lower(),
             "div_l2": div_l2,
             "CD": forces["CD"],
             "CL": forces["CL"],

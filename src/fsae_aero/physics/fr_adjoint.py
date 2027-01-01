@@ -266,11 +266,13 @@ def fr_steady_solve(
                 if (solver.mode == "octree" and solver._has_brinkman)
                 else solver.compute_forces()
             )
+            eq_res = solver.compute_equation_residuals(solver.unpack_state(r_vec))
             solver.last_residual = res_norm
             return {
                 "converged": True,
                 "steps": it - 1,
                 "residual": res_norm,
+                "equation_residuals": eq_res,
                 "forces": forces,
                 "elapsed_s": perf_counter() - start,
                 "lin": cached_lin,
@@ -373,10 +375,12 @@ def fr_steady_solve(
             if (solver.mode == "octree" and solver._has_brinkman)
             else solver.compute_forces()
         )
+        eq_res = solver.compute_equation_residuals(solver.unpack_state(r_final))
         return {
             "converged": True,
             "steps": int(max_newton),
             "residual": res_norm,
+            "equation_residuals": eq_res,
             "forces": forces,
             "elapsed_s": perf_counter() - start,
             "lin": cached_lin,

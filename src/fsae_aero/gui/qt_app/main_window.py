@@ -452,16 +452,17 @@ class StudioMainWindow(QMainWindow):
         # Residuals
         hist = self._snapshot.get("residual_history") or []
         if hist:
-            self.plot_residuals.set_lines(
-                "Residuals (Live Solver)",
-                [
-                    ("Continuity", QColor("#3b82f6"), [float(r["continuity"]) for r in hist]),
-                    ("X-Mom", QColor("#ef4444"), [float(r["x_mom"]) for r in hist]),
-                    ("Y-Mom", QColor("#22c55e"), [float(r["y_mom"]) for r in hist]),
-                    ("Z-Mom", QColor("#f59e0b"), [float(r["z_mom"]) for r in hist]),
-                ],
-                log_y=True,
-            )
+            series_list = []
+            for label, color_hex, key in (
+                ("Continuity", "#3b82f6", "continuity"),
+                ("X-Mom", "#ef4444", "x_mom"),
+                ("Y-Mom", "#22c55e", "y_mom"),
+                ("Z-Mom", "#f59e0b", "z_mom"),
+            ):
+                vals = [float(r[key]) for r in hist if r.get(key) is not None]
+                if vals:
+                    series_list.append((label, QColor(color_hex), vals))
+            self.plot_residuals.set_lines("Residuals (Live Solver)", series_list, log_y=True)
         else:
             self.plot_residuals.set_empty("Run solver to populate live residual curves.")
 

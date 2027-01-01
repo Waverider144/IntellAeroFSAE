@@ -100,6 +100,7 @@ class BucketedOctreeLTS:
     def _topology_signature(self) -> tuple[Any, ...]:
         slv = self.solver
         return (
+            int(getattr(slv, "topology_version", 0)),
             int(slv.n_elem),
             len(slv._conforming_pairs),
             len(slv._mortar_pairs),
@@ -122,6 +123,7 @@ class BucketedOctreeLTS:
         self._conf_idx_map = {pair: idx for idx, pair in enumerate(slv._conforming_pairs)}
         self._bnd_idx_map = {face: idx for idx, face in enumerate(slv._boundary_faces)}
         self._mort_idx_map = {pair: idx for idx, pair in enumerate(slv._mortar_pairs)}
+        self._built_topology_version = int(getattr(slv, "topology_version", 0))
         self._topo_sig = self._topology_signature()
         self._topology_rebuilds += 1
 
@@ -232,7 +234,10 @@ class BucketedOctreeLTS:
 
     def should_rebucket(self, *, flow_aware: bool | None = None) -> tuple[bool, str]:
         """Evaluate whether synchronized re-bucketing should trigger at the current macro boundary."""
-        if self._topology_signature() != self._topo_sig:
+        if (
+            self._built_topology_version != int(getattr(self.solver, "topology_version", 0))
+            or self._topology_signature() != self._topo_sig
+        ):
             return True, "topology_changed"
         if (
             self.rebucket_interval is not None
@@ -285,7 +290,10 @@ class BucketedOctreeLTS:
         if use_flow:
             self.solver.sync_cuda_to_host()
 
-        topo_changed = self._topology_signature() != self._topo_sig
+        topo_changed = (
+            self._built_topology_version != int(getattr(self.solver, "topology_version", 0))
+            or self._topology_signature() != self._topo_sig
+        )
         if topo_changed:
             self._rebuild_topology_cache()
 
@@ -724,12 +732,24 @@ class BucketedOctreeLTS:
         """Advance ``n_macro`` macro steps of size ``dt_macro = 2^(B_max) * dt_min``."""
         slv = self.solver
         slv.sync_cuda_to_host()
+        if (
+            self._built_topology_version != int(getattr(slv, "topology_version", 0))
+            or self._topology_signature() != self._topo_sig
+        ):
+            self.rebucket(force=True, reason="topology_changed")
         stages = 2 if self.order == 2 else 3
         phi_accum = self._alloc_phi_accum()
         for _ in range(int(n_macro)):
-            if self.auto_rebucket and self.rebucket(force=False):
+            if (
+                self._built_topology_version != int(getattr(slv, "topology_version", 0))
+                or self._topology_signature() != self._topo_sig
+            ):
+                self.rebucket(force=True, reason="topology_changed")
+                phi_accum = self._alloc_phi_accum()
+            elif self.auto_rebucket and self.rebucket(force=False):
                 phi_accum = self._alloc_phi_accum()
             self._advance_level(self.max_b, slv.states, phi_accum)
+            slv.mark_host_dirty()
             self.macro_steps += 1
             slv.time_s += self.dt_macro
             slv.step_count += 1
@@ -737,7 +757,8 @@ class BucketedOctreeLTS:
             if self.auto_rebucket and self.rebucket(force=False):
                 phi_accum = self._alloc_phi_accum()
         if str(slv.cfg.backend).lower() == "cuda":
-            slv._ensure_cuda_handle().upload_states()
+            slv._ensure_cuda_handle()
+            slv.sync_host_to_cuda(force=True)
         return self.stats()
 
     def total_conserved(self) -> np.ndarray:

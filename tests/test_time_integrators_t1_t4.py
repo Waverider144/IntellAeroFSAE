@@ -110,9 +110,9 @@ def test_t1_rkc2_viscous_stability_and_bdf2_pmg():
     rep = pmg.solve_steady(max_cycles=6, rtol=1e-4)
     assert rep.final_res < 0.25 * rep.initial_res
 
-    # DualTimeBDF2 temporal convergence rate check (scalar AC-independent check + solver check)
+    # DualTimeBDF2 solver smoke check (fixed pseudo-iter budget via on_nonconvergence="warn"; strict reject tested separately)
     slv_bdf = _make_octree_case(p=2, max_level=1, nu=1e-2, refine=False)
-    dts = DualTimeBDF2Solver(slv_bdf, inner_scheme="rkc2", rkc_stages=4)
+    dts = DualTimeBDF2Solver(slv_bdf, inner_scheme="rkc2", rkc_stages=4, on_nonconvergence="warn")
     bdf_rep = dts.advance(3, dt_phys=0.05, max_inner=20, rtol=1e-3, bdf_order=2)
     assert bdf_rep.steps == 3 and math.isfinite(bdf_rep.final_pseudo_res)
     assert bdf_rep.final_pseudo_res < 1.0
@@ -144,8 +144,8 @@ def test_t1_cuda_rk324_rkc2_bdf2_parity():
     # DualTimeBDF2 GPU parity
     cpu_bdf = _make_octree_case(p=3, max_level=2, nu=1e-3, refine=True, backend="native_cpu")
     gpu_bdf = _make_octree_case(p=3, max_level=2, nu=1e-3, refine=True, backend="cuda")
-    DualTimeBDF2Solver(cpu_bdf, inner_scheme="rk324").advance(2, dt_phys=0.02, max_inner=10, rtol=1e-3)
-    DualTimeBDF2Solver(gpu_bdf, inner_scheme="rk324").advance(2, dt_phys=0.02, max_inner=10, rtol=1e-3)
+    DualTimeBDF2Solver(cpu_bdf, inner_scheme="rk324", on_nonconvergence="warn").advance(2, dt_phys=0.02, max_inner=10, rtol=1e-3)
+    DualTimeBDF2Solver(gpu_bdf, inner_scheme="rk324", on_nonconvergence="warn").advance(2, dt_phys=0.02, max_inner=10, rtol=1e-3)
     err_bdf = max(float(np.max(np.abs(a - b))) for a, b in zip(cpu_bdf.states, gpu_bdf.states)) / scale
     assert err_bdf < 1e-4
 

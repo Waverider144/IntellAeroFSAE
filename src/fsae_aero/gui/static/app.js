@@ -530,9 +530,12 @@
       grid += `<text x="${pL - 6}" y="${y + 4}" font-size="10" fill="${tc.sub}" text-anchor="end">1e${e}</text>`;
     }
     const curves = keys.map((item, idx) => {
-      const pts = rows.map((r, i) => {
+      const validPts = rows
+        .map((r, i) => ({ raw: r[item.k], i }))
+        .filter((p) => p.raw !== null && p.raw !== undefined && isFinite(Number(p.raw)));
+      const pts = validPts.map(({ raw, i }) => {
         const x = pL + (rows.length === 1 ? iW / 2 : (i / (rows.length - 1)) * iW);
-        const lv = Math.max(minExp, Math.min(0, Math.log10(Math.max(r[item.k], Math.pow(10, minExp)))));
+        const lv = Math.max(minExp, Math.min(0, Math.log10(Math.max(Number(raw), Math.pow(10, minExp)))));
         const y = pT + ((0 - lv) / spanExp) * iH;
         return `${x.toFixed(1)},${y.toFixed(1)}`;
       }).join(" ");

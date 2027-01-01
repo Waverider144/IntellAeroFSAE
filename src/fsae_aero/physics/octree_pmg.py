@@ -14,16 +14,19 @@ from .hp_ac_fr_solver import HPAdaptiveACFRSolver
 
 def _dt_vector_for(solver: HPAdaptiveACFRSolver, dt_vec: np.ndarray | float | None) -> np.ndarray:
     if dt_vec is None:
-        return (
+        arr = (
             solver._elem_dt_array()
             if solver.cfg.local_timestep
             else np.full(solver.n_elem, solver.estimate_dt(), dtype=np.float64)
         )
-    if np.ndim(dt_vec) == 0:
-        return np.full(solver.n_elem, float(dt_vec), dtype=np.float64)
-    arr = np.asarray(dt_vec, dtype=np.float64)
-    if arr.shape != (solver.n_elem,):
-        raise ValueError(f"Expected dt_vec shape ({solver.n_elem},), got {arr.shape}")
+    elif np.ndim(dt_vec) == 0:
+        arr = np.full(solver.n_elem, float(dt_vec), dtype=np.float64)
+    else:
+        arr = np.asarray(dt_vec, dtype=np.float64)
+        if arr.shape != (solver.n_elem,):
+            raise ValueError(f"Expected dt_vec shape ({solver.n_elem},), got {arr.shape}")
+    if not (np.all(np.isfinite(arr)) and np.all(arr > 0.0)):
+        raise ValueError("Time step dt_vec must be finite and strictly positive")
     return arr
 
 
@@ -96,14 +99,24 @@ def rk324_step_octree(
         ],
         dts,
     )
-    res_sq = sum(
-        float(np.sum(((u_new[e] - u0[e]) / max(float(dts[e]), 1e-30)) ** 2 if solver._has_brinkman else k4[e] ** 2))
-        for e in range(solver.n_elem)
-    )
+    for u_cand_e in u_new:
+        if not np.all(np.isfinite(u_cand_e)):
+            raise ValueError("rk324_step_octree diverged: non-finite candidate state")
+    if solver._has_brinkman:
+        res_sq = sum(
+            float(np.sum(((u_new[e] - u0[e]) / max(float(dts[e]), 1e-30)) ** 2))
+            for e in range(solver.n_elem)
+        )
+    else:
+        f_end = eval_fn(u_new)
+        if not all(np.all(np.isfinite(r_e)) for r_e in f_end):
+            raise ValueError("rk324_step_octree diverged: non-finite final residual")
+        res_sq = sum(float(np.sum(r_e ** 2)) for r_e in f_end)
     res = math.sqrt(res_sq / max(solver.total_dofs, 1))
     if not math.isfinite(res):
         raise ValueError("rk324_step_octree diverged")
     solver.states = u_new
+    solver.mark_host_dirty()
     solver.step_count += 1
     solver.time_s += float(np.mean(dts))
     solver.last_residual = res
@@ -151,17 +164,28 @@ def rkc2_step_octree(
             ],
             dts,
         )
+        if not all(np.all(np.isfinite(u_e)) for u_e in y_j):
+            raise ValueError(f"rkc2_step_octree diverged at stage {j}: non-finite state")
         y_jm2 = y_jm1
         y_jm1 = y_j
 
-    res_sq = sum(
-        float(np.sum(((y_jm1[e] - y0[e]) / max(float(dts[e]), 1e-30)) ** 2 if solver._has_brinkman else f0[e] ** 2))
-        for e in range(solver.n_elem)
-    )
+    if not all(np.all(np.isfinite(u_e)) for u_e in y_jm1):
+        raise ValueError("rkc2_step_octree diverged: non-finite final state")
+    if solver._has_brinkman:
+        res_sq = sum(
+            float(np.sum(((y_jm1[e] - y0[e]) / max(float(dts[e]), 1e-30)) ** 2))
+            for e in range(solver.n_elem)
+        )
+    else:
+        f_end = eval_fn(y_jm1)
+        if not all(np.all(np.isfinite(r_e)) for r_e in f_end):
+            raise ValueError("rkc2_step_octree diverged: non-finite final residual")
+        res_sq = sum(float(np.sum(r_e ** 2)) for r_e in f_end)
     res = math.sqrt(res_sq / max(solver.total_dofs, 1))
     if not math.isfinite(res):
         raise ValueError("rkc2_step_octree diverged")
     solver.states = y_jm1
+    solver.mark_host_dirty()
     solver.step_count += 1
     solver.time_s += float(np.mean(dts))
     solver.last_residual = res
@@ -228,9 +252,14 @@ class OctreePMGSolver:
         self.post_smooth = int(post_smooth)
         self.coarse_smooth = int(coarse_smooth)
         self._op_cache: dict[tuple[int, int, str], tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+        self.levels: list[HPAdaptiveACFRSolver] = []
+        self._built_topology_version: int = -1
+        self._build_hierarchy()
 
+    def _build_hierarchy(self) -> None:
+        fine_solver = self.fine
         p_max_cur = int(np.max(fine_solver.orders))
-        self.levels: list[HPAdaptiveACFRSolver] = [fine_solver]
+        self.levels = [fine_solver]
         cur_ords = fine_solver.orders.copy()
         while int(np.max(cur_ords)) > self.p_coarse_min:
             next_ords = np.maximum(self.p_coarse_min, cur_ords - 1)
@@ -254,6 +283,7 @@ class OctreePMGSolver:
             cur_ords = next_ords
             if len(self.levels) > (p_max_cur - self.p_coarse_min + 2):
                 break
+        self._built_topology_version = int(fine_solver.topology_version)
 
     def _smooth_level(
         self,
@@ -357,17 +387,24 @@ class OctreePMGSolver:
     ) -> float:
         """Run one FAS p-MG V-cycle and return the L2 residual norm on the finest level."""
         self.fine.sync_cuda_to_host()
+        if self._built_topology_version != int(self.fine.topology_version):
+            self._build_hierarchy()
         self._vcycle_rec(0, src_list=src_list, bdf_inv_dt_b0=bdf_inv_dt_b0)
         res_f = self._eval_with_src(0, self.fine.states, src_list=src_list, bdf_inv_dt_b0=bdf_inv_dt_b0)
         val = math.sqrt(sum(float(np.sum(r * r)) for r in res_f) / max(self.fine.total_dofs, 1))
+        if not math.isfinite(val):
+            raise ValueError("OctreePMGSolver v_cycle diverged")
+        self.fine.mark_host_dirty()
         if str(self.fine.cfg.backend).lower() == "cuda":
-            self.fine._ensure_cuda_handle().upload_states()
+            self.fine.sync_host_to_cuda()
         self.fine.last_residual = val
         return val
 
     def solve_steady(self, *, max_cycles: int = 30, rtol: float = 1e-6) -> OctreePMGReport:
         """Converge steady AC-FR on the fine octree mesh using FAS p-MG V-cycles."""
         self.fine.sync_cuda_to_host()
+        if self._built_topology_version != int(self.fine.topology_version):
+            self._build_hierarchy()
         r0 = self.fine._eval_rhs_octree(self.fine.states)
         init_res = max(math.sqrt(sum(float(np.sum(r * r)) for r in r0) / max(self.fine.total_dofs, 1)), 1e-30)
         hist = [init_res]
@@ -396,6 +433,9 @@ class DualTimeBDF2Report:
     inner_iters_total: int
     final_pseudo_res: float
     converged_all: bool
+    rejected_attempts: int = 0
+    dt_last: float = 0.0
+    restarted_after_amr: bool = False
 
 
 class DualTimeBDF2Solver:
@@ -408,73 +448,82 @@ class DualTimeBDF2Solver:
         inner_scheme: str = "rk324",
         rkc_stages: int = 6,
         pmg: OctreePMGSolver | None = None,
+        on_nonconvergence: str = "reject",
+        max_step_rejections: int = 3,
+        dt_cut_factor: float = 0.5,
     ) -> None:
         if solver.mode != "octree":
             raise ValueError("DualTimeBDF2Solver requires mode='octree'")
+        if str(on_nonconvergence) not in ("reject", "warn"):
+            raise ValueError(f"on_nonconvergence must be 'reject' or 'warn', got {on_nonconvergence!r}")
         self.solver = solver
         self.inner_scheme = str(inner_scheme).strip().lower()
         self.rkc_stages = int(rkc_stages)
         self.pmg = pmg
+        self.on_nonconvergence = str(on_nonconvergence)
+        self.max_step_rejections = max(0, int(max_step_rejections))
+        self.dt_cut_factor = float(dt_cut_factor)
         solver.sync_cuda_to_host()
         self.history: list[list[np.ndarray]] = []
         self.phys_time_s = 0.0
+        self._built_topology_version: int = int(solver.topology_version)
+        self.restarted_after_amr: bool = False
+        self.rejected_attempts: int = 0
 
-    def step_physical(
+    def _run_inner_attempt(
         self,
-        dt_phys: float,
+        dt_p: float,
+        cur_snapshot: list[np.ndarray],
+        cand_history: list[list[np.ndarray]],
         *,
-        max_inner: int = 80,
-        rtol: float = 1e-5,
-        bdf_order: int = 2,
+        max_inner: int,
+        rtol: float,
+        bdf_order: int,
     ) -> tuple[bool, int, float]:
-        dt_p = float(dt_phys)
-        if dt_p <= 0.0:
-            raise ValueError(f"dt_phys must be positive, got {dt_p}")
-        self.solver.sync_cuda_to_host()
-        cur_snapshot = [u.copy() for u in self.solver.states]
-        self.history.insert(0, cur_snapshot)
-        if len(self.history) > 3:
-            self.history.pop()
-
-        ord_eff = min(int(bdf_order), len(self.history))
+        ord_eff = min(int(bdf_order), len(cand_history))
         coeffs = compat.dual_time_pmg.BDF_COEFFS[ord_eff]
         inv_dt = 1.0 / dt_p
         inv_dt_b0 = coeffs[0] * inv_dt
 
-        # RHS dual-time term = R_spatial(U) - inv_dt_b0 * U_vel + src_vel
-        # where src_vel = - (1/dt_p) * sum_{k=1..ord_eff} B_k * U^{n+1-k}
         src_states: list[np.ndarray] = []
         for e in range(self.solver.n_elem):
             s_e = np.zeros_like(cur_snapshot[e])
             for k in range(1, ord_eff + 1):
-                s_e[1:] -= (coeffs[k] * inv_dt) * self.history[k - 1][e][1:]
+                s_e[1:] -= (coeffs[k] * inv_dt) * cand_history[k - 1][e][1:]
             src_states.append(s_e)
 
         use_cuda = str(self.solver.cfg.backend).lower() == "cuda"
         if use_cuda and self.pmg is None:
             handle = self.solver._ensure_cuda_handle()
             handle.set_bdf_source(inv_dt_b0, src_states)
-            r_init_list = handle.eval_rhs(return_host=True)
-            init_res = max(
-                math.sqrt(sum(float(np.sum(r * r)) for r in r_init_list) / max(self.solver.total_dofs, 1)),
-                1e-30,
-            )
-            converged = False
-            final_res = init_res
-            iters_done = 0
-            chunk = 5
-            while iters_done < max_inner:
-                n_run = min(chunk, max_inner - iters_done)
-                final_res = handle.step_lsrk_n(
-                    n_run, scheme=self.inner_scheme, rkc_stages=self.rkc_stages, sync_to_host=False
+            try:
+                r_init_list = handle.eval_rhs(return_host=True)
+                init_res = max(
+                    math.sqrt(sum(float(np.sum(r * r)) for r in r_init_list) / max(self.solver.total_dofs, 1)),
+                    1e-30,
                 )
-                iters_done += n_run
-                if final_res / init_res <= float(rtol):
-                    converged = True
-                    break
-            handle.set_bdf_source(0.0, None)
-            handle.download_states()
-        elif self.pmg is not None:
+                converged = False
+                final_res = init_res
+                iters_done = 0
+                chunk = 5
+                while iters_done < max_inner:
+                    n_run = min(chunk, max_inner - iters_done)
+                    final_res = handle.step_lsrk_n(
+                        n_run, scheme=self.inner_scheme, rkc_stages=self.rkc_stages, sync_to_host=False
+                    )
+                    self.solver.mark_device_dirty()
+                    iters_done += n_run
+                    if not math.isfinite(final_res):
+                        return False, iters_done, final_res
+                    if final_res / init_res <= float(rtol):
+                        converged = True
+                        break
+            finally:
+                handle.set_bdf_source(0.0, None)
+            self.solver.sync_cuda_to_host()
+            return converged, iters_done, final_res
+
+        if self.pmg is not None:
             r0 = self.pmg._eval_with_src(0, self.solver.states, src_list=src_states, bdf_inv_dt_b0=inv_dt_b0)
             init_res = max(math.sqrt(sum(float(np.sum(r * r)) for r in r0) / max(self.solver.total_dofs, 1)), 1e-30)
             converged = False
@@ -486,35 +535,108 @@ class DualTimeBDF2Solver:
                 if final_res / init_res <= float(rtol):
                     converged = True
                     break
-        else:
-            def _dual_rhs(states_in: list[np.ndarray]) -> list[np.ndarray]:
-                rs = self.solver._eval_rhs_octree(states_in)
-                out = []
-                for e, r in enumerate(rs):
-                    rc = r.copy()
-                    rc[1:] -= inv_dt_b0 * states_in[e][1:]
-                    rc += src_states[e]
-                    out.append(rc)
-                return out
+            return converged, iters_done, final_res
 
-            r0 = _dual_rhs(self.solver.states)
-            init_res = max(math.sqrt(sum(float(np.sum(r * r)) for r in r0) / max(self.solver.total_dofs, 1)), 1e-30)
-            converged = False
-            final_res = init_res
-            dts = self.solver._elem_dt_array() if self.solver.cfg.local_timestep else np.full(self.solver.n_elem, self.solver.estimate_dt())
-            iters_done = 0
-            while iters_done < max_inner:
-                if self.inner_scheme in ("rkc2", "rkc"):
-                    final_res = rkc2_step_octree(self.solver, dts, s=self.rkc_stages, rhs_fn=_dual_rhs)
-                else:
-                    final_res = rk324_step_octree(self.solver, dts, rhs_fn=_dual_rhs)
-                iters_done += 1
-                if final_res / init_res <= float(rtol):
-                    converged = True
-                    break
+        def _dual_rhs(states_in: list[np.ndarray]) -> list[np.ndarray]:
+            rs = self.solver._eval_rhs_octree(states_in)
+            out = []
+            for e, r in enumerate(rs):
+                rc = r.copy()
+                rc[1:] -= inv_dt_b0 * states_in[e][1:]
+                rc += src_states[e]
+                out.append(rc)
+            return out
 
-        self.phys_time_s += dt_p
+        r0 = _dual_rhs(self.solver.states)
+        init_res = max(math.sqrt(sum(float(np.sum(r * r)) for r in r0) / max(self.solver.total_dofs, 1)), 1e-30)
+        converged = False
+        final_res = init_res
+        dts = self.solver._elem_dt_array() if self.solver.cfg.local_timestep else np.full(self.solver.n_elem, self.solver.estimate_dt())
+        iters_done = 0
+        while iters_done < max_inner:
+            if self.inner_scheme in ("rkc2", "rkc"):
+                final_res = rkc2_step_octree(self.solver, dts, s=self.rkc_stages, rhs_fn=_dual_rhs)
+            else:
+                final_res = rk324_step_octree(self.solver, dts, rhs_fn=_dual_rhs)
+            iters_done += 1
+            if final_res / init_res <= float(rtol):
+                converged = True
+                break
         return converged, iters_done, final_res
+
+    def step_physical(
+        self,
+        dt_phys: float,
+        *,
+        max_inner: int = 80,
+        rtol: float = 1e-5,
+        bdf_order: int = 2,
+        on_nonconvergence: str | None = None,
+    ) -> tuple[bool, int, float]:
+        dt_p = float(dt_phys)
+        if not (math.isfinite(dt_p) and dt_p > 0.0):
+            raise ValueError(f"dt_phys must be finite and positive, got {dt_p}")
+        policy = self.on_nonconvergence if on_nonconvergence is None else str(on_nonconvergence)
+        if policy not in ("reject", "warn"):
+            raise ValueError(f"on_nonconvergence must be 'reject' or 'warn', got {policy!r}")
+
+        self.solver.sync_cuda_to_host()
+        if self._built_topology_version != int(self.solver.topology_version):
+            # Mesh changed (h/p-AMR): invalidate old history and restart cleanly with BDF1
+            self.history = []
+            self._built_topology_version = int(self.solver.topology_version)
+            self.restarted_after_amr = True
+
+        u_backup = [u.copy() for u in self.solver.states]
+        hist_backup = [[u.copy() for u in snap] for snap in self.history]
+        cand_history = [u_backup] + self.history[:2]
+
+        dt_try = dt_p
+        total_iters = 0
+        final_res = float("nan")
+        n_attempts = 1 + (self.max_step_rejections if policy == "reject" else 0)
+        use_cuda = str(self.solver.cfg.backend).lower() == "cuda"
+
+        for attempt in range(n_attempts):
+            try:
+                conv, iters_done, final_res = self._run_inner_attempt(
+                    dt_try, u_backup, cand_history, max_inner=max_inner, rtol=rtol, bdf_order=bdf_order
+                )
+            except ValueError:
+                conv = False
+                iters_done = 0
+                final_res = float("inf")
+            total_iters += iters_done
+            finite_ok = all(np.all(np.isfinite(u)) for u in self.solver.states) and math.isfinite(final_res)
+            if conv and finite_ok:
+                self.history = cand_history
+                self.phys_time_s += dt_try
+                return True, total_iters, final_res
+
+            # Reject candidate state & restore backup before retry or abort
+            self.solver.states = [u.copy() for u in u_backup]
+            self.solver.mark_host_dirty()
+            if use_cuda and self.pmg is None:
+                self.solver.sync_host_to_cuda(force=True)
+            if policy == "reject":
+                self.rejected_attempts += 1
+                if attempt + 1 < n_attempts:
+                    dt_try *= self.dt_cut_factor
+                    continue
+                self.history = hist_backup
+                return False, total_iters, final_res
+
+        if policy == "warn":
+            import warnings
+
+            warnings.warn(
+                f"DualTimeBDF2Solver inner solve did not converge within {max_inner} iters (res={final_res:.3e})",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            self.history = cand_history
+            self.phys_time_s += dt_try
+        return False, total_iters, final_res
 
     def advance(
         self,
@@ -524,13 +646,18 @@ class DualTimeBDF2Solver:
         max_inner: int = 80,
         rtol: float = 1e-5,
         bdf_order: int = 2,
+        on_nonconvergence: str | None = None,
     ) -> DualTimeBDF2Report:
         total_inner = 0
         conv_all = True
         last_res = 0.0
         for _ in range(int(n_steps)):
             conv, iters, last_res = self.step_physical(
-                dt_phys, max_inner=max_inner, rtol=rtol, bdf_order=bdf_order
+                dt_phys,
+                max_inner=max_inner,
+                rtol=rtol,
+                bdf_order=bdf_order,
+                on_nonconvergence=on_nonconvergence,
             )
             total_inner += iters
             conv_all = conv_all and conv
@@ -540,4 +667,7 @@ class DualTimeBDF2Solver:
             inner_iters_total=total_inner,
             final_pseudo_res=last_res,
             converged_all=conv_all,
+            rejected_attempts=self.rejected_attempts,
+            dt_last=float(dt_phys),
+            restarted_after_amr=self.restarted_after_amr,
         )

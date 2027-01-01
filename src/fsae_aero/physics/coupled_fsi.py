@@ -285,6 +285,7 @@ class CoupledFRFSISolver:
             row: dict[str, Any] = {
                 "steps": flow["steps"],
                 "residual": flow["residual"],
+                "equation_residuals": flow.get("equation_residuals"),
                 "closure": 0.0,
                 "min_jacobian": float((h_min / 2.0) ** 3),
                 "clearance": float(self.vertices[:, 2].min()),
@@ -344,6 +345,7 @@ class CoupledFRFSISolver:
             "p_order": int(self.fluid.cfg.p_init),
             "steps": sum(r["steps"] for r in history),
             "residual": flow.get("residual", 0.0),
+            "equation_residuals": flow.get("equation_residuals"),
             "converged": bool(flow.get("converged", False)),
             "kpis": kpis,
             "fluid_s": fluid_s,

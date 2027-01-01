@@ -638,6 +638,12 @@ def execute(args):
         if mpi_mode == "fr_hp":
 
             p_init = max(2, int(getattr(args, "fr_order", 2)))
+            backend_req = str(getattr(args, "backend", "native_cpu")).strip().lower()
+            if backend_req == "cuda" and p_init < 3:
+                raise ValueError(
+                    f"GPU octree FR strictly requires fr_order >= 3 (got fr_order={p_init}; p < 3 is disabled on GPU)"
+                )
+            p_min_eff = 3 if backend_req == "cuda" else 2
             init_lvl = max(1, min(level - 2, 2))
             max_lvl = max(init_lvl, min(level, 3))
             rho = float(cfg.get("rho", 1.225))
@@ -647,7 +653,7 @@ def execute(args):
             sdf = SignedDistanceField(surf)
             fr_cfg = HPACFRConfig(
                 p_init=p_init,
-                p_min=2,
+                p_min=p_min_eff,
                 p_max=max(p_init, 4),
                 init_level=init_lvl,
                 max_level=max_lvl,
@@ -662,6 +668,7 @@ def execute(args):
                 domain_size=(length, length, length),
                 ibm_eta=0.02 * h_min / speed,
                 ibm_eps=0.65 * h_min,
+                backend=backend_req,
             )
             dist_fr = DistributedHPACFRSolver(fr_cfg, comm=comm, sdf=sdf, backend=args.backend)
             n_steps = max(2, min(int(cfg.get("steps", 8)), 20))

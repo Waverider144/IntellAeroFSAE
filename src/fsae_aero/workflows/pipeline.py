@@ -531,22 +531,33 @@ class EngineeringPipeline:
                     self.mesh_payload = _surface_to_mesh_payload(
                         self._surface_nodes, self._surface_tri_ids, cp=cp_surf
                     )
+                    eq_l2 = (h_res.get("equation_residuals") or {}).get("l2") or {}
+                    r_cont = float(eq_l2.get("continuity", max(float(h_res["residual"]), 1e-14)))
                     self.residual_history = [
                         {
                             "iter": h_res["steps"],
-                            "continuity": max(float(h_res["residual"]), 1e-14),
-                            "x_mom": 0.9 * max(float(h_res["residual"]), 1e-14),
-                            "y_mom": 0.7 * max(float(h_res["residual"]), 1e-14),
-                            "z_mom": 0.8 * max(float(h_res["residual"]), 1e-14),
+                            "continuity": r_cont,
+                            "x_mom": eq_l2.get("x_mom"),
+                            "y_mom": eq_l2.get("y_mom"),
+                            "z_mom": eq_l2.get("z_mom"),
                             "cla": float(h_res["kpis"]["CL*A"]),
                             "cda": float(h_res["kpis"]["CD*A"]),
-                            "fsi_du": 0.0,
+                            "fsi_du": None,
                         }
                     ]
-                    st.summary = dict(h_res["kpis"], mesh_mode=mesh_mode, n_cells=h_res["n_cells"])
+                    solve_status = "converged" if bool(h_res.get("converged", False)) else str(h_res.get("status", "max_steps_reached"))
+                    st.summary = dict(
+                        h_res["kpis"],
+                        mesh_mode=mesh_mode,
+                        n_cells=h_res["n_cells"],
+                        converged=bool(h_res.get("converged", False)),
+                        solve_status=solve_status,
+                        backend_used=h_res.get("backend_used"),
+                    )
+                    st.status = solve_status
                     self._log(
                         "info",
-                        f"[solve:{mesh_mode}] CL*A={h_res['kpis']['CL*A']:.4f}, CD*A={h_res['kpis']['CD*A']:.4f}, L/D={h_res['kpis']['L/D']:.3f}.",
+                        f"[solve:{mesh_mode}] status={solve_status} CL*A={h_res['kpis']['CL*A']:.4f}, CD*A={h_res['kpis']['CD*A']:.4f}, L/D={h_res['kpis']['L/D']:.3f}.",
                         log_cb,
                     )
                 else:
@@ -573,23 +584,27 @@ class EngineeringPipeline:
                     )
                     for idx, h in enumerate(hist_rows, 1):
                         r_val = max(float(h.get("residual", res["residual"])), 1e-14)
-                        du_val = float(h.get("displacement_residual", 0.0))
+                        eq_l2 = (h.get("equation_residuals") or res.get("equation_residuals") or {}).get("l2") or {}
+                        du_val = h.get("displacement_residual")
+                        du_out = float(du_val) if du_val is not None else None
                         row_entry = {
                             "iter": idx,
-                            "continuity": r_val,
-                            "x_mom": 0.85 * r_val,
-                            "y_mom": 0.62 * r_val,
-                            "z_mom": 0.74 * r_val,
+                            "continuity": float(eq_l2.get("continuity", r_val)),
+                            "x_mom": float(eq_l2["x_mom"]) if eq_l2.get("x_mom") is not None else None,
+                            "y_mom": float(eq_l2["y_mom"]) if eq_l2.get("y_mom") is not None else None,
+                            "z_mom": float(eq_l2["z_mom"]) if eq_l2.get("z_mom") is not None else None,
                             "cla": float(k["CL*A"]),
                             "cda": float(k["CD*A"]),
-                            "fsi_du": du_val,
+                            "fsi_du": du_out,
                         }
                         self.residual_history.append(row_entry)
+                        fmt_v = lambda x: f"{x:>12.6e}" if x is not None else f"{'N/A':>12s}"
                         self._log(
                             "info",
-                            f"{idx:>9d}  {row_entry['continuity']:>12.6e}  {row_entry['x_mom']:>12.6e}  {row_entry['y_mom']:>12.6e}  {row_entry['z_mom']:>12.6e}  {row_entry['cla']:>12.6e}  {row_entry['fsi_du']:>12.6e}",
+                            f"{idx:>9d}  {fmt_v(row_entry['continuity'])}  {fmt_v(row_entry['x_mom'])}  {fmt_v(row_entry['y_mom'])}  {fmt_v(row_entry['z_mom'])}  {row_entry['cla']:>12.6e}  {fmt_v(row_entry['fsi_du'])}",
                             log_cb,
                         )
+                    st.status = "converged" if bool(res.get("converged", False)) else "max_steps_reached"
                     st.summary = {
                         "mesh_mode": mesh_mode,
                         "p_order": int(res.get("p_order", max(2, int(self.cfg.get("fr_order", 2))))),
@@ -692,7 +707,7 @@ class EngineeringPipeline:
                         "mode": "forward_check_diff_off",
                         "CL*A": float(k["CL*A"]),
                         "CD*A": float(k["CD*A"]),
-                        "%Front": float(k["%Front"]),
+                        "%Front": float(k["%Front"]) if k.get("%Front") is not None else None,
                         "note": "Enable --diff adjoint for surface tolerance tornado.",
                     }
                     self._log(
@@ -849,7 +864,8 @@ class EngineeringPipeline:
                 st.summary = {"files": self._report_files}
                 self._log("info", f"[report] Generated {self._report_files['markdown']}.", log_cb)
 
-            st.status = "converged"
+            if stage_id != "solve" or st.status in ("idle", "running"):
+                st.status = "converged"
             st.elapsed_s = perf_counter() - t0
         except Exception as exc:
             st.status = "error"

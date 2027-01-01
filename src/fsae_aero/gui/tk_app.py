@@ -666,11 +666,16 @@ class IntellAeroTkApp:
         if self.active_case_id == "live_pipeline":
             k = self.pipeline_snap.get("kpis")
             if k:
+                front_val = k.get("%Front")
                 cards = [
                     {"name": "CL*A", "value": f"{k['CL*A']:.4f}", "unit": "m²"},
                     {"name": "CD*A", "value": f"{k['CD*A']:.4f}", "unit": "m²"},
                     {"name": "L/D", "value": f"{k['L/D']:.3f}", "unit": "-"},
-                    {"name": "%Front", "value": f"{k['%Front']:.2f}", "unit": "%"},
+                    {
+                        "name": "%Front",
+                        "value": f"{float(front_val):.2f}" if front_val is not None else "N/A",
+                        "unit": "%" if front_val is not None else "-",
+                    },
                 ]
         elif self.active_case is not None:
             cards = self.active_case.get("kpis", [])
