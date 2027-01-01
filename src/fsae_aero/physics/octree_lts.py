@@ -31,6 +31,9 @@ class LTSStats:
     elem_rhs_evals: int
     equiv_global_evals: int
     algorithmic_speedup: float
+    rebucket_count: int = 0
+    last_rebucket_reason: str = "init"
+    topology_rebuilds: int = 1
 
 
 class BucketedOctreeLTS:
@@ -39,6 +42,11 @@ class BucketedOctreeLTS:
     Assigns element classes ``b_e = floor(log2(dt_e / dt_min))`` with 1-level neighbor grading
     (``|b_e - b_nbr| <= 1``) and advances fine buckets by 2 substeps per coarse bucket step while
     accumulating exact cross-bucket numerical fluxes so discrete mass/momentum remain conserved.
+
+    Supports lightweight synchronized ``rebucket()`` at macro-step boundaries using either a
+    periodic interval (``rebucket_interval``) or flow-change CFL/drift thresholds with asymmetric
+    hysteresis (``flow_aware=True``). Static face adjacency maps are reused when mesh topology is
+    unchanged, and rebuilt automatically after ``h/p``-AMR changes.
     """
 
     def __init__(
@@ -48,6 +56,13 @@ class BucketedOctreeLTS:
         order: int = 2,
         max_buckets: int = 8,
         cfl: float | None = None,
+        flow_aware: bool = False,
+        auto_rebucket: bool | None = None,
+        rebucket_interval: int | None = None,
+        shrink_tol: float = 1.05,
+        grow_tol: float = 1.20,
+        bucket_change_frac: float = 0.05,
+        hysteresis_up: float = 1.20,
     ) -> None:
         if solver.mode != "octree":
             raise ValueError("BucketedOctreeLTS requires mode='octree'")
@@ -57,94 +72,143 @@ class BucketedOctreeLTS:
         self.order = int(order)
         self.max_buckets = max(1, int(max_buckets))
         self.cfl = solver.cfg.cfl if cfl is None else float(cfl)
+        self.flow_aware = bool(flow_aware)
+        self.rebucket_interval = None if rebucket_interval is None else max(1, int(rebucket_interval))
+        self.auto_rebucket = (
+            (self.rebucket_interval is not None or self.flow_aware)
+            if auto_rebucket is None
+            else bool(auto_rebucket)
+        )
+        self.shrink_tol = max(1.0, float(shrink_tol))
+        self.grow_tol = max(1.05, float(grow_tol))
+        self.bucket_change_frac = max(0.0, float(bucket_change_frac))
+        self.hysteresis_up = max(1.0, float(hysteresis_up))
 
-        dts = solver._elem_dt_array(self.cfl)
+        self.elem_rhs_evals = 0
+        self.macro_steps = 0
+        self._equiv_global_evals = 0
+        self._rebucket_count = 0
+        self._last_rebucket_reason = "init"
+        self._last_rebucket_macro = 0
+        self._topology_rebuilds = 0
+
+        self._rebuild_topology_cache()
+        dts = solver._elem_dt_array(self.cfl, flow_aware=self.flow_aware)
+        dt0, b_arr = self._compute_buckets(dts, use_hysteresis=False)
+        self._partition_from_buckets(dt0, b_arr)
+
+    def _topology_signature(self) -> tuple[Any, ...]:
+        slv = self.solver
+        return (
+            int(slv.n_elem),
+            len(slv._conforming_pairs),
+            len(slv._mortar_pairs),
+            len(slv._boundary_faces),
+            id(slv._conforming_pairs),
+            id(slv._mortar_pairs),
+            slv.orders.tobytes(),
+        )
+
+    def _rebuild_topology_cache(self) -> None:
+        slv = self.solver
+        adj: list[list[int]] = [[] for _ in range(slv.n_elem)]
+        for el, _, er, _ in slv._conforming_pairs:
+            adj[el].append(er)
+            adj[er].append(el)
+        for ec, _, ef, _, _, _, _ in slv._mortar_pairs:
+            adj[ec].append(ef)
+            adj[ef].append(ec)
+        self._adj = adj
+        self._conf_idx_map = {pair: idx for idx, pair in enumerate(slv._conforming_pairs)}
+        self._bnd_idx_map = {face: idx for idx, face in enumerate(slv._boundary_faces)}
+        self._mort_idx_map = {pair: idx for idx, pair in enumerate(slv._mortar_pairs)}
+        self._topo_sig = self._topology_signature()
+        self._topology_rebuilds += 1
+
+    def _compute_buckets(self, dts: np.ndarray, *, use_hysteresis: bool) -> tuple[float, np.ndarray]:
         dt0 = max(float(np.min(dts)), 1e-12)
         raw_b = np.floor(np.log2(np.maximum(dts / dt0, 1.0))).astype(np.int32)
         raw_b = np.clip(raw_b, 0, self.max_buckets - 1)
 
-        # Enforce 1-level grading across all face neighbors (|b_u - b_v| <= 1)
-        adj: list[list[int]] = [[] for _ in range(solver.n_elem)]
-        for el, _, er, _ in solver._conforming_pairs:
-            adj[el].append(er)
-            adj[er].append(el)
-        for ec, _, ef, _, _, _, _ in solver._mortar_pairs:
-            adj[ec].append(ef)
-            adj[ef].append(ec)
+        if (
+            use_hysteresis
+            and self.hysteresis_up > 1.0
+            and hasattr(self, "elem_bucket")
+            and len(self.elem_bucket) == len(raw_b)
+        ):
+            old_b = self.elem_bucket
+            prom_b = np.floor(np.log2(np.maximum(dts / (self.hysteresis_up * dt0), 1.0))).astype(np.int32)
+            prom_b = np.clip(prom_b, 0, self.max_buckets - 1)
+            b_arr = np.where(raw_b <= old_b, raw_b, np.maximum(old_b, prom_b)).astype(np.int32)
+        else:
+            b_arr = raw_b.copy()
 
-        b_arr = raw_b.copy()
+        # Enforce 1-level grading across all face neighbors (|b_u - b_v| <= 1)
+        adj = self._adj
         changed = True
         while changed:
             changed = False
-            for u in range(solver.n_elem):
+            for u in range(len(b_arr)):
                 for v in adj[u]:
                     if b_arr[u] > b_arr[v] + 1:
                         b_arr[u] = b_arr[v] + 1
                         changed = True
+        return dt0, b_arr
 
+    def _partition_from_buckets(self, dt0: float, b_arr: np.ndarray) -> None:
+        slv = self.solver
         self.dt_min = dt0
         self.elem_bucket = b_arr
-        self.max_b = int(np.max(b_arr))
+        self.max_b = int(np.max(b_arr)) if len(b_arr) > 0 else 0
         self.n_buckets = self.max_b + 1
         self.dt_bucket = [dt0 * float(1 << b) for b in range(self.n_buckets)]
         self.dt_macro = self.dt_bucket[self.max_b]
 
-        self.bucket_elems: list[np.ndarray] = [
+        self.bucket_elems = [
             np.flatnonzero(b_arr == b).astype(np.int32) for b in range(self.n_buckets)
         ]
-        self.bucket_set: list[set[int]] = [set(arr.tolist()) for arr in self.bucket_elems]
+        self.bucket_set = [set(arr.tolist()) for arr in self.bucket_elems]
 
-        # Partition faces per bucket: intra-bucket + fine-to-(b+1) cross-bucket interfaces
-        self.intra_conf: list[list[tuple[int, int, int, int]]] = [[] for _ in range(self.n_buckets)]
-        self.cross_conf: list[list[tuple[int, int, int, int, bool]]] = [[] for _ in range(self.n_buckets)]
-        self.cross_conf_coarse: list[list[tuple[int, int, int, int, bool]]] = [[] for _ in range(self.n_buckets)]
-        for el, fl, er, fr in solver._conforming_pairs:
+        self.intra_conf = [[] for _ in range(self.n_buckets)]
+        self.cross_conf = [[] for _ in range(self.n_buckets)]
+        self.cross_conf_coarse = [[] for _ in range(self.n_buckets)]
+        for el, fl, er, fr in slv._conforming_pairs:
             bl, br = int(b_arr[el]), int(b_arr[er])
             if bl == br:
                 self.intra_conf[bl].append((el, fl, er, fr))
             elif bl < br:
-                # el is fine side (True = el is fine)
                 self.cross_conf[bl].append((el, fl, er, fr, True))
                 self.cross_conf_coarse[br].append((el, fl, er, fr, True))
             else:
-                # er is fine side (False = er is fine)
                 self.cross_conf[br].append((el, fl, er, fr, False))
                 self.cross_conf_coarse[bl].append((el, fl, er, fr, False))
 
-        self.intra_bnd: list[list[tuple[int, int, int]]] = [[] for _ in range(self.n_buckets)]
-        for e, f, bc_id in solver._boundary_faces:
+        self.intra_bnd = [[] for _ in range(self.n_buckets)]
+        for e, f, bc_id in slv._boundary_faces:
             self.intra_bnd[int(b_arr[e])].append((e, f, bc_id))
 
-        self.intra_mortar: list[list[tuple[int, int, int, int, int, int, bool]]] = [[] for _ in range(self.n_buckets)]
-        self.cross_mortar: list[list[tuple[int, int, int, int, int, int, bool, bool]]] = [[] for _ in range(self.n_buckets)]
-        self.cross_mortar_coarse: list[list[tuple[int, int, int, int, int, int, bool, bool]]] = [[] for _ in range(self.n_buckets)]
-        for ec, fc, ef, ff, sa, sb, is_h in solver._mortar_pairs:
+        self.intra_mortar = [[] for _ in range(self.n_buckets)]
+        self.cross_mortar = [[] for _ in range(self.n_buckets)]
+        self.cross_mortar_coarse = [[] for _ in range(self.n_buckets)]
+        for ec, fc, ef, ff, sa, sb, is_h in slv._mortar_pairs:
             bc, bf = int(b_arr[ec]), int(b_arr[ef])
             if bc == bf:
                 self.intra_mortar[bc].append((ec, fc, ef, ff, sa, sb, is_h))
             elif bf < bc:
-                # ef is fine
                 self.cross_mortar[bf].append((ec, fc, ef, ff, sa, sb, is_h, False))
                 self.cross_mortar_coarse[bc].append((ec, fc, ef, ff, sa, sb, is_h, False))
             else:
-                # ec is fine
                 self.cross_mortar[bc].append((ec, fc, ef, ff, sa, sb, is_h, True))
                 self.cross_mortar_coarse[bf].append((ec, fc, ef, ff, sa, sb, is_h, True))
 
-        # Precompute 1-ring neighbor sets and global face indices for GPU subset launch
-        conf_idx_map = {pair: idx for idx, pair in enumerate(solver._conforming_pairs)}
-        bnd_idx_map = {face: idx for idx, face in enumerate(solver._boundary_faces)}
-        mort_idx_map = {pair: idx for idx, pair in enumerate(solver._mortar_pairs)}
-
-        self.gpu_subset_meta: list[tuple[np.ndarray, int, np.ndarray, np.ndarray, np.ndarray]] = []
+        conf_idx_map = self._conf_idx_map
+        bnd_idx_map = self._bnd_idx_map
+        mort_idx_map = self._mort_idx_map
+        self.gpu_subset_meta = []
         for b in range(self.n_buckets):
             act = self.bucket_elems[b].tolist()
             act_s = set(act)
             nbr_s: set[int] = set()
-            c_ids = [conf_idx_map[p] for p in self.intra_conf[b]]
-            for el, _, er, _, is_el_fine in self.cross_conf[b]:
-                c_ids.append(conf_idx_map[(el, _, er, _)] if False else -1)
-            # Cleanly rebuild c_ids for intra + cross_conf
             c_ids = [conf_idx_map[p] for p in self.intra_conf[b]]
             for el, fl, er, fr, is_el_fine in self.cross_conf[b]:
                 c_ids.append(conf_idx_map[(el, fl, er, fr)])
@@ -166,8 +230,72 @@ class BucketedOctreeLTS:
                 )
             )
 
-        self.elem_rhs_evals = 0
-        self.macro_steps = 0
+    def should_rebucket(self, *, flow_aware: bool | None = None) -> tuple[bool, str]:
+        """Evaluate whether synchronized re-bucketing should trigger at the current macro boundary."""
+        if self._topology_signature() != self._topo_sig:
+            return True, "topology_changed"
+        if (
+            self.rebucket_interval is not None
+            and self.rebucket_interval > 0
+            and (self.macro_steps - self._last_rebucket_macro) >= self.rebucket_interval
+        ):
+            return True, "periodic"
+
+        use_flow = self.flow_aware if flow_aware is None else bool(flow_aware)
+        if not use_flow:
+            return False, "none"
+
+        self.solver.sync_cuda_to_host()
+        dts_now = self.solver._elem_dt_array(self.cfl, flow_aware=True)
+        if len(dts_now) == 0:
+            return False, "none"
+        dt0_now = max(float(np.min(dts_now)), 1e-12)
+        dt_assigned = np.asarray([self.dt_bucket[int(b)] for b in self.elem_bucket], dtype=np.float64)
+        max_cfl_ratio = float(np.max(dt_assigned / np.maximum(dts_now, 1e-30)))
+        if max_cfl_ratio > self.shrink_tol or (dt0_now / max(self.dt_min, 1e-30)) < (1.0 / self.shrink_tol):
+            return True, "cfl_shrink"
+        if (dt0_now / max(self.dt_min, 1e-30)) > self.grow_tol:
+            return True, "dt_grow"
+
+        _, b_cand = self._compute_buckets(dts_now, use_hysteresis=True)
+        frac_changed = float(np.mean(b_cand != self.elem_bucket)) if len(b_cand) > 0 else 0.0
+        if frac_changed > self.bucket_change_frac:
+            return True, "bucket_drift"
+        return False, "none"
+
+    def rebucket(
+        self,
+        *,
+        force: bool = True,
+        flow_aware: bool | None = None,
+        reason: str = "manual",
+    ) -> bool:
+        """Re-partition power-of-2 LTS buckets at a synchronized macro-step boundary.
+
+        Reuses prebuilt static face adjacency when mesh topology is unchanged and applies
+        asymmetric hysteresis to avoid bucket thrashing near ``2^k * dt_min`` thresholds.
+        """
+        use_flow = self.flow_aware if flow_aware is None else bool(flow_aware)
+        if not force:
+            needed, auto_reason = self.should_rebucket(flow_aware=use_flow)
+            if not needed:
+                return False
+            reason = auto_reason
+
+        if use_flow:
+            self.solver.sync_cuda_to_host()
+
+        topo_changed = self._topology_signature() != self._topo_sig
+        if topo_changed:
+            self._rebuild_topology_cache()
+
+        dts = self.solver._elem_dt_array(self.cfl, flow_aware=use_flow)
+        dt0, b_arr = self._compute_buckets(dts, use_hysteresis=(not topo_changed))
+        self._partition_from_buckets(dt0, b_arr)
+        self._rebucket_count += 1
+        self._last_rebucket_reason = str(reason)
+        self._last_rebucket_macro = int(self.macro_steps)
+        return True
 
     def _compute_elem_fields(
         self,
@@ -586,18 +714,28 @@ class BucketedOctreeLTS:
             self._advance_level(lvl - 1, states, phi_accum)
         self._step_single_bucket(lvl, states, phi_accum)
 
+    def _alloc_phi_accum(self) -> dict[int, np.ndarray]:
+        slv = self.solver
+        return {
+            e: np.zeros_like(slv.states[e]) for e in range(slv.n_elem) if int(self.elem_bucket[e]) > 0
+        }
+
     def step_macro(self, n_macro: int = 1) -> LTSStats:
         """Advance ``n_macro`` macro steps of size ``dt_macro = 2^(B_max) * dt_min``."""
         slv = self.solver
         slv.sync_cuda_to_host()
-        phi_accum: dict[int, np.ndarray] = {
-            e: np.zeros_like(slv.states[e]) for e in range(slv.n_elem) if int(self.elem_bucket[e]) > 0
-        }
+        stages = 2 if self.order == 2 else 3
+        phi_accum = self._alloc_phi_accum()
         for _ in range(int(n_macro)):
+            if self.auto_rebucket and self.rebucket(force=False):
+                phi_accum = self._alloc_phi_accum()
             self._advance_level(self.max_b, slv.states, phi_accum)
             self.macro_steps += 1
             slv.time_s += self.dt_macro
             slv.step_count += 1
+            self._equiv_global_evals += (1 << self.max_b) * stages * int(slv.n_elem)
+            if self.auto_rebucket and self.rebucket(force=False):
+                phi_accum = self._alloc_phi_accum()
         if str(slv.cfg.backend).lower() == "cuda":
             slv._ensure_cuda_handle().upload_states()
         return self.stats()
@@ -617,8 +755,6 @@ class BucketedOctreeLTS:
         return tot
 
     def stats(self) -> LTSStats:
-        stages = 2 if self.order == 2 else 3
-        equiv = int(self.macro_steps) * (1 << self.max_b) * stages * int(self.solver.n_elem)
         return LTSStats(
             macro_steps=int(self.macro_steps),
             n_buckets=int(self.n_buckets),
@@ -626,6 +762,11 @@ class BucketedOctreeLTS:
             dt_min=float(self.dt_min),
             dt_macro=float(self.dt_macro),
             elem_rhs_evals=int(self.elem_rhs_evals),
-            equiv_global_evals=equiv,
-            algorithmic_speedup=round(float(equiv) / max(float(self.elem_rhs_evals), 1.0), 3),
+            equiv_global_evals=int(self._equiv_global_evals),
+            algorithmic_speedup=round(
+                float(self._equiv_global_evals) / max(float(self.elem_rhs_evals), 1.0), 3
+            ),
+            rebucket_count=int(self._rebucket_count),
+            last_rebucket_reason=str(self._last_rebucket_reason),
+            topology_rebuilds=int(self._topology_rebuilds),
         )

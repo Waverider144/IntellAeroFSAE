@@ -2483,7 +2483,7 @@
       "id": "fsae_aero.physics.hp_ac_fr_solver",
       "path": "src/fsae_aero/physics/hp_ac_fr_solver.py",
       "layer": "L2_physics",
-      "lines": 2771,
+      "lines": 2801,
       "docstring": "High-order VCJH/ESFR Artificial Compressibility solver with genuine h/p-AMR.",
       "classes": [
         "ZeroOverheadADSwitch",
@@ -2589,7 +2589,7 @@
       "id": "fsae_aero.physics.octree_lts",
       "path": "src/fsae_aero/physics/octree_lts.py",
       "layer": "L2_physics",
-      "lines": 631,
+      "lines": 772,
       "docstring": "Phase T2: Power-of-2 bucketed flux-conservative Local Time-Stepping (LTS-RK2/RK3).",
       "classes": [
         "LTSStats",
@@ -3469,7 +3469,7 @@
   "oversized_files": [
     {
       "path": "src/fsae_aero/physics/hp_ac_fr_solver.py",
-      "lines": 2771
+      "lines": 2801
     },
     {
       "path": "native/fsae_octree_fr.cu",
@@ -3504,6 +3504,10 @@
       "lines": 826
     },
     {
+      "path": "src/fsae_aero/physics/octree_lts.py",
+      "lines": 772
+    },
+    {
       "path": "src/fsae_aero/gui/qt_app/main_window.py",
       "lines": 759
     },
@@ -3514,10 +3518,6 @@
     {
       "path": "src/fsae_aero/gui/qt_app/gl_viewport.py",
       "lines": 647
-    },
-    {
-      "path": "src/fsae_aero/physics/octree_lts.py",
-      "lines": 631
     }
   ],
   "tests": [

@@ -2162,18 +2162,48 @@ class HPAdaptiveACFRSolver:
             return min(dt_adv, dt_visc)
         return dt_adv
 
-    def _elem_dt_array(self, cfl: float | None = None) -> np.ndarray:
-        """Per-element CFL-safe pseudo-time step vector (used by local_timestep)."""
+    def _elem_dt_array(self, cfl: float | None = None, *, flow_aware: bool = False) -> np.ndarray:
+        """Per-element CFL-safe pseudo-time step vector (used by local_timestep and LTS)."""
         cfl_eff = self.cfg.cfl if cfl is None else float(cfl)
-        ws = max(math.sqrt(self.cfg.u_ref ** 2 + self.cfg.zeta) + abs(self.cfg.u_ref), 1e-12)
+        ws_ref = max(math.sqrt(self.cfg.u_ref ** 2 + self.cfg.zeta) + abs(self.cfg.u_ref), 1e-12)
+        nu_base = float(self.cfg.nu)
+        turb_mode = str(self.cfg.turb_model).strip().lower()
+        use_flow = bool(flow_aware) and len(self.states) == self.n_elem
+        use_les = use_flow and turb_mode in ("wale", "smagorinsky", "mixing_length")
+        has_dxyz = len(self._elem_dxyz) == self.n_elem
         dts = np.empty(self.n_elem, dtype=np.float64)
         for e, o in enumerate(self.octants):
-            lo, hi = o.bounds(origin=self.cfg.domain_origin, size=self.cfg.domain_size)
-            h_e = float(np.min(hi - lo))
+            if has_dxyz:
+                dx, dy, dz = (float(v) for v in self._elem_dxyz[e])
+                h_e = min(dx, dy, dz)
+            else:
+                lo, hi = o.bounds(origin=self.cfg.domain_origin, size=self.cfg.domain_size)
+                dxyz = hi - lo
+                dx, dy, dz = float(dxyz[0]), float(dxyz[1]), float(dxyz[2])
+                h_e = float(np.min(dxyz))
             p_e = int(self.orders[e])
-            dt_a = cfl_eff * h_e / (ws * float((p_e + 1) ** 2))
-            if self.cfg.nu > 0.0:
-                dt_v = 0.25 * cfl_eff * (h_e ** 2) / (self.cfg.nu * float((p_e + 1) ** 4))
+            if use_flow:
+                u = self.states[e]
+                u_loc = float(np.max(np.sqrt(u[1] * u[1] + u[2] * u[2] + u[3] * u[3])))
+                ws_e = max(math.sqrt(u_loc * u_loc + self.cfg.zeta) + u_loc, 1e-12)
+                nu_eff = nu_base
+                if use_les:
+                    D = self._ops(p_e)[0].D
+                    ux = (2.0 / max(dx, 1e-12)) * np.einsum("ia,vajk->vijk", D, u[1:4])
+                    uy = (2.0 / max(dy, 1e-12)) * np.einsum("ja,viak->vijk", D, u[1:4])
+                    uz = (2.0 / max(dz, 1e-12)) * np.einsum("ka,vija->vijk", D, u[1:4])
+                    delta_e = np.array([((dx * dy * dz) ** (1.0 / 3.0)) / float(p_e + 1)], dtype=np.float64)
+                    cw = 0.325 if turb_mode == "wale" else 0.17
+                    nu_t = _wale_eddy_viscosity_batch(
+                        ux[None], uy[None], uz[None], delta_e, c_w=cw, nu_mol=max(nu_base, 1e-6)
+                    )[0]
+                    nu_eff = nu_base + float(np.max(nu_t))
+            else:
+                ws_e = ws_ref
+                nu_eff = nu_base
+            dt_a = cfl_eff * h_e / (ws_e * float((p_e + 1) ** 2))
+            if nu_eff > 0.0:
+                dt_v = 0.25 * cfl_eff * (h_e ** 2) / (nu_eff * float((p_e + 1) ** 4))
                 dts[e] = min(dt_a, dt_v)
             else:
                 dts[e] = dt_a

@@ -396,3 +396,96 @@ def test_t4_ift_adjoint_zero_vram_and_revolve_checkpointing():
     assert float(np.max(np.abs(u_fin - traj[-1]))) < 1e-13
     assert float(np.max(np.abs(ub_rev - ub_ref))) < 1e-12
     assert float(np.max(np.abs(gth_rev - gth_ref))) < 1e-12
+
+
+def test_t2_lts_dynamic_rebucketing_periodic_flow_and_hysteresis():
+    """Verify synchronized LTS rebucketing: periodic, flow-change trigger, hysteresis, and topology reuse."""
+    surf = _cube_surface(0.5, 0.5, 0.5, 0.025, 0.025, 0.025)
+    sdf = SignedDistanceField(surf, eps=0.02)
+    cfg = HPACFRConfig(
+        p_init=2, p_min=2, p_max=4, init_level=2, max_level=5, turb_model="none",
+        nu=1e-4, zeta=8.0, u_ref=1.5, bc_types=("periodic",) * 6,
+        domain_origin=(0.0, 0.0, 0.0), domain_size=(1.0, 1.0, 1.0),
+        local_timestep=True, cfl=0.16, backend="native_cpu",
+    )
+
+    def _smooth_ic(x, y, z):
+        return np.stack(
+            [
+                0.2 + 0.04 * np.exp(-18.0 * ((x - 0.5) ** 2 + (y - 0.5) ** 2 + (z - 0.5) ** 2)),
+                1.5 + 0.1 * np.sin(2.0 * np.pi * x),
+                0.08 * np.cos(2.0 * np.pi * y),
+                -0.05 * np.sin(2.0 * np.pi * z),
+            ],
+            axis=0,
+        )
+
+    # 1. Periodic re-bucketing every 2 macro steps: reuses static adjacency (topology_rebuilds == 1)
+    slv_p = HPAdaptiveACFRSolver(cfg, mode="octree")
+    slv_p.refine_near_surface(sdf, target_level=5, band_factor=0.6, attach=False)
+    slv_p.set_initial_condition(_smooth_ic)
+    lts_p = BucketedOctreeLTS(slv_p, order=2, max_buckets=6, rebucket_interval=2)
+    q0_p = lts_p.total_conserved()
+    st_p = lts_p.step_macro(5)
+    q1_p = lts_p.total_conserved()
+    assert st_p.rebucket_count == 2
+    assert st_p.last_rebucket_reason == "periodic"
+    assert st_p.topology_rebuilds == 1
+    assert float(np.max(np.abs(q1_p - q0_p))) / max(float(np.max(np.abs(q0_p))), 1.0) < 1e-12
+
+    # 2. Flow-change threshold triggering (local velocity spike -> cfl_shrink, zero topology rebuild)
+    slv_f = HPAdaptiveACFRSolver(cfg, mode="octree")
+    slv_f.refine_near_surface(sdf, target_level=5, band_factor=0.6, attach=False)
+    slv_f.set_initial_condition(_smooth_ic)
+    lts_f = BucketedOctreeLTS(slv_f, order=2, max_buckets=6, flow_aware=True, auto_rebucket=True)
+    dt_min_before = lts_f.dt_min
+    # Step once cleanly under baseline smooth flow
+    lts_f.step_macro(1)
+    # Inject a strong local velocity spike into the finest element so assigned dt exceeds shrink_tol
+    fine_e = int(lts_f.bucket_elems[0][0])
+    slv_f.states[fine_e][1] += 18.0
+    needed, reason = lts_f.should_rebucket()
+    assert needed and reason == "cfl_shrink"
+    q0_f = lts_f.total_conserved()
+    st_f = lts_f.step_macro(1)
+    q1_f = lts_f.total_conserved()
+    assert st_f.rebucket_count >= 1
+    assert lts_f.dt_min < dt_min_before * 0.5
+    assert st_f.topology_rebuilds == 1
+    assert float(np.max(np.abs(q1_f - q0_f))) / max(float(np.max(np.abs(q0_f))), 1.0) < 1e-12
+
+    # 3. Asymmetric hysteresis deadband: small upward dt growth stays in current bucket; downward demotes immediately
+    lts_h = BucketedOctreeLTS(slv_p, order=2, max_buckets=6, hysteresis_up=1.30)
+    dts_base = slv_p._elem_dt_array(lts_h.cfl, flow_aware=False)
+    dt0_h = lts_h.dt_min
+    # Pin one anchor element at dt0_h so dt_min is unchanged, bump all others to 2.15*dt0_h (< 1.30 * 2.0 * dt0_h)
+    dts_slight_up = dts_base.copy()
+    dts_slight_up[lts_h.elem_bucket == 0] = 2.15 * dt0_h
+    dts_slight_up[int(lts_h.bucket_elems[0][0])] = dt0_h
+    _, b_hyst_up = lts_h._compute_buckets(dts_slight_up, use_hysteresis=True)
+    _, b_raw_up = lts_h._compute_buckets(dts_slight_up, use_hysteresis=False)
+    assert np.all(b_hyst_up[lts_h.elem_bucket == 0] == 0)
+    assert np.any(b_raw_up[lts_h.elem_bucket == 0] >= 1)
+    # Contraction below current bucket threshold demotes immediately even with hysteresis enabled
+    coarsest_b = lts_h.max_b
+    dts_drop = dts_base.copy()
+    dts_drop[lts_h.elem_bucket == coarsest_b] = dt0_h * 0.9
+    _, b_hyst_down = lts_h._compute_buckets(dts_drop, use_hysteresis=True)
+    assert np.all(b_hyst_down[lts_h.elem_bucket == coarsest_b] == 0)
+
+    # 4. Explicit topology-change rebucketing after p-adaptation & rebuild_topology() increments topology_rebuilds
+    for e_idx in range(4):
+        slv_p.states[e_idx] = compat.amr_transfer.transfer_p_order_conservative(
+            slv_p.states[e_idx], p_dst=3, node_type=slv_p.cfg.node_type
+        )
+        slv_p.orders[e_idx] = 3
+    slv_p.rebuild_topology()
+    needed_t, reason_t = lts_p.should_rebucket()
+    assert needed_t and reason_t == "topology_changed"
+    assert lts_p.rebucket(force=False)
+    assert lts_p.stats().topology_rebuilds == 2
+    assert lts_p.stats().last_rebucket_reason == "topology_changed"
+    q0_t = lts_p.total_conserved()
+    lts_p.step_macro(1)
+    q1_t = lts_p.total_conserved()
+    assert float(np.max(np.abs(q1_t - q0_t))) / max(float(np.max(np.abs(q0_t))), 1.0) < 1e-12
