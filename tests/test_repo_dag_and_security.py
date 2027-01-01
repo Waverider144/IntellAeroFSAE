@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import json
 from pathlib import Path
+import re
 import threading
 
 from fsae_aero.gui.server import create_server
@@ -19,6 +20,8 @@ def test_repo_dag_is_current_and_complete():
 
     dag = json.loads(dag_path.read_text(encoding="utf-8"))
     assert dag["schema_version"] == "intellaero-fsae.repo-dag/1"
+    assert dag["meta"]["cycle_count"] == 0, f"Import cycles must be 0, got {dag['cycles']}"
+    assert dag["cycles"] == []
     recorded_paths = {m["path"] for m in dag["modules"]}
     actual_paths = {
         p.relative_to(root).as_posix() for p in (root / "src" / "fsae_aero").rglob("*.py")
@@ -29,6 +32,13 @@ def test_repo_dag_is_current_and_complete():
     assert "/api/hardware" in dag["gui_endpoints"]["GET"]
     assert "/api/post/delta" in dag["gui_endpoints"]["POST"]
     assert "fsae_porous_implicit_cuda_dev" in dag["native_symbols"]["native/fsae_cutcell_srd.h"]
+    assert "native/fsae_octree_fr.h" in dag["native_symbols"]
+
+    cuda_py = (root / "src" / "fsae_aero" / "physics" / "octree_fr_cuda.py").read_text(encoding="utf-8")
+    bound_syms = set(re.findall(r"lib\.(fsae_octree_fr_\w+|fsae_wafr_\w+)", cuda_py))
+    header_syms = set(dag["native_symbols"]["native/fsae_octree_fr.h"])
+    assert bound_syms, "Expected octree FR CUDA ctypes bindings"
+    assert bound_syms <= header_syms, f"Missing header ABI symbols in DAG: {sorted(bound_syms - header_syms)}"
 
 
 def test_studio_server_blocks_cross_origin_and_non_loopback_host():

@@ -1,6 +1,6 @@
 # IntellAero-FSAE 安全、可读性与可维护性审计报告
 
-**审计范围**：`src/fsae_aero/`（72 个 Python 模块）、`native/`（8 个 C/CUDA 头文件与实现）、`src/fsae_aero/gui/static/`、`scripts/`、`CMakeLists.txt`。
+**审计范围**：`src/fsae_aero/`（95 个 Python 模块，**0 处导入环**）、`native/`（9 个 C/CUDA 头文件与实现）、`src/fsae_aero/gui/static/`、`scripts/`、`CMakeLists.txt`。
 
 ---
 
@@ -34,15 +34,17 @@
 - 所有 72 个 Python 模块均具备模块级 docstring（补齐了 `geometry/__init__.py` 与 `workflows/__init__.py`）。
 - CUDA 热路径与原生 C 扩展通过 `ctypes` + `FSAE_API` + `--fmad=false`/`/fp:precise` 跨平台封装隔离。
 
-### 待后续拆分的技术债 (Maintainability Watchlist)
-1. **超大单文件需适时拆分**：
-   - `src/fsae_aero/workflows/pipeline.py`（>1500 行）：建议拆分为 `pipeline_state.py`（状态/属性 Schema）、`pipeline_stages.py`（7 阶段执行）与 `pipeline_validation.py`（R3/R4 轻量分析委托）。
-   - `src/fsae_aero/gui/static/app.js`（>1400 行）：建议按 ES Module 拆分为 `i18n.js`、`scene3d.js`、`plots.js`、`post_studio.js`、`app.js`。
-   - `src/fsae_aero/parallel/distributed_solver.py`（~1106 行）：可拆为 `distributed_ibm.py` 与 `distributed_cutcell.py`。
-   - `src/fsae_aero/gui/tk_app.py`（~939 行）：仅作为无 WebView/Edge 时的兜底桌面后端，稳定维护即可。
-2. **两处循环导入 (Import Cycles)**：
-   - `fsae_aero.geometry.sensitivity` <-> `fsae_aero.physics.kernels`：建议将共享的离线壁面/切应力核函数签名常量下沉到独立子模块或只在运行期内部导入。
-   - `fsae_aero.cli` <-> `fsae_aero.gui.{desktop,server,tk_app}`：原因是 `server.py` 复用了 `cli.case_config()`，同时 `cli.py` 提供 `gui`/`desktop` 子命令；建议将 `case_config()` 抽离到 `src/fsae_aero/config_schema.py`，彻底消除双向环。
+### 已完成治理项 (Phase A–D Architecture & Safety Remediation)
+1. **消除全部循环导入（`cycle_count: 3 -> 0`）**：
+   - 将配置校验、能力矩阵与 UI 属性 Schema 抽离至 [`src/fsae_aero/config_schema.py`](../src/fsae_aero/config_schema.py)，消除 `cli <-> gui` 双向环。
+   - 将底层 ctypes 核调度抽离至 [`src/fsae_aero/physics/kernel_eval.py`](../src/fsae_aero/physics/kernel_eval.py)，消除 `geometry.sensitivity <-> physics.kernels` 环。
+   - 将无状态八叉树时间步进 (`rk324_step_octree` / `rkc2_step_octree`) 抽离至 [`src/fsae_aero/physics/octree_time_steppers.py`](../src/fsae_aero/physics/octree_time_steppers.py)，消除 `physics.hp_ac_fr_solver <-> physics.octree_pmg` 环。
+2. **原生 ABI 与 DAG 全量校验**：
+   - [`scripts/generate_repo_dag.py`](../scripts/generate_repo_dag.py) 自动扫描 `native/*.h`（含 `native/fsae_octree_fr.h`），并在 [`tests/test_repo_dag_and_security.py`](../tests/test_repo_dag_and_security.py) 中强制校验 Python `ctypes` 绑定符号与零循环导入。
+3. **数值可信与并发硬化**：
+   - 统一 FR 配置工厂 [`src/fsae_aero/physics/fr_factory.py`](../src/fsae_aero/physics/fr_factory.py)、真实分方程残差、DualView 主从同步状态机、BDF2 严格事务性拒绝 + `0.5× dt_phys` 回退、以及 Qt 异步作业序号围栏与生命周期清理。
+4. **遗留大型文件（持续渐进拆分观察表）**：
+   - `src/fsae_aero/workflows/pipeline.py`（已将状态与网格载荷抽离至 `pipeline_state.py`）、`src/fsae_aero/gui/static/app.js`、`src/fsae_aero/physics/hp_ac_fr_solver.py`、`src/fsae_aero/parallel/distributed_solver.py`、`src/fsae_aero/gui/tk_app.py`。
 
 ---
 

@@ -2,9 +2,9 @@
   "schema_version": "intellaero-fsae.repo-dag/1",
   "meta": {
     "project": "IntellAero-FSAE",
-    "python_module_count": 92,
-    "internal_edge_count": 245,
-    "cycle_count": 2,
+    "python_module_count": 95,
+    "internal_edge_count": 250,
+    "cycle_count": 0,
     "test_file_count": 42,
     "hard_invariants": [
       "Approach 2A boundary: ONLY src/fsae_aero/compat.py may import intellfoam (enforced by tests/test_repo_hygiene_2a.py).",
@@ -98,10 +98,12 @@
       "fsae_aero.physics.fr_adjoint",
       "fsae_aero.physics.fr_factory",
       "fsae_aero.physics.hp_ac_fr_solver",
+      "fsae_aero.physics.kernel_eval",
       "fsae_aero.physics.kernels",
       "fsae_aero.physics.octree_fr_cuda",
       "fsae_aero.physics.octree_lts",
       "fsae_aero.physics.octree_pmg",
+      "fsae_aero.physics.octree_time_steppers",
       "fsae_aero.physics.porous_cooling",
       "fsae_aero.physics.rotating_wheel",
       "fsae_aero.physics.struct_wing_fem",
@@ -118,6 +120,7 @@
       "fsae_aero.workflows.hybrid_solver",
       "fsae_aero.workflows.optimization",
       "fsae_aero.workflows.pipeline",
+      "fsae_aero.workflows.pipeline_state",
       "fsae_aero.workflows.report",
       "fsae_aero.workflows.showcase",
       "fsae_aero.workflows.tolerance",
@@ -125,16 +128,7 @@
       "fsae_aero.workflows.wing"
     ]
   },
-  "cycles": [
-    [
-      "fsae_aero.geometry.sensitivity",
-      "fsae_aero.physics.kernels"
-    ],
-    [
-      "fsae_aero.physics.hp_ac_fr_solver",
-      "fsae_aero.physics.octree_pmg"
-    ]
-  ],
+  "cycles": [],
   "edges": [
     {
       "from": "fsae_aero.budget",
@@ -394,7 +388,7 @@
     },
     {
       "from": "fsae_aero.geometry.sensitivity",
-      "to": "fsae_aero.physics.kernels"
+      "to": "fsae_aero.physics.kernel_eval"
     },
     {
       "from": "fsae_aero.gui",
@@ -766,7 +760,11 @@
     },
     {
       "from": "fsae_aero.physics.hp_ac_fr_solver",
-      "to": "fsae_aero.physics.octree_pmg"
+      "to": "fsae_aero.physics.octree_time_steppers"
+    },
+    {
+      "from": "fsae_aero.physics.kernel_eval",
+      "to": "fsae_aero.compat"
     },
     {
       "from": "fsae_aero.physics.kernels",
@@ -775,6 +773,10 @@
     {
       "from": "fsae_aero.physics.kernels",
       "to": "fsae_aero.geometry.sensitivity"
+    },
+    {
+      "from": "fsae_aero.physics.kernels",
+      "to": "fsae_aero.physics.kernel_eval"
     },
     {
       "from": "fsae_aero.physics.octree_fr_cuda",
@@ -795,6 +797,14 @@
     {
       "from": "fsae_aero.physics.octree_pmg",
       "to": "fsae_aero.physics.hp_ac_fr_solver"
+    },
+    {
+      "from": "fsae_aero.physics.octree_pmg",
+      "to": "fsae_aero.physics.octree_time_steppers"
+    },
+    {
+      "from": "fsae_aero.physics.octree_time_steppers",
+      "to": "fsae_aero.compat"
     },
     {
       "from": "fsae_aero.physics.rotating_wheel",
@@ -1067,6 +1077,10 @@
     {
       "from": "fsae_aero.workflows.pipeline",
       "to": "fsae_aero.workflows.optimization"
+    },
+    {
+      "from": "fsae_aero.workflows.pipeline",
+      "to": "fsae_aero.workflows.pipeline_state"
     },
     {
       "from": "fsae_aero.workflows.pipeline",
@@ -1348,10 +1362,12 @@
         "fsae_aero.physics.aero_kpis",
         "fsae_aero.physics.coupled_fsi",
         "fsae_aero.physics.hp_ac_fr_solver",
+        "fsae_aero.physics.kernel_eval",
         "fsae_aero.physics.kernels",
         "fsae_aero.physics.octree_fr_cuda",
         "fsae_aero.physics.octree_lts",
         "fsae_aero.physics.octree_pmg",
+        "fsae_aero.physics.octree_time_steppers",
         "fsae_aero.physics.struct_wing_fem",
         "fsae_aero.physics.wafr_mass",
         "fsae_aero.post.suite",
@@ -1720,7 +1736,7 @@
       "public_functions": [],
       "imports_internal": [
         "fsae_aero.geometry.cutcell_builder",
-        "fsae_aero.physics.kernels"
+        "fsae_aero.physics.kernel_eval"
       ],
       "imported_by": [
         "fsae_aero.physics.kernels"
@@ -2615,7 +2631,7 @@
         "fsae_aero.physics.aero_kpis",
         "fsae_aero.physics.kernels",
         "fsae_aero.physics.octree_fr_cuda",
-        "fsae_aero.physics.octree_pmg"
+        "fsae_aero.physics.octree_time_steppers"
       ],
       "imported_by": [
         "fsae_aero.cli",
@@ -2636,14 +2652,32 @@
       ]
     },
     {
+      "id": "fsae_aero.physics.kernel_eval",
+      "path": "src/fsae_aero/physics/kernel_eval.py",
+      "layer": "L2_physics",
+      "lines": 49,
+      "docstring": "Low-level native CPU/CUDA kernel dispatch helper for geometry and physics modules.",
+      "classes": [],
+      "public_functions": [
+        "evaluate"
+      ],
+      "imports_internal": [
+        "fsae_aero.compat"
+      ],
+      "imported_by": [
+        "fsae_aero.geometry.sensitivity",
+        "fsae_aero.physics.kernels"
+      ],
+      "related_tests": []
+    },
+    {
       "id": "fsae_aero.physics.kernels",
       "path": "src/fsae_aero/physics/kernels.py",
       "layer": "L2_physics",
-      "lines": 438,
+      "lines": 399,
       "docstring": "Batched host exchange with the CPU or CUDA extension.",
       "classes": [],
       "public_functions": [
-        "evaluate",
         "offwall_wall_model",
         "weighted_srd_step",
         "delta_srd_step",
@@ -2662,11 +2696,11 @@
       ],
       "imports_internal": [
         "fsae_aero.compat",
-        "fsae_aero.geometry.sensitivity"
+        "fsae_aero.geometry.sensitivity",
+        "fsae_aero.physics.kernel_eval"
       ],
       "imported_by": [
         "fsae_aero.colab.verify",
-        "fsae_aero.geometry.sensitivity",
         "fsae_aero.physics.hp_ac_fr_solver"
       ],
       "related_tests": [
@@ -2725,7 +2759,7 @@
       "id": "fsae_aero.physics.octree_pmg",
       "path": "src/fsae_aero/physics/octree_pmg.py",
       "layer": "L2_physics",
-      "lines": 677,
+      "lines": 503,
       "docstring": "Phase T1: Low-storage smoothers (RK3(2)4, RKC2), Dual-Time BDF2, and Octree FAS p-Multigrid.",
       "classes": [
         "OctreePMGReport",
@@ -2733,18 +2767,35 @@
         "DualTimeBDF2Report",
         "DualTimeBDF2Solver"
       ],
+      "public_functions": [],
+      "imports_internal": [
+        "fsae_aero.compat",
+        "fsae_aero.physics.hp_ac_fr_solver",
+        "fsae_aero.physics.octree_time_steppers"
+      ],
+      "imported_by": [
+        "fsae_aero.physics",
+        "fsae_aero.workflows.hybrid_solver"
+      ],
+      "related_tests": []
+    },
+    {
+      "id": "fsae_aero.physics.octree_time_steppers",
+      "path": "src/fsae_aero/physics/octree_time_steppers.py",
+      "layer": "L2_physics",
+      "lines": 191,
+      "docstring": "Low-storage octree time steppers (RK3(2)4 and RKC2(s)) decoupled from PMG/solver cycles.",
+      "classes": [],
       "public_functions": [
         "rk324_step_octree",
         "rkc2_step_octree"
       ],
       "imports_internal": [
-        "fsae_aero.compat",
-        "fsae_aero.physics.hp_ac_fr_solver"
+        "fsae_aero.compat"
       ],
       "imported_by": [
-        "fsae_aero.physics",
         "fsae_aero.physics.hp_ac_fr_solver",
-        "fsae_aero.workflows.hybrid_solver"
+        "fsae_aero.physics.octree_pmg"
       ],
       "related_tests": []
     },
@@ -3330,10 +3381,9 @@
       "id": "fsae_aero.workflows.pipeline",
       "path": "src/fsae_aero/workflows/pipeline.py",
       "layer": "L5_workflows",
-      "lines": 1527,
+      "lines": 1444,
       "docstring": "7-stage aerostructural engineering pipeline with downstream dirty tracking.",
       "classes": [
-        "StageState",
         "EngineeringPipeline"
       ],
       "public_functions": [],
@@ -3356,6 +3406,7 @@
         "fsae_aero.workflows.dynamic_sim",
         "fsae_aero.workflows.hybrid_solver",
         "fsae_aero.workflows.optimization",
+        "fsae_aero.workflows.pipeline_state",
         "fsae_aero.workflows.report",
         "fsae_aero.workflows.tolerance",
         "fsae_aero.workflows.vehicle_energy_lts"
@@ -3374,6 +3425,22 @@
         "tests/test_phase_c_t1_t4_product_integration.py",
         "tests/test_pipeline_gui_showcase.py"
       ]
+    },
+    {
+      "id": "fsae_aero.workflows.pipeline_state",
+      "path": "src/fsae_aero/workflows/pipeline_state.py",
+      "layer": "L5_workflows",
+      "lines": 93,
+      "docstring": "Pipeline stage definitions, state containers, and surface mesh payload serialization.",
+      "classes": [
+        "StageState"
+      ],
+      "public_functions": [],
+      "imports_internal": [],
+      "imported_by": [
+        "fsae_aero.workflows.pipeline"
+      ],
+      "related_tests": []
     },
     {
       "id": "fsae_aero.workflows.report",
@@ -3509,20 +3576,6 @@
     }
   ],
   "native_symbols": {
-    "native/fsae_ext.h": [
-      "fsae_cuda_enabled",
-      "fsae_darcy_forchheimer_sink",
-      "fsae_darcy_forchheimer_sink_cuda",
-      "fsae_darcy_forchheimer_sink_cuda_f32",
-      "fsae_darcy_forchheimer_sink_f32",
-      "fsae_local_bytes",
-      "fsae_offwall_wall_model_cuda_dev",
-      "fsae_synth_linked",
-      "fsae_wall_law_ac_fr_rhs",
-      "fsae_wall_law_ac_fr_rhs_cuda",
-      "fsae_wall_law_ac_fr_rhs_cuda_f32",
-      "fsae_wall_law_ac_fr_rhs_f32"
-    ],
     "native/fsae_cutcell_srd.h": [
       "fsae_ac_boundary_cuda_dev",
       "fsae_ac_faces",
@@ -3552,6 +3605,39 @@
       "fsae_weighted_srd_step_f32",
       "fsae_wm_gather_cuda_dev",
       "fsae_wm_scatter_cuda_dev"
+    ],
+    "native/fsae_ext.h": [
+      "fsae_cuda_enabled",
+      "fsae_darcy_forchheimer_sink",
+      "fsae_darcy_forchheimer_sink_cuda",
+      "fsae_darcy_forchheimer_sink_cuda_f32",
+      "fsae_darcy_forchheimer_sink_f32",
+      "fsae_local_bytes",
+      "fsae_offwall_wall_model_cuda_dev",
+      "fsae_synth_linked",
+      "fsae_wall_law_ac_fr_rhs",
+      "fsae_wall_law_ac_fr_rhs_cuda",
+      "fsae_wall_law_ac_fr_rhs_cuda_f32",
+      "fsae_wall_law_ac_fr_rhs_f32"
+    ],
+    "native/fsae_octree_fr.h": [
+      "fsae_octree_fr_brinkman_forces",
+      "fsae_octree_fr_create",
+      "fsae_octree_fr_cuda_available",
+      "fsae_octree_fr_destroy",
+      "fsae_octree_fr_download_state",
+      "fsae_octree_fr_eval_rhs",
+      "fsae_octree_fr_eval_rhs_subset",
+      "fsae_octree_fr_pack_halo",
+      "fsae_octree_fr_rk3_stage",
+      "fsae_octree_fr_set_bdf_source",
+      "fsae_octree_fr_step_lsrk_n",
+      "fsae_octree_fr_step_n",
+      "fsae_octree_fr_unpack_halo",
+      "fsae_octree_fr_upload_state",
+      "fsae_octree_fr_vram_bytes",
+      "fsae_wafr_apply_f32",
+      "fsae_wafr_vjp_f32"
     ]
   },
   "cli_commands": [
@@ -3609,7 +3695,7 @@
     },
     {
       "path": "src/fsae_aero/workflows/pipeline.py",
-      "lines": 1527
+      "lines": 1444
     },
     {
       "path": "src/fsae_aero/geometry/hex_bl_gen.py",
@@ -3650,10 +3736,6 @@
     {
       "path": "src/fsae_aero/gui/qt_app/gl_viewport.py",
       "lines": 679
-    },
-    {
-      "path": "src/fsae_aero/physics/octree_pmg.py",
-      "lines": 677
     }
   ],
   "tests": [

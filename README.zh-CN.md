@@ -81,7 +81,8 @@ fsae-aero solve presets/fsae_screen.yaml --diff off --json
 
 - 默认单位制为国际单位制（SI）：入口来流为 `+X`，汽车断面升力 `L` 沿 `+Y`（或三维工况下压力 `CL*A` 沿 `-Z`），`%Front` 为前后轴载荷分配占比（`x=0` 至 `x=wheelbase`）。
 - `--diff off` 遵守 **零开销开关契约**：在关闭伴随或 `torch.no_grad()` 下完全跳过反向图分配与伴随计算；传入 `--diff adjoint` 开启耦合流固敏感性与伴随优化。
-- 支持 `--mesh-mode {fr_hp,fr_overset}`、`--mpi` 多进程并行及 `--residual-interval auto`（按盲测 `MPI_Allreduce` 耗时自动选取通信预算 `<=5%` 的同步步长）。
+- 支持 `--mesh-mode {fr_hp,fr_overset}`、`--fr-order {2,3,4}`（CUDA 严格要求 `p >= 3`）、`--mpi` 多进程并行及 `--residual-interval auto`（按盲测 `MPI_Allreduce` 耗时自动选取通信预算 `<=5%` 的同步步长）。
+- **先进时间推进与伴随开关（T1–T4 全栈直连 CLI / Studio）**：支持 `--time-scheme {ssprk3,rk324,rkc2}`（及 `--rkc-stages`）、`--pmg`（FAS *p*-多重网格）、`--dual-time-dt`（BDF2 双时间格式，默认严格事务性拒绝 + `0.5×` 减半步长重试）、`--lts-order {2,3}` 与 `--lts-rebucket-interval` / `--lts-flow-aware`（GPU 端支持 `3 <= p <= 4` 子集核函数加速）、`--wafr` 无矩阵质量算子、`--adjoint-mode {discrete,ift,revolve}` 以及 `--ground-bc {moving_wall,stationary_wall,slip}`。
 
 ---
 

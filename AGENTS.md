@@ -1,6 +1,6 @@
 # AGENTS.md — IntellAero-FSAE Agent Onboarding & Architecture Contract
 
-Welcome, Agent. **Start by reading [`docs/repo_dag.json`](docs/repo_dag.json)** instead of scanning all 72 source files: it contains the exact module inventory, architectural layers (`L0_boundary` -> `L7_colab`), directed dependency edges, Tarjan import cycles, exported C/CUDA symbols, CLI commands, HTTP endpoints, and test mappings.
+Welcome, Agent. **Start by reading [`docs/repo_dag.json`](docs/repo_dag.json)** instead of scanning all 95 source files: it contains the exact module inventory, architectural layers (`L0_boundary` -> `L7_colab`), directed dependency edges (`0` Tarjan import cycles), exported C/CUDA symbols (`native/*.h`), CLI commands, HTTP endpoints, and test mappings.
 
 ## 1. Hard Repository Invariants (Never Violate)
 
@@ -20,10 +20,12 @@ Welcome, Agent. **Start by reading [`docs/repo_dag.json`](docs/repo_dag.json)** 
 
 ## 2. Architecture Layers & Known Watchlist
 
-- **Layers**: `L0_boundary` (`compat`, `budget`) -> `L1_geometry` -> `L2_physics` -> `L3_parallel_overset` -> `L4_optim_post_validation` -> `L5_workflows` -> `L6_cli_gui` -> `L7_colab`.
-- **Known Import Cycles (do not expand them)**:
-  - `fsae_aero.geometry.sensitivity` <-> `fsae_aero.physics.kernels` (read `physics.kernels` / move shared helper to break when refactoring)
-  - `fsae_aero.cli` <-> `fsae_aero.gui.{desktop,server,tk_app}` (`cli.py` imports GUI launchers lazily while `server.py` uses `cli.case_config`; extract schema validation out of `cli.py` when refactoring)
+- **Layers**: `L0_boundary` (`compat`, `budget`, `config_schema`) -> `L1_geometry` -> `L2_physics` (`kernel_eval`, `fr_factory`, `octree_time_steppers`, ...) -> `L3_parallel_overset` -> `L4_optim_post_validation` -> `L5_workflows` (`pipeline_state`, `hybrid_solver`, `pipeline`, ...) -> `L6_cli_gui` -> `L7_colab`.
+- **Import Cycles (`cycle_count == 0`, enforced by `tests/test_repo_dag_and_security.py`)**:
+  - Single-source `src/fsae_aero/config_schema.py` eliminates `cli <-> gui` coupling.
+  - `src/fsae_aero/physics/kernel_eval.py` eliminates `geometry.sensitivity <-> physics.kernels` cycle.
+  - `src/fsae_aero/physics/octree_time_steppers.py` eliminates `physics.hp_ac_fr_solver <-> physics.octree_pmg` cycle.
+- **T1–T4 Product Controls**: `--time-scheme {ssprk3,rk324,rkc2}`, `--rkc-stages`, `--pmg`, `--dual-time-dt` (strict `on_nonconvergence="reject"` + 0.5x `dt_phys` retry by default), `--lts-order {2,3}`, `--lts-rebucket-interval`, `--lts-flow-aware` (with GPU subset RHS support for `3 <= p <= 4`), `--wafr`, `--adjoint-mode {discrete,ift,revolve}`, `--ground-bc {moving_wall,stationary_wall,slip}`.
 - **Large Files (>600 lines — read targeted line ranges, never dump whole file)**:
   - `src/fsae_aero/workflows/pipeline.py`
   - `src/fsae_aero/gui/static/app.js`

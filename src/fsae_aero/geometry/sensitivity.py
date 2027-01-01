@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 import numpy as np
 from .cutcell_builder import _facets, _locate, _moments, _sum
-from ..physics.kernels import evaluate
+from ..physics.kernel_eval import evaluate
 
 
 def _project(n: np.ndarray, b: np.ndarray) -> np.ndarray:

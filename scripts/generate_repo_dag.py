@@ -126,8 +126,9 @@ def _tarjan_cycles(nodes: list[str], adj: dict[str, list[str]]) -> list[list[str
 
 def _parse_native_symbols() -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
-    for rel in ("native/fsae_ext.h", "native/fsae_cutcell_srd.h"):
-        text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+    for hdr in sorted((REPO_ROOT / "native").glob("*.h")):
+        rel = hdr.relative_to(REPO_ROOT).as_posix()
+        text = hdr.read_text(encoding="utf-8")
         # Direct FSAE_API declarations (non-macro lines)
         syms = set(
             re.findall(

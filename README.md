@@ -77,7 +77,8 @@ fsae-aero solve presets/fsae_screen.yaml --diff off --json
 ```
 
 - **Zero-Overhead AD Switch**: `--diff off` (or `torch.no_grad()`) bypasses adjoint allocations and reverse solves completely; `--diff adjoint` enables coupled FSI-AD sensitivities.
-- **Discretization & Parallelism**: supports `--mesh-mode {fr_hp,fr_overset}`, `--mpi` multi-GPU/CPU domain decomposition, and `--residual-interval auto` (selecting residual check cadence within a `<=5%` `MPI_Allreduce` overhead budget).
+- **Discretization & Parallelism**: supports `--mesh-mode {fr_hp,fr_overset}`, `--fr-order {2,3,4}` (`p >= 3` required on CUDA), `--mpi` multi-GPU/CPU domain decomposition, and `--residual-interval auto` (selecting residual check cadence within a `<=5%` `MPI_Allreduce` overhead budget).
+- **Advanced Time Integration & AD Controls (T1–T4)**: `--time-scheme {ssprk3,rk324,rkc2}` (`--rkc-stages`), `--pmg` (FAS *p*-Multigrid), `--dual-time-dt` (BDF2 dual-time with strict transactional step-rejection & `0.5x` cutback), `--lts-order {2,3}` with `--lts-rebucket-interval` / `--lts-flow-aware` (GPU subset kernels enabled for `3 <= p <= 4`), `--wafr` matrix-free mass operator, `--adjoint-mode {discrete,ift,revolve}`, and `--ground-bc {moving_wall,stationary_wall,slip}`.
 
 ---
 
