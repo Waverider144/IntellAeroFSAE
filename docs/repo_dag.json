@@ -2,10 +2,10 @@
   "schema_version": "intellaero-fsae.repo-dag/1",
   "meta": {
     "project": "IntellAero-FSAE",
-    "python_module_count": 95,
-    "internal_edge_count": 250,
+    "python_module_count": 96,
+    "internal_edge_count": 256,
     "cycle_count": 0,
-    "test_file_count": 42,
+    "test_file_count": 43,
     "hard_invariants": [
       "Approach 2A boundary: ONLY src/fsae_aero/compat.py may import intellfoam (enforced by tests/test_repo_hygiene_2a.py).",
       "Zero-overhead AD switch: --diff off bypasses adjoint allocations and solves completely.",
@@ -64,6 +64,7 @@
       "fsae_aero.optim.adjoint_time",
       "fsae_aero.optim.driver",
       "fsae_aero.optim.fsi_adjoint",
+      "fsae_aero.optim.guardrails",
       "fsae_aero.optim.parameterization",
       "fsae_aero.optim.sobolev_smoother",
       "fsae_aero.post",
@@ -520,11 +521,23 @@
     },
     {
       "from": "fsae_aero.optim",
+      "to": "fsae_aero.optim.guardrails"
+    },
+    {
+      "from": "fsae_aero.optim",
       "to": "fsae_aero.optim.parameterization"
+    },
+    {
+      "from": "fsae_aero.optim",
+      "to": "fsae_aero.optim.sobolev_smoother"
     },
     {
       "from": "fsae_aero.optim.driver",
       "to": "fsae_aero.compat"
+    },
+    {
+      "from": "fsae_aero.optim.driver",
+      "to": "fsae_aero.optim.guardrails"
     },
     {
       "from": "fsae_aero.optim.fsi_adjoint",
@@ -553,6 +566,18 @@
     {
       "from": "fsae_aero.optim.fsi_adjoint",
       "to": "fsae_aero.physics.hp_ac_fr_solver"
+    },
+    {
+      "from": "fsae_aero.optim.guardrails",
+      "to": "fsae_aero.geometry.ingest"
+    },
+    {
+      "from": "fsae_aero.optim.guardrails",
+      "to": "fsae_aero.geometry.sdf_field"
+    },
+    {
+      "from": "fsae_aero.optim.guardrails",
+      "to": "fsae_aero.optim.sobolev_smoother"
     },
     {
       "from": "fsae_aero.optim.parameterization",
@@ -1661,6 +1686,7 @@
         "fsae_aero.geometry.hex_bl_gen",
         "fsae_aero.geometry.sdf_field",
         "fsae_aero.optim.fsi_adjoint",
+        "fsae_aero.optim.guardrails",
         "fsae_aero.physics.coupled_fsi",
         "fsae_aero.workflows.cad_optimize",
         "fsae_aero.workflows.fastback",
@@ -1684,6 +1710,7 @@
         "tests/test_phase_a_p0_remediation.py",
         "tests/test_phase_b_config_physics_hardening.py",
         "tests/test_phase_c_t1_t4_product_integration.py",
+        "tests/test_phase_p0_opt_guardrails.py",
         "tests/test_r1_rotating_wheel.py",
         "tests/test_time_integrators_t1_t4.py"
       ]
@@ -1707,6 +1734,7 @@
         "fsae_aero.colab.verify",
         "fsae_aero.geometry.amr_adapter",
         "fsae_aero.optim.fsi_adjoint",
+        "fsae_aero.optim.guardrails",
         "fsae_aero.overset.assembly",
         "fsae_aero.physics.coupled_fsi",
         "fsae_aero.workflows.hybrid_solver",
@@ -2064,7 +2092,7 @@
       "id": "fsae_aero.optim",
       "path": "src/fsae_aero/optim/__init__.py",
       "layer": "L4_optim_post_validation",
-      "lines": 40,
+      "lines": 80,
       "docstring": "Independent shape maps and constrained aerostructural optimization.",
       "classes": [],
       "public_functions": [],
@@ -2072,7 +2100,9 @@
         "fsae_aero.optim.adjoint_time",
         "fsae_aero.optim.driver",
         "fsae_aero.optim.fsi_adjoint",
-        "fsae_aero.optim.parameterization"
+        "fsae_aero.optim.guardrails",
+        "fsae_aero.optim.parameterization",
+        "fsae_aero.optim.sobolev_smoother"
       ],
       "imported_by": [
         "fsae_aero.workflows.cad_optimize",
@@ -2084,6 +2114,7 @@
         "tests/test_fr_adjoint.py",
         "tests/test_gate3_optim_units.py",
         "tests/test_phase_b_config_physics_hardening.py",
+        "tests/test_phase_p0_opt_guardrails.py",
         "tests/test_time_integrators_t1_t4.py",
         "tests/test_tolerance_sensitivity.py"
       ]
@@ -2111,7 +2142,7 @@
       "id": "fsae_aero.optim.driver",
       "path": "src/fsae_aero/optim/driver.py",
       "layer": "L4_optim_post_validation",
-      "lines": 429,
+      "lines": 473,
       "docstring": "Constrained minimization of a joint aerodynamic and structural response.",
       "classes": [
         "FSAEConstraintSet",
@@ -2119,7 +2150,8 @@
       ],
       "public_functions": [],
       "imports_internal": [
-        "fsae_aero.compat"
+        "fsae_aero.compat",
+        "fsae_aero.optim.guardrails"
       ],
       "imported_by": [
         "fsae_aero.optim"
@@ -2154,6 +2186,40 @@
       "related_tests": []
     },
     {
+      "id": "fsae_aero.optim.guardrails",
+      "path": "src/fsae_aero/optim/guardrails.py",
+      "layer": "L4_optim_post_validation",
+      "lines": 621,
+      "docstring": "Differentiable optimization guardrails, preflight audits, KS constraints, and trust-region checks.",
+      "classes": [
+        "KeepOutEnvelopeConstraint",
+        "GeometricGuardrailSet",
+        "PreflightAuditReport",
+        "TrustRegionDecision",
+        "TrustRegionStepGuard"
+      ],
+      "public_functions": [
+        "ks_max",
+        "ks_min",
+        "evaluate_thickness_and_le_radius",
+        "evaluate_slot_proximity",
+        "evaluate_curvature_limit",
+        "evaluate_separation_sensor",
+        "add_le_te_twist_lock",
+        "preflight_optimization_audit"
+      ],
+      "imports_internal": [
+        "fsae_aero.geometry.ingest",
+        "fsae_aero.geometry.sdf_field",
+        "fsae_aero.optim.sobolev_smoother"
+      ],
+      "imported_by": [
+        "fsae_aero.optim",
+        "fsae_aero.optim.driver"
+      ],
+      "related_tests": []
+    },
+    {
       "id": "fsae_aero.optim.parameterization",
       "path": "src/fsae_aero/optim/parameterization.py",
       "layer": "L4_optim_post_validation",
@@ -2179,16 +2245,20 @@
       "id": "fsae_aero.optim.sobolev_smoother",
       "path": "src/fsae_aero/optim/sobolev_smoother.py",
       "layer": "L4_optim_post_validation",
-      "lines": 165,
+      "lines": 224,
       "docstring": "Surface Sobolev (H^1) adjoint gradient smoothing and CAD/tolerance mode projection.",
       "classes": [],
       "public_functions": [
         "build_surface_laplacian",
         "sobolev_smooth_gradient",
-        "project_sensitivity_to_modes"
+        "project_sensitivity_to_modes",
+        "class_a_g1_blend_mask",
+        "sobolev_smooth_class_a"
       ],
       "imports_internal": [],
       "imported_by": [
+        "fsae_aero.optim",
+        "fsae_aero.optim.guardrails",
         "fsae_aero.workflows.pipeline"
       ],
       "related_tests": [
@@ -3218,7 +3288,7 @@
       "id": "fsae_aero.workflows.cad_optimize",
       "path": "src/fsae_aero/workflows/cad_optimize.py",
       "layer": "L5_workflows",
-      "lines": 179,
+      "lines": 217,
       "docstring": "Local CAD component parametric adjoint optimization (FFDCage & Rigid Rig) + STL/VTU export.",
       "classes": [],
       "public_functions": [
@@ -3736,6 +3806,10 @@
     {
       "path": "src/fsae_aero/gui/qt_app/gl_viewport.py",
       "lines": 679
+    },
+    {
+      "path": "src/fsae_aero/optim/guardrails.py",
+      "lines": 621
     }
   ],
   "tests": [
@@ -3766,6 +3840,7 @@
     "tests/test_phase_a_p0_remediation.py",
     "tests/test_phase_b_config_physics_hardening.py",
     "tests/test_phase_c_t1_t4_product_integration.py",
+    "tests/test_phase_p0_opt_guardrails.py",
     "tests/test_pipeline_gui_showcase.py",
     "tests/test_postprocessing_suite.py",
     "tests/test_qt_e2e_pipeline.py",

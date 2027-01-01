@@ -7,6 +7,7 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 from scipy import sparse
 from scipy.sparse.linalg import cg
+from scipy.spatial import cKDTree
 
 
 def build_surface_laplacian(
@@ -163,3 +164,61 @@ def project_sensitivity_to_modes(
         "tolerance_sigma": float(np.sqrt(var)),
         "tolerance_ranking": ranking,
     }
+
+
+def class_a_g1_blend_mask(
+    vertices: np.ndarray,
+    fixed_mask: np.ndarray,
+    *,
+    blend_radius: float = 0.05,
+    order: str = "quintic",
+) -> np.ndarray:
+    """Compute C1/C2 zero-slope blend weight D(x) in [0, 1] for G1 Class-A transition."""
+    v = np.asarray(vertices, dtype=np.float64)
+    fm = np.asarray(fixed_mask, dtype=bool).ravel()
+    if len(fm) != len(v):
+        raise ValueError("fixed_mask length must match vertices")
+    if not np.any(fm):
+        return np.ones(len(v), dtype=np.float64)
+    if np.all(fm):
+        return np.zeros(len(v), dtype=np.float64)
+    rad = max(float(blend_radius), 1e-9)
+    tree = cKDTree(v[fm])
+    dist, _ = tree.query(v)
+    xi = np.clip(dist / rad, 0.0, 1.0)
+    if order == "quintic":
+        d = (6.0 * xi**5 - 15.0 * xi**4 + 10.0 * xi**3)
+    elif order == "cubic":
+        d = (3.0 * xi**2 - 2.0 * xi**3)
+    elif order == "cosine":
+        d = 0.5 * (1.0 - np.cos(np.pi * xi))
+    else:
+        raise ValueError(f"Unsupported blend order {order!r}; expected quintic, cubic, or cosine")
+    d[fm] = 0.0
+    return d
+
+
+def sobolev_smooth_class_a(
+    grad_n: np.ndarray,
+    vertices: np.ndarray,
+    triangles: np.ndarray,
+    *,
+    fixed_mask: np.ndarray,
+    length_scale: float = 0.04,
+    blend_radius: float | None = None,
+    rtol: float = 1e-8,
+) -> np.ndarray:
+    """Smooth surface sensitivities via Sobolev PDE + quintic Class-A G1 boundary blend."""
+    r_blend = 2.0 * float(length_scale) if blend_radius is None else float(blend_radius)
+    mask_g1 = class_a_g1_blend_mask(vertices, fixed_mask, blend_radius=r_blend, order="quintic")
+    g_raw = np.asarray(grad_n, dtype=np.float64).copy()
+    g_raw = g_raw * mask_g1[:, None] if g_raw.ndim == 2 else g_raw * mask_g1
+    g_sm = sobolev_smooth_gradient(
+        g_raw,
+        vertices,
+        triangles,
+        length_scale=length_scale,
+        fixed_mask=fixed_mask,
+        rtol=rtol,
+    )
+    return g_sm * mask_g1[:, None] if g_sm.ndim == 2 else g_sm * mask_g1

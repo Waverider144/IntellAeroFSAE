@@ -8,6 +8,12 @@ from time import perf_counter
 import numpy as np
 from scipy.optimize import Bounds, OptimizeResult, minimize
 
+from .guardrails import (
+    GeometricGuardrailSet,
+    TrustRegionStepGuard,
+    preflight_optimization_audit,
+)
+
 
 @dataclass(frozen=True)
 class FSAEConstraintSet:
@@ -177,6 +183,11 @@ class FSAEAeroStructOptimizer:
         finite_difference=False,
         robust_weight=0.0,
         tolerance_scales=None,
+        guardrails: GeometricGuardrailSet | None = None,
+        recipe: str = "custom",
+        trust_region_guard: TrustRegionStepGuard | None = None,
+        run_preflight: bool = False,
+        strict_preflight: bool = False,
     ):
         if robust_weight < 0 or not np.isfinite(robust_weight):
             raise ValueError("robust_weight must be finite and nonnegative")
@@ -188,6 +199,11 @@ class FSAEAeroStructOptimizer:
         self.tolerance_scales = (
             None if tolerance_scales is None else np.asarray(tolerance_scales, dtype=float)
         )
+        self.guardrails = guardrails
+        self.recipe = str(recipe)
+        self.trust_region_guard = trust_region_guard
+        self.run_preflight = bool(run_preflight)
+        self.strict_preflight = bool(strict_preflight)
 
     def minimize(
         self,
@@ -225,6 +241,23 @@ class FSAEAeroStructOptimizer:
         if x.ndim != 1 or not x.size or not np.isfinite(x).all():
             raise ValueError("expected a finite design vector")
         box = _bounds(bounds, x)
+        preflight_report = None
+        if self.run_preflight or self.guardrails is not None or self.strict_preflight:
+            c_names: list[str] = []
+            if self.constraints is not None:
+                c_names.extend(["front_min", "droop", "clearance"])
+                if getattr(self.constraints, "drag_cap", None) is not None:
+                    c_names.append("drag")
+            init_verts = self.model.param.eval_surface(x) if hasattr(self.model, "param") else None
+            preflight_report = preflight_optimization_audit(
+                x,
+                box,
+                recipe=self.recipe,
+                constraints_present=c_names,
+                guardrails=self.guardrails,
+                verts=init_verts,
+                strict=self.strict_preflight,
+            )
         start = perf_counter()
         history = []
         best = None
@@ -240,6 +273,16 @@ class FSAEAeroStructOptimizer:
             margins, rows = {}, {}
             if self.constraints is not None:
                 margins, rows = self.constraints.evaluate(metrics, gradients)
+            if self.guardrails is not None and hasattr(self.model, "param"):
+                verts_z = self.model.param.eval_surface(z)
+                g_margins, g_rows = self.guardrails.evaluate(
+                    verts_z,
+                    param=self.model.param,
+                    x=(None if self.finite_difference else z),
+                )
+                margins.update(g_margins)
+                if not self.finite_difference:
+                    rows.update(g_rows)
             values = np.array([metrics["objective"], *margins.values()], dtype=float)
             if values.ndim != 1 or not np.isfinite(values).all():
                 raise ValueError("expected finite scalar responses")
@@ -383,6 +426,7 @@ class FSAEAeroStructOptimizer:
             constraints=margins,
             history=history,
             best=best,
+            preflight=(None if preflight_report is None else preflight_report.to_dict()),
         )
 
 

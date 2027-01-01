@@ -4,13 +4,21 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 import numpy as np
 
 from ..geometry.components import MaskedComponentParam, select_component_box, write_stl
-from ..geometry.ingest import Surface
-from ..optim import FFDCage, FRRigidAeroAdjoint, FSAEAeroStructOptimizer
+from ..geometry.ingest import Surface, load as load_surface
+from ..optim import (
+    FFDCage,
+    FRRigidAeroAdjoint,
+    FSAEAeroStructOptimizer,
+    GeometricGuardrailSet,
+    KeepOutEnvelopeConstraint,
+    TrustRegionStepGuard,
+    evaluate_curvature_limit,
+)
 from .report import write_vtu
 
 
@@ -29,6 +37,11 @@ def optimize_cad_component(
     linear_solver: str = "auto",
     solver_backend: str = "fr",
     p_init: int = 2,
+    recipe: str = "fsae_downforce",
+    keepout_stl: Path | str | None = None,
+    frozen_tags: Sequence[str] | None = None,
+    max_step_mm: float = 5.0,
+    strict_preflight: bool = False,
     output_dir: Path | str | None = None,
     max_wall_sec: float | None = None,
 ) -> dict[str, Any]:
@@ -105,10 +118,30 @@ def optimize_cad_component(
         linear_solver=linear_solver,
         max_wall_sec=max_wall_sec,
     )
+    # P0 geometric & packaging guardrails + trust-region cap
+    base_curv_m, _ = evaluate_curvature_limit(nodes, triangles, max_mean_curvature=100.0)
+    base_h_est = 100.0 * (1.0 - base_curv_m["curvature_max"])
+    curv_cap = max(200.0, 2.5 * max(base_h_est, 1.0))
+    keepouts: list[KeepOutEnvelopeConstraint] = []
+    if keepout_stl is not None:
+        ko_surf = load_surface(keepout_stl, units="auto", ride_height=None, orient=False)
+        keepouts.append(KeepOutEnvelopeConstraint(ko_surf, clearance_m=0.002, name="keepout_envelope"))
+    guardrails = GeometricGuardrailSet(
+        triangles=triangles,
+        max_mean_curvature=curv_cap,
+        keepout_constraints=keepouts,
+        keepout_mask=mask if keepouts else None,
+    )
+    step_guard = TrustRegionStepGuard(max_step_disp_m=max(float(max_step_mm), 0.1) * 1e-3)
     opt = FSAEAeroStructOptimizer(
         model,
         constraints=None,
         differentiation=cfg.get("differentiation", {"enabled": True, "mode": "adjoint"}),
+        guardrails=guardrails,
+        recipe=recipe,
+        trust_region_guard=step_guard,
+        run_preflight=True,
+        strict_preflight=strict_preflight,
     )
     res = opt.minimize(
         x0,
@@ -160,6 +193,11 @@ def optimize_cad_component(
         "downforce_gain_pct": round(float(gain_pct), 4),
         "feasible": bool(res.feasible),
         "success": bool(res.success),
+        "recipe": recipe,
+        "frozen_tags": list(frozen_tags) if frozen_tags else [],
+        "max_step_mm": float(max_step_mm),
+        "guardrail_margins": dict(res.constraints),
+        "preflight_report": getattr(res, "preflight", None),
         "adjoint_iterations": int(model.iterations),
         "evaluations": int(model.evaluations),
         "history": res.history,
