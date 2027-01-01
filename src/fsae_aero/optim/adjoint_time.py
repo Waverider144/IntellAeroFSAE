@@ -414,3 +414,170 @@ class RevolveCheckpointer:
             vjp_evals=int(stats["vjp"]),
         )
         return u_fin, u_bar_holder[0], g_th_acc, rev_stats
+
+
+@dataclass
+class TimeAveragedLESAdjointResult:
+    """Result from VW/Audi-style Time-Averaged LES steady adjoint (Othmer 2014)."""
+
+    converged: bool
+    n_avg_steps: int
+    mean_nu_t: float
+    atc_damping: float
+    stored_trajectory_states: int
+    grad_theta: np.ndarray | None = None
+    grad_phi: np.ndarray | None = None
+    grad_vertices: np.ndarray | None = None
+    adjoint_states: Any = None
+
+
+class TimeAveragedLESAdjoint:
+    """Approximate Time-Averaged DES/LES Adjoint (Othmer 2014) on top of IFT/FRLinearization.
+
+    Executes ``n_avg_steps`` of unsteady WALE-LES to obtain time-averaged flow ``U_bar`` and
+    effective eddy viscosity ``nu_t_bar``, then freezes ``(U_bar, nu_t_bar)`` to solve the
+    stabilized steady adjoint system with zero trajectory checkpoint VRAM.
+    """
+
+    def __init__(
+        self,
+        *,
+        atc_damping: float = 0.05,
+        nu_t_floor: float = 1e-5,
+        rtol: float = 1e-6,
+        max_iter: int = 150,
+    ) -> None:
+        if float(atc_damping) < 0.0 or not math.isfinite(atc_damping):
+            raise ValueError("atc_damping must be finite and non-negative")
+        if float(nu_t_floor) < 0.0 or not math.isfinite(nu_t_floor):
+            raise ValueError("nu_t_floor must be finite and non-negative")
+        self.atc_damping = float(atc_damping)
+        self.nu_t_floor = float(nu_t_floor)
+        self.rtol = float(rtol)
+        self.max_iter = int(max_iter)
+
+    def solve_octree(
+        self,
+        solver: Any,
+        *,
+        n_avg_steps: int = 6,
+        force_weights: tuple[float, float, float] | np.ndarray = (1.0, 0.0, 0.0),
+        linear_solver: str = "auto",
+        vertices: np.ndarray | None = None,
+        triangles: np.ndarray | None = None,
+    ) -> TimeAveragedLESAdjointResult:
+        """Accumulate unsteady WALE-LES mean flow on CPU/CUDA, freeze mean nu_t, and solve steady adjoint."""
+        from ..physics.fr_adjoint import FRDiscreteAdjoint, FRLinearization
+        from ..physics.hp_ac_fr_solver import _wale_eddy_viscosity_batch
+
+        n_avg = max(1, int(n_avg_steps))
+        u_acc = [np.zeros_like(u, dtype=np.float64) for u in solver.states]
+        nu_t_samples: list[float] = []
+
+        for _ in range(n_avg):
+            solver.step_n(1)
+            solver.sync_cuda_to_host()
+            for e in range(solver.n_elem):
+                u_acc[e] += solver.states[e]
+            nu_elem_vals: list[float] = []
+            for e in range(solver.n_elem):
+                p = int(solver.orders[e])
+                line, _, _, _ = solver._ops(p)
+                D = line.D
+                dx, dy, dz = (float(x) for x in solver._elem_dxyz[e])
+                u_vel = solver.states[e][1:4]
+                ux = (2.0 / dx) * np.einsum("ia,vajk->vijk", D, u_vel)
+                uy = (2.0 / dy) * np.einsum("ja,viak->vijk", D, u_vel)
+                uz = (2.0 / dz) * np.einsum("ka,vija->vijk", D, u_vel)
+                delta_e = np.array([((dx * dy * dz) ** (1.0 / 3.0)) / float(p + 1)], dtype=np.float64)
+                nu_t_e = _wale_eddy_viscosity_batch(
+                    ux[None], uy[None], uz[None], delta_e, c_w=0.325, nu_mol=max(float(solver.cfg.nu), 1e-6)
+                )[0]
+                nu_elem_vals.append(float(np.mean(nu_t_e)))
+            nu_t_samples.append(float(np.mean(nu_elem_vals)) if nu_elem_vals else 0.0)
+
+        u_bar = [acc / float(n_avg) for acc in u_acc]
+        mean_nu_t = max(float(np.mean(nu_t_samples)) if nu_t_samples else 0.0, self.nu_t_floor)
+
+        saved_states = [u.copy() for u in solver.states]
+        saved_nu = float(solver.cfg.nu)
+        saved_turb = str(solver.cfg.turb_model)
+        try:
+            solver.states = [u.copy() for u in u_bar]
+            solver.mark_host_dirty()
+            solver.cfg.nu = saved_nu + mean_nu_t
+            solver.cfg.turb_model = "none"
+            lin = FRLinearization(
+                solver,
+                linear_solver=linear_solver,
+                ptc_inv_dtau=self.atc_damping,
+            )
+            adj = FRDiscreteAdjoint(solver, linear_solver=linear_solver, linearization=lin)
+            sg = adj.surface_gradient(list(force_weights), vertices=vertices, triangles=triangles)
+        finally:
+            solver.cfg.nu = saved_nu
+            solver.cfg.turb_model = saved_turb
+            solver.states = saved_states
+            solver.mark_host_dirty()
+
+        return TimeAveragedLESAdjointResult(
+            converged=True,
+            n_avg_steps=n_avg,
+            mean_nu_t=mean_nu_t,
+            atc_damping=self.atc_damping,
+            stored_trajectory_states=0,
+            grad_phi=sg.get("grad_phi"),
+            grad_vertices=sg.get("grad_vertices"),
+            adjoint_states=sg.get("adjoint_states"),
+        )
+
+    def solve_generic(
+        self,
+        u_samples: np.ndarray,
+        theta: np.ndarray,
+        *,
+        residual_fn: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None,
+        objective_fn: Callable[[np.ndarray, np.ndarray], float] | None = None,
+        vjp_u_fn: Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray] | None = None,
+        vjp_theta_fn: Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray] | None = None,
+        grad_obj_u: np.ndarray | None = None,
+        grad_obj_theta: np.ndarray | None = None,
+    ) -> TimeAveragedLESAdjointResult:
+        """Average unsteady state samples into ``u_bar`` and solve ATC-damped IFT steady adjoint."""
+        samples = np.asarray(u_samples, dtype=np.float64)
+        if samples.ndim < 2 or len(samples) == 0:
+            raise ValueError("u_samples must have shape (N_t, ...)")
+        u_bar = np.mean(samples, axis=0)
+        damp = self.atc_damping
+
+        res_damped = (
+            (lambda u, th: np.asarray(residual_fn(u, th), dtype=np.float64) - damp * (u - u_bar))
+            if (residual_fn is not None and damp > 0.0)
+            else residual_fn
+        )
+        vjp_damped = (
+            (lambda u, th, v: np.asarray(vjp_u_fn(u, th, v), dtype=np.float64) - damp * v)
+            if (vjp_u_fn is not None and damp > 0.0)
+            else vjp_u_fn
+        )
+
+        ift = IFTAdjointSolver(rtol=self.rtol, max_iter=self.max_iter)
+        r_ift = ift.solve(
+            u_bar,
+            theta,
+            residual_fn=res_damped,
+            objective_fn=objective_fn,
+            vjp_u_fn=vjp_damped,
+            vjp_theta_fn=vjp_theta_fn,
+            grad_obj_u=grad_obj_u,
+            grad_obj_theta=grad_obj_theta,
+        )
+        return TimeAveragedLESAdjointResult(
+            converged=r_ift.converged,
+            n_avg_steps=len(samples),
+            mean_nu_t=self.nu_t_floor,
+            atc_damping=damp,
+            stored_trajectory_states=0,
+            grad_theta=r_ift.grad_theta,
+            adjoint_states=r_ift.psi,
+        )

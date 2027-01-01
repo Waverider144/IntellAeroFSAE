@@ -2,10 +2,10 @@
   "schema_version": "intellaero-fsae.repo-dag/1",
   "meta": {
     "project": "IntellAero-FSAE",
-    "python_module_count": 96,
-    "internal_edge_count": 256,
+    "python_module_count": 97,
+    "internal_edge_count": 259,
     "cycle_count": 0,
-    "test_file_count": 43,
+    "test_file_count": 44,
     "hard_invariants": [
       "Approach 2A boundary: ONLY src/fsae_aero/compat.py may import intellfoam (enforced by tests/test_repo_hygiene_2a.py).",
       "Zero-overhead AD switch: --diff off bypasses adjoint allocations and solves completely.",
@@ -65,6 +65,7 @@
       "fsae_aero.optim.driver",
       "fsae_aero.optim.fsi_adjoint",
       "fsae_aero.optim.guardrails",
+      "fsae_aero.optim.oem_objectives",
       "fsae_aero.optim.parameterization",
       "fsae_aero.optim.sobolev_smoother",
       "fsae_aero.post",
@@ -525,11 +526,23 @@
     },
     {
       "from": "fsae_aero.optim",
+      "to": "fsae_aero.optim.oem_objectives"
+    },
+    {
+      "from": "fsae_aero.optim",
       "to": "fsae_aero.optim.parameterization"
     },
     {
       "from": "fsae_aero.optim",
       "to": "fsae_aero.optim.sobolev_smoother"
+    },
+    {
+      "from": "fsae_aero.optim.adjoint_time",
+      "to": "fsae_aero.physics.fr_adjoint"
+    },
+    {
+      "from": "fsae_aero.optim.adjoint_time",
+      "to": "fsae_aero.physics.hp_ac_fr_solver"
     },
     {
       "from": "fsae_aero.optim.driver",
@@ -1183,6 +1196,7 @@
         "tests/test_phase_a_p0_remediation.py",
         "tests/test_phase_b_config_physics_hardening.py",
         "tests/test_phase_c_t1_t4_product_integration.py",
+        "tests/test_phase_p1_oem_objectives_and_tales.py",
         "tests/test_pipeline_gui_showcase.py",
         "tests/test_postprocessing_suite.py",
         "tests/test_time_integrators_t1_t4.py",
@@ -1409,6 +1423,7 @@
         "tests/test_phase_a_p0_remediation.py",
         "tests/test_phase_b_config_physics_hardening.py",
         "tests/test_phase_c_t1_t4_product_integration.py",
+        "tests/test_phase_p1_oem_objectives_and_tales.py",
         "tests/test_time_integrators_t1_t4.py",
         "tests/test_windows_compat.py"
       ]
@@ -1711,6 +1726,7 @@
         "tests/test_phase_b_config_physics_hardening.py",
         "tests/test_phase_c_t1_t4_product_integration.py",
         "tests/test_phase_p0_opt_guardrails.py",
+        "tests/test_phase_p1_oem_objectives_and_tales.py",
         "tests/test_r1_rotating_wheel.py",
         "tests/test_time_integrators_t1_t4.py"
       ]
@@ -1749,6 +1765,7 @@
         "tests/test_hp_ac_fr_solver.py",
         "tests/test_phase_a_p0_remediation.py",
         "tests/test_phase_c_t1_t4_product_integration.py",
+        "tests/test_phase_p1_oem_objectives_and_tales.py",
         "tests/test_time_integrators_t1_t4.py"
       ]
     },
@@ -2092,7 +2109,7 @@
       "id": "fsae_aero.optim",
       "path": "src/fsae_aero/optim/__init__.py",
       "layer": "L4_optim_post_validation",
-      "lines": 80,
+      "lines": 96,
       "docstring": "Independent shape maps and constrained aerostructural optimization.",
       "classes": [],
       "public_functions": [],
@@ -2101,6 +2118,7 @@
         "fsae_aero.optim.driver",
         "fsae_aero.optim.fsi_adjoint",
         "fsae_aero.optim.guardrails",
+        "fsae_aero.optim.oem_objectives",
         "fsae_aero.optim.parameterization",
         "fsae_aero.optim.sobolev_smoother"
       ],
@@ -2115,6 +2133,7 @@
         "tests/test_gate3_optim_units.py",
         "tests/test_phase_b_config_physics_hardening.py",
         "tests/test_phase_p0_opt_guardrails.py",
+        "tests/test_phase_p1_oem_objectives_and_tales.py",
         "tests/test_time_integrators_t1_t4.py",
         "tests/test_tolerance_sensitivity.py"
       ]
@@ -2123,16 +2142,21 @@
       "id": "fsae_aero.optim.adjoint_time",
       "path": "src/fsae_aero/optim/adjoint_time.py",
       "layer": "L4_optim_post_validation",
-      "lines": 416,
+      "lines": 583,
       "docstring": "Phase T4: Zero-trajectory-VRAM IFT steady/dual-time adjoint and Revolve binomial checkpointing.",
       "classes": [
         "IFTAdjointResult",
         "IFTAdjointSolver",
         "RevolveStats",
-        "RevolveCheckpointer"
+        "RevolveCheckpointer",
+        "TimeAveragedLESAdjointResult",
+        "TimeAveragedLESAdjoint"
       ],
       "public_functions": [],
-      "imports_internal": [],
+      "imports_internal": [
+        "fsae_aero.physics.fr_adjoint",
+        "fsae_aero.physics.hp_ac_fr_solver"
+      ],
       "imported_by": [
         "fsae_aero.optim"
       ],
@@ -2216,6 +2240,27 @@
       "imported_by": [
         "fsae_aero.optim",
         "fsae_aero.optim.driver"
+      ],
+      "related_tests": []
+    },
+    {
+      "id": "fsae_aero.optim.oem_objectives",
+      "path": "src/fsae_aero/optim/oem_objectives.py",
+      "layer": "L4_optim_post_validation",
+      "lines": 250,
+      "docstring": "OEM multi-point aerodynamic objectives (WAD, axle lift split) & cooling/balance constraints.",
+      "classes": [
+        "YawQuadraturePoint",
+        "WindAveragedDragEvaluator",
+        "OEMConstraintSet"
+      ],
+      "public_functions": [
+        "compute_axle_lift_split",
+        "axle_lift_split_gradients"
+      ],
+      "imports_internal": [],
+      "imported_by": [
+        "fsae_aero.optim"
       ],
       "related_tests": []
     },
@@ -2551,6 +2596,7 @@
         "tests/test_phase_a_p0_remediation.py",
         "tests/test_phase_b_config_physics_hardening.py",
         "tests/test_phase_c_t1_t4_product_integration.py",
+        "tests/test_phase_p1_oem_objectives_and_tales.py",
         "tests/test_time_integrators_t1_t4.py"
       ]
     },
@@ -2645,6 +2691,7 @@
         "fsae_aero.physics.hp_ac_fr_solver"
       ],
       "imported_by": [
+        "fsae_aero.optim.adjoint_time",
         "fsae_aero.optim.fsi_adjoint",
         "fsae_aero.physics",
         "fsae_aero.physics.coupled_fsi"
@@ -2705,6 +2752,7 @@
       ],
       "imported_by": [
         "fsae_aero.cli",
+        "fsae_aero.optim.adjoint_time",
         "fsae_aero.optim.fsi_adjoint",
         "fsae_aero.overset.fr_overset",
         "fsae_aero.parallel.distributed_fr",
@@ -3841,6 +3889,7 @@
     "tests/test_phase_b_config_physics_hardening.py",
     "tests/test_phase_c_t1_t4_product_integration.py",
     "tests/test_phase_p0_opt_guardrails.py",
+    "tests/test_phase_p1_oem_objectives_and_tales.py",
     "tests/test_pipeline_gui_showcase.py",
     "tests/test_postprocessing_suite.py",
     "tests/test_qt_e2e_pipeline.py",
