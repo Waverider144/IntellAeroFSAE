@@ -4,6 +4,9 @@
 
 **面向 FSAE 赛车车队与乘用车主机厂（OEM）气动工程师的高阶通量重构（FR, `p >= 2`, VCJH/ESFR）CFD 求解器、自适应八叉树/重叠网格框架、流固伴随优化与车辆动力学后处理工作站。**
 
+![IntellAero-FSAE 原生 Qt 6 + OpenGL 桌面工程工作站](docs/figures/studio_desktop_gui_zh.svg)
+*原生 Qt 6 + OpenGL 3.3 Core 桌面工作站（支持一键双击 `scripts\intellaero-studio.bat` 或 `fsae-aero desktop` 启动）：左侧配备商业 CFD 风格的仿真树（Simulation Tree）与节点属性面板，中央提供三维表面压力 `Cp` 实时渲染与剖面切面，右下角集中展示求解日志与输出控制台，可一键切换至高级气动后处理工作台——日常气动仿真、优化与报告导出无需手敲 CLI。*
+
 > [!NOTE]
 > **工程适用范围与默认预览限制提示**：通过 CLI 或工程管线直接传入外部 CAD 时，求解器默认处于 `preview_mode = true`（`fr_hp` 八叉树网格上限通常为 `L4`、最多迭代 `20` 步，`fr_overset` 最多 `10` 步，未指定 `--turb-model` 时默认 `none`）。预览模式仅用于检查几何尺度、切割拓扑与边界条件，**不可作为设计冻结或制造依据**；执行完毕后请务必核对返回 JSON 中的 `converged`、`residual`、`steps`、`backend_used` 与 `fallback_reason`，而非仅看 `ok = true`。
 

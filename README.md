@@ -4,6 +4,9 @@
 
 **High-order Flux Reconstruction (FR, `p >= 2`, VCJH/ESFR) CFD, adaptive octree / overset meshing, coupled aero-structural adjoint optimization, and vehicle aerodynamics post-processing for Formula SAE teams and automotive OEM engineers.**
 
+![IntellAero-FSAE Desktop Studio Workstation (Qt 6 + OpenGL 3.3 Core)](docs/figures/studio_desktop_gui.svg)
+*Native Qt 6 + OpenGL 3.3 Core Desktop Workstation (`fsae-aero desktop` / `scripts\intellaero-studio.bat`): left Simulation Tree & Property Editor, live 3D surface `Cp` viewport with cross-section slicing, bottom-right Output Console, and one-click Post-Processing Studio—designed so aero engineers can run CAD setup, optimization, and post-processing interactively without memorizing CLI commands.*
+
 > [!NOTE]
 > **Engineering Scope & Preview Defaults**: External CAD runs via CLI/Pipeline enable `preview_mode = true` by default (`L4` octree cap, `20` steps for adaptive octree or `10` steps for overset, `turb_model = "none"` unless specified). Preview runs validate geometry, cut topology, and boundary conditions only—never freeze an aerodynamic design from a preview run or from CLI `ok = true` alone. Always inspect `converged`, `residual`, `steps`, `backend_used`, and `fallback_reason`.
 
